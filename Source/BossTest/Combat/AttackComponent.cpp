@@ -928,6 +928,19 @@ void UAttackComponent::SweepWeapon()
 	ResolveVictims(Victims, Contacts);
 }
 
+void UAttackComponent::PlayWeaponSound(const TArray<TObjectPtr<USoundBase>>& Set, int32& Last, const FVector& At, float Volume)
+{
+	const int32 Pick = WeaponSound::PickVariant(Set.Num(), Last, FMath::FRand());
+	if (Pick < 0 || !Set[Pick])
+	{
+		return;
+	}
+	Last = Pick;
+	++SoundsPlayed;
+	const float Pitch = Sounds.Pitch * FMath::FRandRange(1.f - Sounds.PitchJitter, 1.f + Sounds.PitchJitter);
+	UGameplayStatics::PlaySoundAtLocation(this, Set[Pick], At, Volume * Sounds.Volume, Pitch);
+}
+
 void UAttackComponent::ResolveVictims(const TArray<UCombatantComponent*>& Victims, const TArray<FVector>& Contacts)
 {
 	USkeletalMeshComponent* Mesh = GetOwnerMesh();
@@ -979,6 +992,21 @@ void UAttackComponent::ResolveVictims(const TArray<UCombatantComponent*>& Victim
 			Outcome.Poise == EPoiseOutcome::Stagger ? TEXT(", STAGGER") : Outcome.Poise == EPoiseOutcome::DeferredStagger ? TEXT(", deferred stagger") : TEXT(""),
 			Outcome.bCastBroken ? TEXT(", cast broken") : TEXT(""), Outcome.bKilled ? TEXT(", KILLED") : TEXT(""));
 
+		// Where the blade met the body: the sparks and the sound sit on him, not in the air past his side.
+		const FVector At = Contacts.IsValidIndex(v) ? Contacts[v] : Mesh->GetSocketLocation(Def->SocketEnd);
+		if (Outcome.Result == EHitResult::Hit)
+		{
+			PlayWeaponSound(Def->bHeavy && Sounds.HeavyHit.Num() > 0 ? Sounds.HeavyHit : Sounds.Hit, LastHitSound, At, 1.f);
+			PlayWeaponSound(Sounds.HitLayer, LastLayerSound, At, Sounds.LayerVolume);
+		}
+		else if (Outcome.Result == EHitResult::Blocked)
+		{
+			PlayWeaponSound(Sounds.Block, LastBlockSound, At, 1.f);
+		}
+		else if (Outcome.Result == EHitResult::PerfectGuard)
+		{
+			PlayWeaponSound(Sounds.Deflect, LastDeflectSound, At, 1.f);
+		}
 		if (Outcome.Result == EHitResult::Blocked)
 		{
 			// A shorter freeze than a clean hit, so a block still lands with weight.
@@ -1019,8 +1047,6 @@ void UAttackComponent::ResolveVictims(const TArray<UCombatantComponent*>& Victim
 			OnHitLanded.Broadcast(Outcome, Victim->GetOwner());
 			if (Def->HitEffect)
 			{
-				// Where the blade met the body, so the sparks sit on him and not in the air past his side.
-				const FVector At = Contacts.IsValidIndex(v) ? Contacts[v] : Mesh->GetSocketLocation(Def->SocketEnd);
 				UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Def->HitEffect, At, FRotator::ZeroRotator, FVector(Def->HitEffectScale), true);
 			}
 			Victim->StartHitStop(Def->HitStop);

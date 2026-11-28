@@ -22,7 +22,7 @@ MESHES = {
 }
 CLIPS = {
     "Kwang": ["Ability_R", "PrimaryAttack_A_Slow"],
-    "Aurora": ["Primary_Attack_Slow_C"],
+    "Aurora": ["Primary_Attack_Slow_C", "Emote_Slice"],  # Emote_Slice: the charged heavy since feel round 1 (2026-11-29)
 }
 ANIMS = {
     "Kwang": "/Game/ParagonKwang/Characters/Heroes/Kwang/Animations/",

@@ -90,7 +90,6 @@ ABossCharacter::ABossCharacter(const FObjectInitializer& ObjectInitializer)
 	Attacks = CreateDefaultSubobject<UAttackComponent>(TEXT("Attacks"));
 	Attacks->MontageSlot = MontageSlot;
 	Delivery = CreateDefaultSubobject<UDeliveryComponent>(TEXT("Delivery"));
-	Voice = CreateDefaultSubobject<UFighterVoiceComponent>(TEXT("Voice"));
 	// The finishing blow's in-range cue: a soft light just in front of his slumped chest, placed every tick (a light at
 	// the bone would sit inside his body and light nothing you can see).
 	FinisherGlow = CreateDefaultSubobject<UPointLightComponent>(TEXT("FinisherGlow"));
@@ -139,7 +138,7 @@ void ABossCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 	HomeTransform = GetActorTransform();
-	Voice->SetVoices(Voices);
+	Attacks->SetWeaponSounds(WeaponSounds);
 	// Step 6b: the arena's centre and radius come from the level's ArenaBounds; without one, his spawn point and 13 m.
 	ArenaCentre = HomeTransform.GetLocation();
 	float WallRadius = ArenaRadius + 100.f;
@@ -562,7 +561,6 @@ void ABossCharacter::TickPosture(float DeltaSeconds)
 
 void ABossCharacter::EndPostureEffects()
 {
-	Voice->FadeOut(EVoiceEvent::Laugh, 0.4f); // his laugh is longer than the circle
 	for (UParticleSystemComponent* FX : PostureFX)
 	{
 		if (FX)
@@ -1110,7 +1108,6 @@ void ABossCharacter::OnStateChanged(EBossState From, EBossState To)
 		StopGlide();
 		PostureStartTime = GetWorld()->GetTimeSeconds();
 		LastPostureTime = PostureStartTime;
-		Voice->Play(EVoiceEvent::Laugh); // "this is who you're messing with"
 		bPostureFlipped = false;
 		PlayClipEased(PostureClip, 1.f, 0.5f, 0.3f, 1000);
 		if (PostureSmoke)
@@ -1776,7 +1773,6 @@ void ABossCharacter::ResetBoss()
 	CurrentMove = EBossMove::Wait;
 	Director.Reset(); // bands, cooldowns, history: a retry starts clean
 	Analyzer.Reset(); // and he forgets your habits
-	Voice->ResetVoice();
 	FlinchStart = -100.0;
 	FlinchAmplitude = 0.f;
 	bPlayerLandedHit = false;

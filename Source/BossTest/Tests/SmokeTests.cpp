@@ -488,7 +488,7 @@ bool FCheckCharged::Update()
 	const UAttackDefinition* Current = Player && Player->GetAttacks() ? Player->GetAttacks()->GetCurrent() : nullptr;
 	Test->TestTrue(FString::Printf(TEXT("holding RMB charged the heavy (current attack: %s)"), Current ? *Current->GetName() : TEXT("none")),
 		Current && Current->GetName() == TEXT("DA_ChargedHeavy"));
-	// The charge crossfades to its own clip (Kwang's Ability_R, Step 4e) and restarts its timeline at the 0.15 s branch.
+	// The charge crossfades to its own clip (Aurora's slice since feel round 1) and restarts its timeline at the 0.15 s branch.
 	if (Current && Player->GetAttacks())
 	{
 		Test->TestTrue(FString::Printf(TEXT("its timeline restarted at the 0.15 s switch (%.2f s in, 0.7 s after the press)"), Player->GetAttacks()->GetElapsed()), Player->GetAttacks()->GetElapsed() < 0.65f);
@@ -496,7 +496,7 @@ bool FCheckCharged::Update()
 		const UAnimMontage* Playing = Anim ? Anim->GetCurrentActiveMontage() : nullptr;
 		const UAnimSequenceBase* Clip = Playing && Playing->SlotAnimTracks.Num() > 0 && Playing->SlotAnimTracks[0].AnimTrack.AnimSegments.Num() > 0
 			? Playing->SlotAnimTracks[0].AnimTrack.AnimSegments[0].GetAnimReference() : nullptr;
-		Test->TestTrue(FString::Printf(TEXT("and Kwang's Ability_R is what's playing (%s)"), Clip ? *Clip->GetName() : TEXT("none")), Clip && Clip->GetName() == TEXT("Kwang_Ability_R_Mirrored"));
+		Test->TestTrue(FString::Printf(TEXT("and Aurora's slice is what's playing (%s)"), Clip ? *Clip->GetName() : TEXT("none")), Clip && Clip->GetName() == TEXT("Aurora_Emote_Slice_Mirrored"));
 	}
 	return true;
 }
@@ -2768,8 +2768,7 @@ struct FWeightWatch
 	float MaxFlinch = 0.f;
 };
 
-// A real heavy from Feng Mao: it lands, his chest flinches away (by at least the minimum), he grunts in pain (a heavy is a big
-// enough hit), and Feng Mao's heavy effort plays.
+// Feng Mao lands a real heavy: Sevarog's chest flinches away from it and then settles.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FHitsLandWithWeight, FAutomationTestBase*, Test, TSharedRef<FWeightWatch>, Watch);
 bool FHitsLandWithWeight::Update()
 {
@@ -2837,8 +2836,6 @@ bool FHitsLandWithWeight::Update()
 		Test->TestTrue(FString::Printf(TEXT("the heavy landed (%.0f damage)"), W.HealthBefore - Health), W.HealthBefore - Health >= 100.f);
 		Test->TestTrue(FString::Printf(TEXT("his chest flinched away (%.1f deg at most)"), W.MaxFlinch), W.MaxFlinch >= Boss->FlinchMin - 0.01f);
 		Test->TestTrue(TEXT("and settled back"), Boss->GetFlinchAngle() < 0.01f);
-		Test->TestTrue(TEXT("he grunted in pain"), Boss->GetVoice()->GetPlayedCount(EVoiceEvent::Pain) + Boss->GetVoice()->GetPlayedCount(EVoiceEvent::HeavyPain) >= 1);
-		Test->TestTrue(TEXT("Feng Mao put his weight into it"), Player->GetVoice()->GetPlayedCount(EVoiceEvent::HeavyEffort) >= 1);
 		return true;
 	}
 }

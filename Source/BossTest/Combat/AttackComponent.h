@@ -7,6 +7,7 @@
 #include "Components/ActorComponent.h"
 #include "Combat/AttackTimeline.h"
 #include "Combat/HitResolver.h"
+#include "Combat/WeaponSounds.h"
 #include "AttackComponent.generated.h"
 
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnAttackHitLanded, const FHitOutcome& /*Outcome*/, AActor* /*Victim*/);
@@ -104,6 +105,10 @@ public:
 	// Step 6b: an intercepting dash aims no further out than Radius from Centre (the arena's wall less the owner's capsule).
 	void SetArena(const FVector& Centre, float Radius) { ArenaCentre = Centre; ArenaRadius = Radius; }
 
+	// The weapon's sounds (feel round 1): a hit, a block or a deflect plays where the blade met the body.
+	void SetWeaponSounds(const FWeaponSounds& InSounds) { Sounds = InSounds; }
+	int32 GetSoundsPlayed() const { return SoundsPlayed; } // tests: counted even with no audio device
+
 private:
 	void Pose(const FAttackSample& Sample);
 	UAnimSequenceBase* SpanClip(EAttackSpan Span) const;
@@ -118,6 +123,7 @@ private:
 	// target of an attack that strikes it directly).
 	// Contacts: where the sweep first touched each victim (same order); empty for a scripted strike, which uses the blade's tip.
 	void ResolveVictims(const TArray<class UCombatantComponent*>& Victims, const TArray<FVector>& Contacts = TArray<FVector>());
+	void PlayWeaponSound(const TArray<TObjectPtr<USoundBase>>& Set, int32& Last, const FVector& At, float Volume);
 	void ApplyLunge(float Duration);
 	void TrackTarget(float Step);
 	void SetOwnerArmor(EArmor Armor);
@@ -175,4 +181,10 @@ private:
 	TObjectPtr<UCurveFloat> EaseCurve; // smoothstep progress for eased lunges
 
 	static uint32 NextInstanceId;
+	FWeaponSounds Sounds;
+	int32 LastHitSound = -1;
+	int32 LastLayerSound = -1;
+	int32 LastBlockSound = -1;
+	int32 LastDeflectSound = -1;
+	int32 SoundsPlayed = 0;
 };

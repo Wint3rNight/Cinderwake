@@ -84,8 +84,9 @@ bool FAttackDataChainPoints::RunTest(const FString& Parameters)
 	}
 	const UAttackDefinition* Heavy2 = LoadAttack(TEXT("DA_Heavy2"));
 	TestTrue(TEXT("DA_Heavy2 has no branch (it never charges)"), Heavy2 && Heavy2->BranchAt < 0.f && !Heavy2->BranchVariant);
-	// The finishing blow (the council's run, 2026-11-24): the charged heavy's crash from its crouch, strike 0.40 s, free
-	// 1.40; 250 damage, no poise, no stamina, a 0.20 s hit-stop; a guaranteed hit on him with no lunge, no chain point.
+	// The finishing blow (the council's run, 2026-11-24): Kwang's crash from its crouch, strike 0.40 s, free 1.40; 250 damage,
+	// no poise, no stamina, a 0.20 s hit-stop; a guaranteed hit on him with no lunge, no chain point. It keeps Kwang's clip
+	// (its blade is tuned to cross his slumped chest) now that the charged heavy is Aurora's slice (feel round 1).
 	const UAttackDefinition* Riposte = LoadAttack(TEXT("DA_Riposte"));
 	const UAttackDefinition* ChargedClip = LoadAttack(TEXT("DA_ChargedHeavy"));
 	if (TestNotNull(TEXT("DA_Riposte exists"), Riposte) && ChargedClip)
@@ -94,8 +95,8 @@ bool FAttackDataChainPoints::RunTest(const FString& Parameters)
 		const FAttackTiming R = Riposte->GetTiming();
 		TestEqual(TEXT("the finishing blow strikes 0.40 s after the press"), R.Windup, 0.40f, 0.005f);
 		TestEqual(TEXT("and frees you at 1.40"), R.Total(), 1.40f, 0.005f);
-		TestTrue(TEXT("the charged heavy's clip, from its crouch, through its crash"), Riposte->Clip == Charged->Clip && Riposte->ClipStartAt == 0.f
-			&& Riposte->ClipActiveStart >= Charged->ClipActiveStart && Riposte->ClipActiveEnd <= Charged->ClipActiveEnd + 0.001f);
+		TestTrue(TEXT("Kwang's crash, from its crouch"), Riposte->Clip && Riposte->Clip->GetName() == TEXT("Kwang_Ability_R_Mirrored") && Riposte->ClipStartAt == 0.f);
+		TestTrue(TEXT("no longer the charged heavy's clip"), Riposte->Clip != Charged->Clip);
 		TestTrue(TEXT("250 damage, no poise, no stamina, 0.20 s hit-stop"), Riposte->Damage == 250.f && Riposte->PoiseDamage == 0.f
 			&& Riposte->StaminaCost == 0.f && FMath::IsNearlyEqual(Riposte->HitStop, 0.20f));
 		TestTrue(TEXT("a guaranteed hit, no lunge, no chain point"), Riposte->bStrikesTarget && Riposte->LungeCap == 0.f && R.ChainFrom < 0.f);

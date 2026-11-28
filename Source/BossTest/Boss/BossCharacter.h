@@ -7,7 +7,7 @@
 #include "GameFramework/Character.h"
 #include "Boss/BossDirector.h"
 #include "Boss/BossStateMachine.h"
-#include "Combat/FighterVoice.h"
+#include "Combat/WeaponSounds.h"
 #include "BossCharacter.generated.h"
 
 class UAnimMontage;
@@ -382,8 +382,8 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Feel", meta = (ToolTip = "Degrees of strain tremble on top of the lean"))
 	float HoldTremble = 0.8f;
 
-	UPROPERTY(EditAnywhere, Category = "Boss|Voice", meta = (ToolTip = "Sevarog's own effort, pain, death and laugh lines"))
-	FFighterVoices Voices;
+	UPROPERTY(EditAnywhere, Category = "Boss|Sound", meta = (ToolTip = "His hammer landing on a body, on a guard, and deflected (feel round 1)"))
+	FWeaponSounds WeaponSounds;
 
 	// ---- Clips (played on MontageSlot) ----
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Clips")
@@ -476,7 +476,6 @@ public:
 	const FBehaviourAnalyzer& GetAnalyzer() const { return Analyzer; }
 	float GetFlinchAngle() const { return FlinchAngleNow; }
 	float GetStrainAngle() const { return StrainAngleNow; }
-	const UFighterVoiceComponent* GetVoice() const { return Voice; }
 	int32 GetReadingsPlayed() const { return ReadingsPlayed; }
 	// Tests: his decisions see these habits instead of the analyzer's (the analyzer itself keeps watching).
 	void OverrideHabitsForTesting(const FHabitSnapshot& Habits) { HabitOverride = Habits; bHabitOverride = true; }
@@ -511,9 +510,6 @@ protected:
 
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UDeliveryComponent> Delivery;
-
-	UPROPERTY(VisibleAnywhere)
-	TObjectPtr<UFighterVoiceComponent> Voice;
 
 private:
 	void ApplyScale();
