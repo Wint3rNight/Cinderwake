@@ -328,4 +328,51 @@ bool FBossStatesReading::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBossStatesDormant, "BossTest.Boss.States.DormantWaitsForWake", BossStateTestFlags)
+bool FBossStatesDormant::RunTest(const FString& Parameters)
+{
+	// Before the fight he's dormant: nothing moves him out of it but waking into the intro, and it never times out.
+	FBossStateMachine M;
+	M.ResetDormant();
+	TestTrue(TEXT("dormant"), M.GetState() == S::Dormant);
+	TestFalse(TEXT("it never times out"), M.Tick(100.f));
+	TestFalse(TEXT("no decision leaves it"), M.Request(S::Evaluate, P::Transformation, TEXT("decide")));
+	TestFalse(TEXT("no stagger"), M.Request(S::Stagger, P::Stagger, TEXT("poise")));
+	TestFalse(TEXT("no death"), M.Request(S::Dead, P::Death, TEXT("killed")));
+	TestFalse(TEXT("no transformation"), M.Request(S::Transformation, P::Transformation, TEXT("60%")));
+	TestTrue(TEXT("waking starts the intro"), M.Complete(S::Intro, TEXT("player near")) && M.GetState() == S::Intro);
+	TestTrue(TEXT("a plain reset still goes to the intro"), (M.Reset(), M.GetState() == S::Intro));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBossStatesTransformation, "BossTest.Boss.States.TransformationTakesOver", BossStateTestFlags)
+bool FBossStatesTransformation::RunTest(const FString& Parameters)
+{
+	// The transformation starts from anywhere in the fight, holds its own priority so nothing interrupts it, ends into
+	// the pause, and times out like everything else.
+	FBossStateMachine M = Evaluating();
+	M.Request(S::Neutral, P::Decision, TEXT("pause"));
+	TestTrue(TEXT("from the pause, at once"), M.Request(S::Transformation, P::Transformation, TEXT("60%")));
+	TestTrue(TEXT("it holds transformation priority"), M.GetHeldPriority() == P::Transformation);
+	TestFalse(TEXT("a stagger can't interrupt it"), M.Request(S::Stagger, P::Stagger, TEXT("poise")));
+	TestFalse(TEXT("nor an attack"), M.Request(S::Attack, P::CommittedAttack, TEXT("swing")));
+	TestFalse(TEXT("it doesn't restart itself"), FBossStateMachine::IsLegal(S::Transformation, S::Transformation));
+	TestTrue(TEXT("it ends into the pause"), FBossStateMachine::IsLegal(S::Transformation, S::Neutral));
+	TestTrue(TEXT("by default it times out after 7 s"), !M.Tick(6.9f) && M.Tick(0.2f) && M.GetState() == S::Evaluate);
+
+	FBossStateMachine A = Attacking();
+	A.RequestAtSafePoint(S::Stagger, P::Stagger, TEXT("poise broken under armour"));
+	A.RequestAtSafePoint(S::Transformation, P::Transformation, TEXT("60%"));
+	TestTrue(TEXT("mid-swing it waits"), A.GetState() == S::Attack && A.HasPendingSafePoint());
+	A.SetAttackRecovering(true);
+	TestTrue(TEXT("and starts when the hit window ends, replacing a waiting stagger"), A.GetState() == S::Transformation);
+
+	FBossStateMachine G = Evaluating();
+	G.Request(S::Stagger, P::Stagger, TEXT("poise"));
+	TestTrue(TEXT("a stagger's end can hand over to it"), G.Complete(S::Transformation, TEXT("stagger over")));
+	TestFalse(TEXT("never during the intro"), FBossStateMachine::IsLegal(S::Intro, S::Transformation));
+	TestFalse(TEXT("never after death"), FBossStateMachine::IsLegal(S::Dead, S::Transformation));
+	return true;
+}
+
 #endif

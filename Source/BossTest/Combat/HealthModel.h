@@ -12,9 +12,11 @@ struct FHealthModel
 
 	float Current = 300.f;
 	int32 Fragments = 0;
+	float Floor = 0.f;                  // damage can't take health below this (the boss's 60% before he transforms); 0 = none
 
 	float Max() const;                      // BaseMax * (1 - FragmentFraction * Fragments)
 	bool IsDead() const;
+	bool IsAtFloor() const { return Floor > 0.f && Current <= Floor; }
 	float ApplyDamage(float Amount);        // returns the damage actually dealt
 	void AddFragment();                     // clamps Current to Max(), never below 1
 	void OnDamageDealtToBoss(float Amount); // reclaims fragments: raises Max, not Current

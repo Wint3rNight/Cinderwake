@@ -96,6 +96,7 @@ void APlayerCharacter::BeginPlay()
 	StartLocation = GetActorLocation();
 	StartRotation = GetActorRotation();
 	BaseSocketOffset = Arm->SocketOffset;
+	BaseArmLength = Arm->TargetArmLength;
 	Attacks->SetWeaponSounds(WeaponSounds);
 	MakeAfterimagePool();
 	GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
@@ -162,16 +163,7 @@ void APlayerCharacter::BeginPlay()
 		UE_LOG(LogTemp, Error, TEXT("BossTest: %s is missing attack assets or clips; set them on BP_FengMao (Docs/tools/setup_player.py)"), *GetName());
 	}
 
-	// The dodge's progress over time, sampled from the tested profile. The push works from position,
-	// so it lands on the full distance at any frame rate.
-	DodgeProfile = FDodgeProfile::Make(DodgeDistance, Actions.Tuning.DodgeDuration, DodgeEarlyDistance, DodgeEarlyTime);
-	BackstepProfile = DodgeProfile.Scaled(BackstepDistance);
-	DodgeDistanceCurve = NewObject<UCurveFloat>(this);
-	for (int32 i = 0; i <= DodgeCurveKeys; ++i)
-	{
-		const float Alpha = static_cast<float>(i) / DodgeCurveKeys;
-		DodgeDistanceCurve->FloatCurve.AddKey(Alpha, DodgeProfile.DistanceAt(Alpha * DodgeProfile.GetDuration()) / FMath::Max(DodgeDistance, 1.f));
-	}
+	BuildDodgeProfile();
 
 	Combatant->OnHitResolved.AddUObject(this, &APlayerCharacter::OnHitResolved);
 	Attacks->OnHitLanded.AddUObject(this, &APlayerCharacter::OnHitLanded);
@@ -1191,6 +1183,46 @@ void APlayerCharacter::TickChargeEffect()
 	}
 }
 
+void APlayerCharacter::BuildDodgeProfile()
+{
+	// The dodge's progress over time, sampled from the tested profile. The push works from position,
+	// so it lands on the full distance at any frame rate.
+	DodgeProfile = FDodgeProfile::Make(DodgeDistance, Actions.Tuning.DodgeDuration, DodgeEarlyDistance, DodgeEarlyTime);
+	BackstepProfile = DodgeProfile.Scaled(BackstepDistance);
+	if (!DodgeDistanceCurve)
+	{
+		DodgeDistanceCurve = NewObject<UCurveFloat>(this);
+	}
+	DodgeDistanceCurve->FloatCurve.Reset();
+	for (int32 i = 0; i <= DodgeCurveKeys; ++i)
+	{
+		const float Alpha = static_cast<float>(i) / DodgeCurveKeys;
+		DodgeDistanceCurve->FloatCurve.AddKey(Alpha, DodgeProfile.DistanceAt(Alpha * DodgeProfile.GetDuration()) / FMath::Max(DodgeDistance, 1.f));
+	}
+}
+
+#if WITH_EDITOR
+void APlayerCharacter::PostEditChangeProperty(FPropertyChangedEvent& Event)
+{
+	Super::PostEditChangeProperty(Event);
+	if (!HasActorBegunPlay())
+	{
+		return;
+	}
+	// The rules, the guard and the dodge's shape are copied when play starts; copy them again.
+	Actions.Tuning = Rules;
+	Actions.ApplyTuning();
+	ApplyGuardTuning();
+	BuildDodgeProfile();
+}
+#endif
+
+void APlayerCharacter::ToggleInvincible()
+{
+	bInvincible = !bInvincible;
+	Combatant->State.bImmune = bInvincible;
+}
+
 void APlayerCharacter::ApplyGuardTuning()
 {
 	// The guard's numbers live in the rules; the resolver reads them from the combatant.
@@ -1286,7 +1318,15 @@ void APlayerCharacter::TickCamera()
 	// Camera work runs on real time, so hit-stop doesn't freeze the camera.
 	const float RealDt = FApp::GetDeltaTime();
 	AController* C = GetController();
-	if (C && LockOn->IsLocked())
+	// Framing (the transformation) looks at its target whether or not you're locked on, from further back.
+	if (const AActor* Framed = FrameTarget.Get(); C && Framed)
+	{
+		const FVector Eye = GetActorLocation() + FVector(0.f, 0.f, 80.f);
+		FRotator Want = (Framed->GetActorLocation() + FVector(0.f, 0.f, 120.f) - Eye).Rotation();
+		Want.Pitch = FMath::Clamp(Want.Pitch - 4.f, -40.f, 25.f);
+		C->SetControlRotation(FMath::RInterpTo(C->GetControlRotation(), Want, RealDt, 4.f));
+	}
+	else if (C && LockOn->IsLocked())
 	{
 		const FVector Eye = GetActorLocation() + FVector(0.f, 0.f, 80.f);
 		FRotator Want = (LockOn->GetAimPoint() - Eye).Rotation();
@@ -1304,6 +1344,14 @@ void APlayerCharacter::TickCamera()
 	{
 		Arm->SocketOffset = BaseSocketOffset;
 	}
+	const float WantArm = FrameTarget.IsValid() ? FrameArmLength : BaseArmLength;
+	Arm->TargetArmLength = FMath::FInterpTo(Arm->TargetArmLength, WantArm, RealDt, 2.5f);
+}
+
+void APlayerCharacter::SetFraming(const AActor* Target, float ArmLength)
+{
+	FrameTarget = Target;
+	FrameArmLength = ArmLength;
 }
 
 void APlayerCharacter::CameraKick(float Amplitude, float Duration)
@@ -1422,6 +1470,9 @@ void APlayerCharacter::ResetPlayer()
 	ApplyGuardTuning();
 	SyncCombatant();
 	LockOn->Unlock();
+	Combatant->State.bImmune = bInvincible;
+	FrameTarget = nullptr;
+	Arm->TargetArmLength = BaseArmLength;
 	TeleportTo(StartLocation, StartRotation);
 	GetCharacterMovement()->StopMovementImmediately();
 	if (AController* C = GetController())
@@ -1442,8 +1493,8 @@ FString APlayerCharacter::DebugLine() const
 	static const TCHAR* States[] = { TEXT("free"), TEXT("attacking"), TEXT("dodging"), TEXT("healing"), TEXT("hit"), TEXT("knocked down"),
 		TEXT("guarding"), TEXT("block-stun"), TEXT("guard broken"), TEXT("dead") };
 	const FCombatantState& S = Combatant->State;
-	FString Line = FString::Printf(TEXT("YOU  HP %.0f/%.0f  stamina %.0f%s  state %s  heals %d  fragments %d%s%s%s"),
-		S.Health.Current, S.Health.Max(), Actions.Stamina.Current, Actions.Stamina.bExhausted ? TEXT(" EXHAUSTED") : TEXT(""),
+	FString Line = FString::Printf(TEXT("YOU%s  HP %.0f/%.0f  stamina %.0f%s  state %s  heals %d  fragments %d%s%s%s"),
+		bInvincible ? TEXT(" (INVINCIBLE)") : TEXT(""), S.Health.Current, S.Health.Max(), Actions.Stamina.Current, Actions.Stamina.bExhausted ? TEXT(" EXHAUSTED") : TEXT(""),
 		States[static_cast<int32>(Actions.GetState())], Actions.GetHealCharges(), S.Health.Fragments,
 		Actions.IsInvulnerable() ? TEXT("  [I-FRAMES]") : Actions.IsGuardActive() ? TEXT("  [GUARD]") : TEXT(""), LockOn->IsLocked() ? TEXT("  [LOCKED]") : TEXT(""),
 		Actions.IsSprinting() ? TEXT("  [SPRINT]") : TEXT(""));

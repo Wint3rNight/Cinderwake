@@ -19,6 +19,10 @@ class BOSSTEST_API UCombatantComponent : public UActorComponent
 public:
 	UCombatantComponent();
 	virtual void BeginPlay() override;
+#if WITH_EDITOR
+	// Max health, poise and stagger numbers changed in the Details panel while playing take effect at once.
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
+#endif
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 	UPROPERTY(EditAnywhere, Category = "Combatant")

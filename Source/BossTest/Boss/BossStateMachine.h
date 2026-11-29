@@ -4,7 +4,7 @@
 
 #include "CoreMinimal.h"
 
-enum class EBossState : uint8 { Intro, Evaluate, Approach, Turn, Neutral, Attack, Stagger, Paused, Dead, CastBroken, Circle, Reposition, Posture, Reading };
+enum class EBossState : uint8 { Intro, Evaluate, Approach, Turn, Neutral, Attack, Stagger, Paused, Dead, CastBroken, Circle, Reposition, Posture, Reading, Dormant, Transformation };
 
 // Higher wins. A request needs at least the priority his current state holds.
 enum class EBossPriority : uint8 { Decision, Recovery, CommittedAttack, Stagger, Scripted, Transformation, Death };
@@ -46,6 +46,7 @@ public:
 	// Advances the state's clock. Returns true when a timeout fired: it's recorded and he goes back to Evaluate.
 	bool Tick(float Dt);
 	void Reset(float IntroTimeout = -1.f);   // back to the intro, with the log cleared
+	void ResetDormant();                     // back to before the fight: nothing leaves Dormant but Complete(Intro)
 
 	EBossState GetState() const { return State; }
 	float GetStateTime() const { return StateTime; }

@@ -244,6 +244,7 @@ public:
 	// A hit the resolver called a perfect guard: cheap in stamina, a short deflect-stun, never a guard break.
 	FPlayerCommands OnPerfectGuard(float RawDamage, bool bKnockdownHit);
 	void Reset();                             // full stamina and charges, free, empty buffer
+	void ApplyTuning();                       // copies Tuning into the stamina model and the buffer, keeping the current run
 
 	EPlayerState GetState() const { return State; }
 	float GetStateTime() const { return StateTime; }

@@ -27,8 +27,12 @@
 #include "Misc/App.h"
 #include "Combat/AttackDefinition.h"
 #include "GameFramework/PlayerController.h"
+#include "BossTestGameMode.h"
+#include "HAL/IConsoleManager.h"
 #include "Player/BossTestPlayerController.h"
 #include "Player/PlayerCharacter.h"
+#include "Particles/ParticleSystemComponent.h"
+#include "UObject/UObjectIterator.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "UI/BossTestHUD.h"
@@ -36,6 +40,15 @@
 namespace
 {
 	constexpr EAutomationTestFlags SmokeTestFlags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
+
+	// The smoke tests start with him awake; the lifecycle tests start him dormant, waiting for the player.
+	void SetSmokeStartAwake(bool bAwake)
+	{
+		if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("BossTest.StartAwake")))
+		{
+			Var->Set(bAwake ? 1 : 0, ECVF_SetByConsole);
+		}
+	}
 
 	UWorld* PlayWorld()
 	{
@@ -360,6 +373,7 @@ bool FCheckNoTimeouts::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokePlayerKitInArena, "BossTest.Smoke.PlayerKitInArena", SmokeTestFlags)
 bool FSmokePlayerKitInArena::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	// It watches his swing's armour and a deferred stagger, so it's pinned to Executioner's Swing (Soul Mark's windup
@@ -393,6 +407,7 @@ bool FSmokeArenaTest::RunTest(const FString& Parameters)
 		AddWarning(TEXT("no arena test level; run Docs/tools/setup_arena_test.py"));
 		return true;
 	}
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(Arena));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(6.f));
@@ -504,6 +519,7 @@ bool FCheckCharged::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeGuardAndCharge, "BossTest.Smoke.GuardAndCharge", SmokeTestFlags)
 bool FSmokeGuardAndCharge::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FPinBossToSwing());
@@ -587,6 +603,7 @@ bool FPerfectGuardNextSwing::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokePerfectGuard, "BossTest.Smoke.PerfectGuard", SmokeTestFlags)
 bool FSmokePerfectGuard::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FPinBossToSwing());
@@ -671,18 +688,21 @@ bool FKillBoth::Update()
 		W.BossProfile = Boss->GetMesh()->GetCollisionProfileName();
 		W.BossCamera = Boss->GetMesh()->GetCollisionResponseToChannel(ECC_Camera);
 	}
+	// Him first (without his 60% floor, so one hit kills), then the player: the encounter calls that a victory, so it
+	// doesn't reset on its own.
 	FCombatHitContext Lethal;
 	Lethal.Damage = 100000.f;
 	FHitRegistry Registry;
-	if (!W.bPlayerDead)
+	if (!W.bBossDead)
+	{
+		Boss->RemoveHealthFloorForTesting();
+		Lethal.AttackInstanceId = 900002;
+		W.bBossDead = Boss->FindComponentByClass<UCombatantComponent>()->ReceiveHit(Lethal, Registry, Player).bKilled;
+	}
+	if (W.bBossDead && !W.bPlayerDead)
 	{
 		Lethal.AttackInstanceId = 900001;
 		W.bPlayerDead = Player->FindComponentByClass<UCombatantComponent>()->ReceiveHit(Lethal, Registry, Boss).bKilled;
-	}
-	if (!W.bBossDead)
-	{
-		Lethal.AttackInstanceId = 900002;
-		W.bBossDead = Boss->FindComponentByClass<UCombatantComponent>()->ReceiveHit(Lethal, Registry, Player).bKilled;
 	}
 	return W.bPlayerDead && W.bBossDead;
 }
@@ -757,6 +777,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeDeathRagdoll, "BossTest.Smoke.DeathRagdol
 bool FSmokeDeathRagdoll::RunTest(const FString& Parameters)
 {
 	const TSharedRef<FDeathWatch> Watch = MakeShared<FDeathWatch>();
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(3.f));
@@ -853,6 +874,7 @@ bool FPlayLightLightHeavy::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeLightLightHeavy, "BossTest.Smoke.LightLightHeavy", SmokeTestFlags)
 bool FSmokeLightLightHeavy::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -927,6 +949,7 @@ bool FPlayBorrowedMoves::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeBorrowedMoves, "BossTest.Smoke.BorrowedMovesPlay", SmokeTestFlags)
 bool FSmokeBorrowedMoves::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -959,7 +982,7 @@ namespace
 	bool SmokeBossReady(ABossCharacter* Boss)
 	{
 		const EBossState S = Boss->GetStates().GetState();
-		if (S == EBossState::Intro)
+		if (S == EBossState::Intro || S == EBossState::Dormant)
 		{
 			return false;
 		}
@@ -1052,6 +1075,7 @@ bool FForceEachAction::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeBossActions, "BossTest.Smoke.BossActions", SmokeTestFlags)
 bool FSmokeBossActions::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -1168,6 +1192,7 @@ bool FDeliveriesLive::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeDeliveries, "BossTest.Smoke.Deliveries", SmokeTestFlags)
 bool FSmokeDeliveries::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -1233,6 +1258,7 @@ bool FAdvanceFromBehind::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeAdvanceFromBehind, "BossTest.Smoke.AdvanceFromBehind", SmokeTestFlags)
 bool FSmokeAdvanceFromBehind::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -1315,6 +1341,7 @@ bool FDirectorFights::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeDirectorFights, "BossTest.Smoke.DirectorFights", SmokeTestFlags)
 bool FSmokeDirectorFights::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -1442,6 +1469,7 @@ bool FComboChain::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeComboChain, "BossTest.Smoke.ComboChain", SmokeTestFlags)
 bool FSmokeComboChain::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -1475,7 +1503,7 @@ bool FHugBack::Update()
 	const double Now = FPlatformTime::Seconds();
 	if (W.Start <= 0.0)
 	{
-		if (Boss->GetStates().GetState() == EBossState::Intro)
+		if (Boss->GetStates().GetState() == EBossState::Intro || Boss->IsDormant())
 		{
 			return false;
 		}
@@ -1509,6 +1537,7 @@ bool FHugBack::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeHugBack, "BossTest.Smoke.HugBack", SmokeTestFlags)
 bool FSmokeHugBack::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -1550,6 +1579,7 @@ bool FCheckCameraPassesBoss::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeCameraPassesBoss, "BossTest.Smoke.CameraPassesBoss", SmokeTestFlags)
 bool FSmokeCameraPassesBoss::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
@@ -1647,6 +1677,7 @@ bool FAttackSettles::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeAttackSettles, "BossTest.Smoke.AttackSettles", SmokeTestFlags)
 bool FSmokeAttackSettles::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -1742,6 +1773,7 @@ bool FGuardBreakStopsDouble::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeGuardBreakStopsDouble, "BossTest.Smoke.GuardBreakStopsDouble", SmokeTestFlags)
 bool FSmokeGuardBreakStopsDouble::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -1890,6 +1922,7 @@ bool FFinisherRun::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeFinisher, "BossTest.Smoke.Finisher", SmokeTestFlags)
 bool FSmokeFinisher::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -1958,6 +1991,7 @@ bool FAfterimageRun::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeAfterimages, "BossTest.Smoke.Afterimages", SmokeTestFlags)
 bool FSmokeAfterimages::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -2084,6 +2118,7 @@ bool FEvadeChain::Update()
 
 static void AddEvadeChain(FAutomationTestBase* Test, float Dt)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -2196,6 +2231,7 @@ bool FStrafeRun::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeStrafe, "BossTest.Smoke.Strafe", SmokeTestFlags)
 bool FSmokeStrafe::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -2376,6 +2412,7 @@ bool FWarpRun::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeStrafeWarp, "BossTest.Smoke.StrafeWarp", SmokeTestFlags)
 bool FSmokeStrafeWarp::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -2495,6 +2532,7 @@ bool FArenaRun::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeArenaWall, "BossTest.Smoke.ArenaWall", SmokeTestFlags)
 bool FSmokeArenaWall::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -2609,6 +2647,7 @@ bool FPostureRun::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokePosture, "BossTest.Smoke.PostureEnds", SmokeTestFlags)
 bool FSmokePosture::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -2749,6 +2788,7 @@ bool FHabitsAreRead::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeHabitsAreRead, "BossTest.Smoke.HabitsAreRead", SmokeTestFlags)
 bool FSmokeHabitsAreRead::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -2843,6 +2883,7 @@ bool FHitsLandWithWeight::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeHitsLandWithWeight, "BossTest.Smoke.HitsLandWithWeight", SmokeTestFlags)
 bool FSmokeHitsLandWithWeight::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
@@ -2926,10 +2967,431 @@ bool FHeldSwingStrains::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeHeldSwingStrains, "BossTest.Smoke.HeldSwingStrains", SmokeTestFlags)
 bool FSmokeHeldSwingStrains::RunTest(const FString& Parameters)
 {
+	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FHeldSwingStrains(this, MakeShared<FStrainWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
+
+// ---- Played live: the encounter from start to finish ----
+
+namespace
+{
+	ABossTestGameMode* SmokeMode(UWorld* World)
+	{
+		return World ? World->GetAuthGameMode<ABossTestGameMode>() : nullptr;
+	}
+
+	// Taps the heavy attack at him from close in front, locked on.
+	struct FHeavyTap
+	{
+		int32 Step = 0;
+
+		// Returns true once the tap has been released.
+		bool Run(APlayerCharacter* Player, ABossCharacter* Boss, APlayerController* PC)
+		{
+			switch (Step)
+			{
+			case 0:
+				PlaceSmokePlayer(Player, Boss, 120.f, 0.f);
+				Player->SetActorRotation((Boss->GetActorLocation() - Player->GetActorLocation()).GetSafeNormal2D().Rotation());
+				PC->SetControlRotation(Player->GetActorRotation());
+				if (!Player->IsLockedOn())
+				{
+					PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Tab, IE_Pressed, 1.f));
+					PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Tab, IE_Released, 0.f));
+				}
+				Step = 1;
+				return false;
+			case 1:
+				if (!Player->IsLockedOn() || Player->GetActions().GetState() != EPlayerState::Free)
+				{
+					return false;
+				}
+				PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::RightMouseButton, IE_Pressed, 1.f));
+				Step = 2;
+				return false;
+			default:
+				PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::RightMouseButton, IE_Released, 0.f));
+				Step = 0;
+				return true;
+			}
+		}
+	};
+}
+
+struct FLifeWatch
+{
+	double Start = 0.0;
+	double PhaseStart = 0.0;
+	int32 Phase = 0;
+	FHeavyTap Tap;
+	bool bSawPlayerImmune = false;
+	bool bSawBossImmune = false;
+	bool bSawFraming = false;
+	float LongestTransformation = 0.f;
+	float PhaseOneGlide = 0.f;
+};
+
+// Dormant until you come close, the intro, a real heavy that takes him to 60%, the whole transformation, phase two,
+// a real heavy that kills him, the victory and its choice, then fight again: everything back as it started.
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FWatchLifecycle, FAutomationTestBase*, Test, TSharedRef<FLifeWatch>, Watch);
+bool FWatchLifecycle::Update()
+{
+	FLifeWatch& W = Watch.Get();
+	UWorld* World = PlayWorld();
+	APlayerCharacter* Player = SmokePlayer(World);
+	ABossCharacter* Boss = SmokeBoss(World);
+	ABossTestGameMode* Mode = SmokeMode(World);
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	if (!Player || !Boss || !Mode || !PC)
+	{
+		Test->AddError(TEXT("no player, boss or game mode"));
+		return true;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (W.Start <= 0.0)
+	{
+		W.Start = W.PhaseStart = Now;
+		W.PhaseOneGlide = Boss->GlideSpeed;
+	}
+	if (Now - W.Start > 60.0)
+	{
+		Test->AddError(FString::Printf(TEXT("ran out of time in phase %d"), W.Phase));
+		return true;
+	}
+	const FEncounterFlow& Flow = Mode->GetEncounter();
+	const FHealthModel& Health = Boss->GetCombatant()->State.Health;
+	const EBossState S = Boss->GetStates().GetState();
+	auto Next = [&](int32 Phase) { W.Phase = Phase; W.PhaseStart = Now; };
+	switch (W.Phase)
+	{
+	case 0: // dormant while you stay at the entrance
+		if (!Boss->IsDormant() || !Boss->IsHidden() || Flow.GetStage() != EEncounterStage::Dormant)
+		{
+			Test->AddError(TEXT("he should start dormant and hidden"));
+			return true;
+		}
+		if (Now - W.PhaseStart >= 1.0)
+		{
+			Test->TestTrue(TEXT("you start further away than his wake distance"),
+				FVector::Dist2D(Player->GetActorLocation(), Boss->GetHomeLocation()) > Boss->WakeDistance);
+			PlaceSmokePlayer(Player, Boss, 500.f, 0.f);
+			Next(1);
+		}
+		return false;
+	case 1: // coming close wakes him into the intro
+		if (Boss->IsDormant())
+		{
+			if (Now - W.PhaseStart > 1.0)
+			{
+				Test->AddError(TEXT("coming close didn't wake him"));
+				return true;
+			}
+			return false;
+		}
+		Test->TestTrue(TEXT("woken: the intro"), S == EBossState::Intro);
+		Test->TestFalse(TEXT("and visible"), Boss->IsHidden());
+		Next(2);
+		return false;
+	case 2:
+		if (!SmokeBossReady(Boss))
+		{
+			return false;
+		}
+		Boss->SetHealthForTesting(Health.Floor + 50.f);
+		Next(3);
+		return false;
+	case 3: // a real heavy past the 60% floor
+		if (W.Tap.Run(Player, Boss, PC))
+		{
+			Next(4);
+		}
+		return false;
+	case 4:
+		if (S != EBossState::Transformation)
+		{
+			if (Now - W.PhaseStart > 3.0)
+			{
+				Test->AddError(FString::Printf(TEXT("the heavy didn't start the transformation (health %.0f, state %s)"), Health.Current,
+					FBossStateMachine::StateName(S)));
+				return true;
+			}
+			return false;
+		}
+		Test->TestEqual(TEXT("his health stopped at the floor; the rest of the heavy was thrown away"), Health.Current, 2700.f, 0.5f);
+		Next(5);
+		return false;
+	case 5: // the transformation plays out, both fighters immune, the camera on him
+		if (S == EBossState::Transformation)
+		{
+			W.LongestTransformation = FMath::Max(W.LongestTransformation, Boss->GetTransformationTime());
+			W.bSawBossImmune |= Boss->GetCombatant()->State.bImmune;
+			W.bSawPlayerImmune |= Player->GetCombatant()->State.bImmune;
+			W.bSawFraming |= Player->IsFraming();
+			return false;
+		}
+		Test->TestTrue(FString::Printf(TEXT("the whole transformation played (%.2f s)"), W.LongestTransformation),
+			W.LongestTransformation >= Boss->TransformationScript.Length - 0.1f);
+		Test->TestTrue(TEXT("he was immune through it"), W.bSawBossImmune);
+		Test->TestTrue(TEXT("and so were you"), W.bSawPlayerImmune);
+		Test->TestTrue(TEXT("the camera framed him"), W.bSawFraming);
+		Test->TestEqual(TEXT("phase two"), Boss->GetPhase(), 2);
+		Test->TestEqual(TEXT("his health carried over"), Health.Current, 2700.f, 0.5f);
+		Test->TestEqual(TEXT("no floor in phase two"), Health.Floor, 0.f);
+		Test->TestEqual(TEXT("phase two's glide"), Boss->GetLiveGlideSpeed(), Boss->PhaseTwoGlideSpeed);
+		Test->TestTrue(FString::Printf(TEXT("the arena darkened (%.2f)"), Boss->GetDarkenAlpha()), Boss->GetDarkenAlpha() > 0.9f);
+		Next(6);
+		return false;
+	case 6:
+		if (Now - W.PhaseStart < 0.2)
+		{
+			return false;
+		}
+		Test->TestTrue(TEXT("the encounter is in phase two"), Flow.GetStage() == EEncounterStage::PhaseTwo);
+		Test->TestFalse(TEXT("you can be hurt again"), Player->GetCombatant()->State.bImmune);
+		Test->TestFalse(TEXT("the camera is yours again"), Player->IsFraming());
+		Boss->SetHealthForTesting(40.f);
+		Next(7);
+		return false;
+	case 7: // a real heavy kills him
+		if (W.Tap.Run(Player, Boss, PC))
+		{
+			Next(8);
+		}
+		return false;
+	case 8: // the victory, then its choice
+		if (!Flow.IsChoiceShown())
+		{
+			if (Now - W.PhaseStart > 8.0)
+			{
+				Test->AddError(FString::Printf(TEXT("no victory choice (state %s, stage %s)"), FBossStateMachine::StateName(S),
+					FEncounterFlow::StageName(Flow.GetStage())));
+				return true;
+			}
+			return false;
+		}
+		Test->TestTrue(TEXT("he died"), S == EBossState::Dead);
+		Test->TestTrue(TEXT("victory"), Flow.GetStage() == EEncounterStage::Victory);
+		Mode->PressFightAgain();
+		Next(9);
+		return false;
+	default: // fight again: everything back as it started
+		if (!Boss->IsDormant())
+		{
+			if (Now - W.PhaseStart > 3.0)
+			{
+				Test->AddError(TEXT("fight again didn't reset the encounter"));
+				return true;
+			}
+			return false;
+		}
+		Test->TestEqual(TEXT("full health"), Health.Current, Health.BaseMax, 0.5f);
+		Test->TestEqual(TEXT("the floor is back"), Health.Floor, Boss->PhaseTransitionHealth);
+		Test->TestEqual(TEXT("phase one"), Boss->GetPhase(), 1);
+		Test->TestEqual(TEXT("phase one's glide"), Boss->GetLiveGlideSpeed(), W.PhaseOneGlide);
+		Test->TestEqual(TEXT("no darkening"), Boss->GetDarkenAlpha(), 0.f);
+		Test->TestEqual(TEXT("no transformation effects"), Boss->GetTransformationEffectCount(), 0);
+		Test->TestTrue(TEXT("hidden until you come close"), Boss->IsHidden());
+		Test->TestEqual(TEXT("your health is full"), Player->GetCombatant()->State.Health.Current, Player->GetCombatant()->State.Health.BaseMax, 0.5f);
+		Test->TestTrue(TEXT("the encounter is dormant"), Flow.GetStage() == EEncounterStage::Dormant);
+		Test->TestEqual(TEXT("a second attempt"), Flow.GetAttempt(), 2);
+		return true;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeLifecycle, "BossTest.Smoke.Lifecycle", SmokeTestFlags)
+bool FSmokeLifecycle::RunTest(const FString& Parameters)
+{
+	SetSmokeStartAwake(false);
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FWatchLifecycle(this, MakeShared<FLifeWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FCheckNoTimeouts(this));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
+struct FRetryCounts
+{
+	int32 Actors = 0;
+	int32 BossComponents = 0;
+	int32 PlayerComponents = 0;
+	int32 Particles = 0;
+};
+
+struct FRetryWatch
+{
+	double Start = 0.0;
+	double PhaseStart = 0.0;
+	int32 Round = 0;
+	int32 Phase = 0;
+	bool bHaveBaseline = false;
+	FRetryCounts Baseline;
+};
+
+namespace
+{
+	FRetryCounts CountRetryThings(UWorld* World, const APlayerCharacter* Player, const ABossCharacter* Boss)
+	{
+		FRetryCounts C;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			++C.Actors;
+		}
+		C.BossComponents = Boss->GetComponents().Num();
+		C.PlayerComponents = Player->GetComponents().Num();
+		for (TObjectIterator<UParticleSystemComponent> It; It; ++It)
+		{
+			C.Particles += It->GetWorld() == World && IsValid(*It) && It->IsRegistered() ? 1 : 0;
+		}
+		return C;
+	}
+}
+
+// Ten attempts that each end differently (a reset with his ring in flight, a reset mid-transformation, your death and
+// the encounter's own reset), then nothing may be left over: actors, components, effects, health, phase, habits.
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FWatchRetries, FAutomationTestBase*, Test, TSharedRef<FRetryWatch>, Watch);
+bool FWatchRetries::Update()
+{
+	FRetryWatch& W = Watch.Get();
+	UWorld* World = PlayWorld();
+	APlayerCharacter* Player = SmokePlayer(World);
+	ABossCharacter* Boss = SmokeBoss(World);
+	ABossTestGameMode* Mode = SmokeMode(World);
+	if (!Player || !Boss || !Mode)
+	{
+		Test->AddError(TEXT("no player, boss or game mode"));
+		return true;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (W.Start <= 0.0)
+	{
+		W.Start = W.PhaseStart = Now;
+	}
+	if (Now - W.Start > 150.0)
+	{
+		Test->AddError(FString::Printf(TEXT("ran out of time in round %d, phase %d"), W.Round, W.Phase));
+		return true;
+	}
+	auto Next = [&](int32 Phase) { W.Phase = Phase; W.PhaseStart = Now; };
+	const int32 Kind = W.Round % 3;
+	switch (W.Phase)
+	{
+	case 0: // ready: past the intro with his AI off
+		if (!SmokeBossReady(Boss))
+		{
+			return false;
+		}
+		if (!W.bHaveBaseline)
+		{
+			W.Baseline = CountRetryThings(World, Player, Boss);
+			W.bHaveBaseline = true;
+		}
+		if (Kind == 0)
+		{
+			PlaceSmokePlayer(Player, Boss, 750.f, 0.f);
+			Boss->ForceAction(6); // Judgment Slam: its ring will be in flight at the reset
+		}
+		else if (Kind == 1)
+		{
+			// Straight to 60%: the transformation starts at once with his AI off.
+			Boss->SetHealthForTesting(Boss->GetCombatant()->State.Health.Floor + 1.f);
+			FCombatHitContext Hit;
+			Hit.Damage = 10.f;
+			Hit.AttackInstanceId = 910000 + W.Round;
+			FHitRegistry Registry;
+			Boss->FindComponentByClass<UCombatantComponent>()->ReceiveHit(Hit, Registry, Player);
+		}
+		else
+		{
+			FCombatHitContext Lethal;
+			Lethal.Damage = 100000.f;
+			Lethal.AttackInstanceId = 920000 + W.Round;
+			FHitRegistry Registry;
+			Player->FindComponentByClass<UCombatantComponent>()->ReceiveHit(Lethal, Registry, Boss);
+		}
+		Next(1);
+		return false;
+	case 1: // end the attempt
+		if (Kind == 2)
+		{
+			// Your death: the encounter fades and resets by itself.
+			if (!Boss->IsDormant() && Mode->GetEncounter().GetStage() != EEncounterStage::Dormant)
+			{
+				return false;
+			}
+		}
+		else
+		{
+			if (Now - W.PhaseStart < (Kind == 0 ? 2.2 : 3.0))
+			{
+				return false;
+			}
+			if (Kind == 1 && !Boss->IsTransforming())
+			{
+				Test->AddError(FString::Printf(TEXT("round %d: no transformation to reset"), W.Round));
+				return true;
+			}
+			Mode->ResetEncounter();
+		}
+		{
+			const FCombatantState& B = Boss->GetCombatant()->State;
+			const FCombatantState& P = Player->GetCombatant()->State;
+			const FString R = FString::Printf(TEXT("round %d: "), W.Round);
+			Test->TestEqual(R + TEXT("his health full"), B.Health.Current, B.Health.BaseMax, 0.5f);
+			Test->TestEqual(R + TEXT("his floor back"), B.Health.Floor, Boss->PhaseTransitionHealth);
+			Test->TestEqual(R + TEXT("phase one"), Boss->GetPhase(), 1);
+			Test->TestEqual(R + TEXT("no poise"), B.Poise.Current(), 0.f);
+			Test->TestEqual(R + TEXT("no darkening"), Boss->GetDarkenAlpha(), 0.f);
+			Test->TestEqual(R + TEXT("no transformation effects"), Boss->GetTransformationEffectCount(), 0);
+			Test->TestEqual(R + TEXT("no ring or projectile"), Boss->GetDelivery()->GetLiveCount(), 0);
+			Test->TestEqual(R + TEXT("no delivery effects"), Boss->GetDelivery()->GetEffectCount(), 0);
+			float Habits = 0.f;
+			for (float Score : Boss->GetAnalyzer().GetSnapshot().Scores)
+			{
+				Habits += Score;
+			}
+			Test->TestEqual(R + TEXT("he forgot your habits"), Habits, 0.f);
+			Test->TestEqual(R + TEXT("your health full"), P.Health.Current, P.Health.BaseMax, 0.5f);
+			Test->TestEqual(R + TEXT("no fragments"), P.Health.Fragments, 0);
+			Test->TestEqual(R + TEXT("both heals"), Player->GetActions().GetHealCharges(), 2);
+			Test->TestEqual(R + TEXT("full stamina"), Player->GetActions().Stamina.Current, Player->GetActions().Stamina.Max, 0.5f);
+			Test->TestFalse(R + TEXT("you can be hurt"), P.bImmune);
+		}
+		++W.Round;
+		Next(W.Round < 10 ? 0 : 2);
+		return false;
+	default: // after the last round, let fading effects finish, then count again
+		if (Now - W.PhaseStart < 4.0)
+		{
+			return false;
+		}
+		{
+			const FRetryCounts C = CountRetryThings(World, Player, Boss);
+			Test->TestEqual(TEXT("no extra actors after ten attempts"), C.Actors, W.Baseline.Actors);
+			Test->TestEqual(TEXT("no extra components on him"), C.BossComponents, W.Baseline.BossComponents);
+			Test->TestEqual(TEXT("no extra components on you"), C.PlayerComponents, W.Baseline.PlayerComponents);
+			Test->TestTrue(FString::Printf(TEXT("no effects left behind (%d now, %d at the start)"), C.Particles, W.Baseline.Particles),
+				C.Particles <= W.Baseline.Particles);
+		}
+		return true;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeTenRetries, "BossTest.Smoke.TenRetriesLeakNothing", SmokeTestFlags)
+bool FSmokeTenRetries::RunTest(const FString& Parameters)
+{
+	SetSmokeStartAwake(true);
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FWatchRetries(this, MakeShared<FRetryWatch>()));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	return true;
 }

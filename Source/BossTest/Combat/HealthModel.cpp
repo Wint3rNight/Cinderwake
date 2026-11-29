@@ -12,7 +12,8 @@ bool FHealthModel::IsDead() const
 
 float FHealthModel::ApplyDamage(float Amount)
 {
-	const float Dealt = FMath::Clamp(Amount, 0.f, Current);
+	// Anything past the floor is thrown away.
+	const float Dealt = FMath::Clamp(Amount, 0.f, FMath::Max(0.f, Current - FMath::Max(Floor, 0.f)));
 	Current -= Dealt;
 	return Dealt;
 }

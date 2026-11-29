@@ -22,7 +22,7 @@ namespace
 	bool IsAlive(const AActor* Actor)
 	{
 		const UCombatantComponent* Combatant = Actor ? Actor->FindComponentByClass<UCombatantComponent>() : nullptr;
-		return Combatant && !Combatant->IsDead();
+		return Combatant && !Combatant->IsDead() && !Actor->IsHidden(); // a hidden boss (dormant) isn't there yet
 	}
 }
 

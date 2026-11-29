@@ -1,4 +1,5 @@
 #include "UI/BossTestHUD.h"
+#include "BossTestGameMode.h"
 
 #include "Boss/BossCharacter.h"
 #include "Combat/CombatantComponent.h"
@@ -60,6 +61,7 @@ void ABossTestHUD::DrawHUD()
 {
 	Super::DrawHUD();
 	DrawBossBar();
+	DrawEncounter();
 	const APlayerCharacter* Player = Cast<APlayerCharacter>(GetOwningPawn());
 	if (!Player || !Player->GetCombatant())
 	{
@@ -135,8 +137,10 @@ void ABossTestHUD::DrawBossBar()
 		}
 	}
 	const ABossCharacter* Boss = CachedBoss.Get();
-	if (!Boss || !Boss->GetCombatant() || !Canvas)
+	// No bar until he's there.
+	if (!Boss || !Boss->GetCombatant() || !Canvas || Boss->IsDormant())
 	{
+		bTrailStarted = false;
 		return;
 	}
 	const FHealthModel& Health = Boss->GetCombatant()->State.Health;
@@ -162,8 +166,11 @@ void ABossTestHUD::DrawBossBar()
 	DrawRect(FLinearColor(0.10f, 0.03f, 0.03f), X, Y, Width, Height);
 	DrawRect(FLinearColor(0.85f, 0.68f, 0.18f), X + Bar.Fill, Y, Bar.Trail, Height);
 	DrawRect(FLinearColor(0.55f, 0.05f, 0.04f), X, Y, Bar.Fill, Height);
-	// Where the transformation starts.
-	DrawRect(FLinearColor(0.9f, 0.9f, 0.9f, 0.7f), X + Bar.PhaseMark - 1.f, Y - 3.f, 2.f, Height + 6.f);
+	// Where the transformation starts, until it has happened.
+	if (Boss->GetPhase() == 1)
+	{
+		DrawRect(FLinearColor(0.9f, 0.9f, 0.9f, 0.7f), X + Bar.PhaseMark - 1.f, Y - 3.f, 2.f, Height + 6.f);
+	}
 
 	// His poise under it, so you can see how close a stagger is. Grey while he's immune.
 	const FPoiseModel& Poise = Boss->GetCombatant()->State.Poise;
@@ -184,4 +191,45 @@ FPoiseBarLayout LayoutPoiseBar(float Current, float Threshold, bool bImmune, flo
 	Out.bVisible = Current > 0.f || bImmune;
 	Out.bGrey = bImmune;
 	return Out;
+}
+
+void ABossTestHUD::DrawEncounter()
+{
+	const ABossTestGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<ABossTestGameMode>() : nullptr;
+	if (!Mode || !Canvas || !GEngine)
+	{
+		return;
+	}
+	const FEncounterFlow& Flow = Mode->GetEncounter();
+	UFont* Font = GEngine->GetLargeFont();
+
+	// The death or victory message, centred on a dark band.
+	const float Alpha = Flow.GetMessageAlpha();
+	if (Alpha > 0.f && Font)
+	{
+		const bool bDeath = Flow.GetStage() == EEncounterStage::PlayerDead;
+		const FString Text = bDeath ? TEXT("YOUR SOUL IS HARVESTED") : TEXT("THE HARVESTER FALLS");
+		const FLinearColor Colour = bDeath ? FLinearColor(0.62f, 0.08f, 0.06f, Alpha) : FLinearColor(0.90f, 0.78f, 0.45f, Alpha);
+		const float Scale = 2.5f;
+		float W = 0.f;
+		float H = 0.f;
+		GetTextSize(Text, W, H, Font, Scale);
+		const float Y = Canvas->ClipY * 0.42f;
+		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f * Alpha), 0.f, Y - H * 0.6f, Canvas->ClipX, H * 2.2f);
+		DrawText(Text, Colour, (Canvas->ClipX - W) * 0.5f, Y, Font, Scale);
+		if (Flow.IsChoiceShown())
+		{
+			const FString Choice = TEXT("R   fight again          Esc   quit");
+			float CW = 0.f;
+			float CH = 0.f;
+			GetTextSize(Choice, CW, CH, Font, 1.f);
+			DrawText(Choice, FLinearColor(0.85f, 0.82f, 0.75f), (Canvas->ClipX - CW) * 0.5f, Y + H * 1.9f, Font, 1.f);
+		}
+	}
+
+	// The fade to black around a reset, over everything.
+	if (Flow.GetFade() > 0.f)
+	{
+		DrawRect(FLinearColor(0.f, 0.f, 0.f, Flow.GetFade()), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
+	}
 }

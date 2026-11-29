@@ -144,6 +144,13 @@ class BOSSTEST_API FBossDirector
 {
 public:
 	void Init(TArray<FBossOption> InOptions, TArray<FBossComboOption> InCombos, const FBossDirectorTuning& InTuning);
+	// New pause, breather and stop weight, keeping everything he remembers.
+	void SetPauses(float InCommitPause, float InBreather, float InStopShare)
+	{
+		Tuning.CommitPause = InCommitPause;
+		Tuning.Breather = InBreather;
+		Tuning.StopShare = InStopShare;
+	}
 	void Reset();   // forget everything for a new attempt, but keep the moves
 
 	// Called every frame to update distances, cooldowns and timers. Returns true when the distance band changed.

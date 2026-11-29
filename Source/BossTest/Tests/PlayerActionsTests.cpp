@@ -1544,4 +1544,24 @@ bool FActionsRiposteAtChain::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsTuningAppliesLive, "BossTest.Player.Actions.TuningAppliesLive", ActionsTestFlags)
+bool FActionsTuningAppliesLive::RunTest(const FString& Parameters)
+{
+	// New numbers mid-fight reach the stamina model and the buffer without resetting what's going on.
+	FPlayerActions A;
+	A.Reset();
+	A.Stamina.Spend(30.f);
+	const float Before = A.Stamina.Current;
+	A.Tuning.StaminaRegenRate = 99.f;
+	A.Tuning.InputBuffer = 0.3f;
+	A.ApplyTuning();
+	TestEqual(TEXT("the new regeneration rate is in"), A.Stamina.RegenRate, 99.f);
+	TestEqual(TEXT("the new buffer window is in"), A.Buffer.Window, 0.3f);
+	TestEqual(TEXT("stamina wasn't refilled"), A.Stamina.Current, Before);
+	A.Tuning.StaminaMax = 50.f;
+	A.ApplyTuning();
+	TestEqual(TEXT("a lower max trims stamina to it"), A.Stamina.Current, 50.f);
+	return true;
+}
+
 #endif

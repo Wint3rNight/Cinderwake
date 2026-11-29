@@ -81,6 +81,7 @@ namespace
 {
 	void QueuePerfRun(const FString& Map, const FString& Label)
 	{
+		if (IConsoleVariable* Awake = IConsoleManager::Get().FindConsoleVariable(TEXT("BossTest.StartAwake"))) { Awake->Set(1, ECVF_SetByConsole); } // start with him awake
 		ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(Map));
 		ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 		ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(8.f));

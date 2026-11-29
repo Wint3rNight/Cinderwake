@@ -1,4 +1,5 @@
 #include "Player/BossTestPlayerController.h"
+#include "BossTestGameMode.h"
 
 #include "Boss/BossCharacter.h"
 #include "Combat/AttackComponent.h"
@@ -49,12 +50,32 @@ void ABossTestPlayerController::HandleDebugKeys()
 
 	if (WasInputKeyJustPressed(EKeys::H)) bShowHelp = !bShowHelp;
 	if (WasInputKeyJustPressed(EKeys::Two)) UAttackComponent::SetDrawDebug(!UAttackComponent::ShouldDrawDebug());
-	if (WasInputKeyJustPressed(EKeys::R))
+	// R: after the victory, fight again; any other time, the debug reset. Esc: quit, once the victory offers it.
+	if (ABossTestGameMode* Mode = GetWorld()->GetAuthGameMode<ABossTestGameMode>())
+	{
+		if (WasInputKeyJustPressed(EKeys::R))
+		{
+			if (Mode->GetEncounter().IsChoiceShown())
+			{
+				Mode->PressFightAgain();
+			}
+			else
+			{
+				Mode->ResetEncounter();
+			}
+		}
+		if (WasInputKeyJustPressed(EKeys::Escape))
+		{
+			Mode->PressQuit();
+		}
+	}
+	else if (WasInputKeyJustPressed(EKeys::R))
 	{
 		if (Player) Player->ResetPlayer();
-		if (B) B->ResetBoss();
+		if (B) B->ResetBoss(false);
 	}
 	if (Player && WasInputKeyJustPressed(EKeys::Seven)) Player->AddFragmentForTesting();
+	if (Player && WasInputKeyJustPressed(EKeys::Six)) Player->ToggleInvincible();
 
 	if (!B)
 	{
@@ -65,6 +86,8 @@ void ABossTestPlayerController::HandleDebugKeys()
 	if (WasInputKeyJustPressed(EKeys::Four)) B->SelectNextAction();
 	if (WasInputKeyJustPressed(EKeys::Nine)) B->ForceStagger();
 	if (WasInputKeyJustPressed(EKeys::Eight)) B->ForcePosture(); // the aura circle, skipping its usual conditions
+	if (WasInputKeyJustPressed(EKeys::Five)) B->ForceTransformation();
+	if (WasInputKeyJustPressed(EKeys::Zero)) B->KillForDebug();
 }
 
 void ABossTestPlayerController::DrawDebugText() const
@@ -83,6 +106,7 @@ void ABossTestPlayerController::DrawDebugText() const
 	{
 		Line(TEXT("H hide help | WASD move, mouse look, Shift sprint (LMB = sprint attack) | LMB light, RMB or F heavy (hold to charge) | Space dodge (LMB / RMB after: dodge attacks) | Q or mouse back button: guard | E heal | Tab lock-on"), FColor::Silver);
 		Line(TEXT("1 boss AI on/off | 2 hitboxes | 3 force his selected action, 4 select the next (shown in his debug lines) | 8 force his aura circle (stand at mid range) | 9 force a stagger | 7 take a soul fragment | R reset"), FColor::Silver);
+		Line(TEXT("5 transform him now (phase two) | 0 kill him | 6 you're invincible on/off"), FColor::Silver);
 	}
 	if (const ABossCharacter* B = Boss())
 	{

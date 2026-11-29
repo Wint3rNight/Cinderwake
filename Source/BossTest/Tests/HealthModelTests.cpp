@@ -104,3 +104,30 @@ bool FHealthResetRuntime::RunTest(const FString& Parameters)
 }
 
 #endif
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHealthFloor, "BossTest.Combat.Health.FloorStopsDamage", HealthTestFlags)
+bool FHealthFloor::RunTest(const FString& Parameters)
+{
+	// A floor stops health there and throws the rest of the hit away; only what landed counts as dealt.
+	FHealthModel H;
+	H.BaseMax = 4500.f;
+	H.Current = 2750.f;
+	H.Floor = 2700.f;
+	TestEqual(TEXT("a hit past the floor deals only what's above it"), H.ApplyDamage(120.f), 50.f, HealthTol);
+	TestEqual(TEXT("health stops at the floor"), H.Current, 2700.f, HealthTol);
+	TestTrue(TEXT("at the floor"), H.IsAtFloor());
+	TestEqual(TEXT("more hits deal nothing"), H.ApplyDamage(80.f), 0.f, HealthTol);
+	TestFalse(TEXT("and never kill"), H.IsDead());
+	H.Floor = 0.f;
+	TestEqual(TEXT("with the floor gone, damage lands again"), H.ApplyDamage(80.f), 80.f, HealthTol);
+	TestFalse(TEXT("no floor: never at it"), H.IsAtFloor());
+	H.Floor = 2700.f;
+	H.ResetRuntime();
+	TestEqual(TEXT("a reset fills health and keeps the floor"), H.Current, 4500.f, HealthTol);
+	TestEqual(TEXT("floor kept"), H.Floor, 2700.f, HealthTol);
+	return true;
+}
+
+#endif

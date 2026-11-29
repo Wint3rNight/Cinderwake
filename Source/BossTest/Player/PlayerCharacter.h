@@ -32,6 +32,10 @@ public:
 	explicit APlayerCharacter(const FObjectInitializer& ObjectInitializer);
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+#if WITH_EDITOR
+	// A number changed in the Details panel while playing takes effect at once.
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
+#endif
 	virtual void PossessedBy(AController* NewController) override;
 
 	// ---- Attacks (data assets in Content/BossTest/Attacks/Player) ----
@@ -308,7 +312,16 @@ public:
 
 	// Puts everything back for a retry: full health, both heal charges, full stamina, no fragments, back at the start.
 	void ResetPlayer();
+
+	// Shakes the camera, as on a heavy hit.
+	void KickCamera(float Amplitude, float Duration) { CameraKick(Amplitude, Duration); }
+	// Points the camera at Target with the arm at ArmLength (the boss's transformation); null goes back to normal.
+	void SetFraming(const AActor* Target, float ArmLength);
+	bool IsFraming() const { return FrameTarget.IsValid(); }
 	void AddFragmentForTesting();
+	// Debug: nothing can hurt you (stays on through resets until toggled off).
+	void ToggleInvincible();
+	bool IsInvincible() const { return bInvincible; }
 	void SetStaminaForTesting(float Value) { Actions.Stamina.Current = Value; }
 
 protected:
@@ -360,6 +373,7 @@ private:
 	void TickMovement();
 	void SyncCombatant();
 	void ApplyGuardTuning();
+	void BuildDodgeProfile();
 	void TickCamera();
 	void PlayReaction(bool bKnockdown);
 	float KnockdownGetUpIn = -1.f; // gameplay seconds until the knockdown's get-up clip starts; below 0 when none waits
@@ -434,6 +448,10 @@ private:
 	FVector StartLocation = FVector::ZeroVector;
 	FRotator StartRotation = FRotator::ZeroRotator;
 	FVector BaseSocketOffset = FVector::ZeroVector;
+	float BaseArmLength = 0.f;
+	bool bInvincible = false;
+	float FrameArmLength = 0.f;
+	TWeakObjectPtr<const AActor> FrameTarget;
 	float KickAmplitude = 0.f;
 	float KickTime = 0.f;
 	float KickDuration = 0.f;

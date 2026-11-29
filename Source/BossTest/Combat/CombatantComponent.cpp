@@ -25,6 +25,18 @@ void UCombatantComponent::BeginPlay()
 	State.Poise.ResetRuntime();
 }
 
+#if WITH_EDITOR
+void UCombatantComponent::PostEditChangeProperty(FPropertyChangedEvent& Event)
+{
+	Super::PostEditChangeProperty(Event);
+	if (HasBegunPlay())
+	{
+		ApplyTuning();
+		State.Health.Current = FMath::Min(State.Health.Current, State.Health.Max());
+	}
+}
+#endif
+
 void UCombatantComponent::ApplyTuning()
 {
 	State.Health.BaseMax = MaxHealth;

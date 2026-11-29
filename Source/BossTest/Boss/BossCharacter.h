@@ -7,6 +7,7 @@
 #include "GameFramework/Character.h"
 #include "Boss/BossDirector.h"
 #include "Boss/BossStateMachine.h"
+#include "Boss/Transformation.h"
 #include "Combat/WeaponSounds.h"
 #include "BossCharacter.generated.h"
 
@@ -226,6 +227,10 @@ public:
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+#if WITH_EDITOR
+	// A number changed in the Details panel while playing takes effect at once.
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
+#endif
 
 	// ---- Attacks ----
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Attacks")
@@ -459,6 +464,71 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Encounter")
 	bool bAIEnabled = true;
 
+	UPROPERTY(EditAnywhere, Category = "Boss|Encounter", meta = (ToolTip = "He wakes when the player comes this close to his spot (cm, centre to centre)"))
+	float WakeDistance = 950.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Encounter", meta = (ToolTip = "How much faster the intro plays on a retry"))
+	float RetryIntroRate = 1.5f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Encounter", meta = (ToolTip = "Marks his spot while he's dormant"))
+	TObjectPtr<class UParticleSystem> DormantMarkerEffect;
+
+	// ---- The transformation ----
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Transformation", meta = (ToolTip = "He plants the hammer, kneels, rises with his head thrown back and leaves the floor"))
+	TObjectPtr<UAnimSequenceBase> TransformationClip;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Transformation", meta = (ShowOnlyInnerProperties))
+	FTransformationScript TransformationScript;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Transformation", meta = (ToolTip = "Seconds the clip blends in over whatever he was doing"))
+	float TransformationBlendIn = 0.4f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Transformation", meta = (ToolTip = "Seconds back to his idle when it ends"))
+	float TransformationBlendOut = 0.5f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Transformation", meta = (ToolTip = "Where the hammer hits the floor as he kneels"))
+	TObjectPtr<class UParticleSystem> KneelEffect;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Transformation", meta = (ToolTip = "On his body while the souls flow in, until the burst"))
+	TArray<TObjectPtr<class UParticleSystem>> ConsumeEffects;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Transformation", meta = (ToolTip = "On his face at the roar"))
+	TObjectPtr<class UParticleSystem> RoarFaceEffect;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Transformation", meta = (ToolTip = "At his feet at the roar"))
+	TObjectPtr<class UParticleSystem> RoarFloorEffect;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Transformation", meta = (ToolTip = "The soul burst from his chest (looks only)"))
+	TObjectPtr<class UParticleSystem> BurstEffect;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Transformation", meta = (ToolTip = "On his body from the lift-off to the end of the fight"))
+	TObjectPtr<class UParticleSystem> PhaseTwoBodyEffect;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Transformation", meta = (ToolTip = "On the hammer from the lift-off to the end of the fight"))
+	TObjectPtr<class UParticleSystem> PhaseTwoHammerEffect;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Transformation", meta = (ToolTip = "The darkened arena's colour: each channel multiplies the picture"))
+	FLinearColor DarkenGain = FLinearColor(0.55f, 0.62f, 0.6f);
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Transformation", meta = (ToolTip = "The darkened arena's saturation (1 = unchanged)"))
+	float DarkenSaturation = 0.7f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Transformation", meta = (ToolTip = "Seconds the arena takes to darken"))
+	float DarkenTime = 1.5f;
+
+	// ---- Phase two: his movement after the transformation ----
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "cm/s"))
+	float PhaseTwoGlideSpeed = 450.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "cm/s^2"))
+	float PhaseTwoGlideAcceleration = 1200.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Degrees per second he turns outside attacks"))
+	float PhaseTwoTurnRate = 180.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "cm/s, when chasing you down"))
+	float PhaseTwoPursuitSpeed = 600.f;
+
 	// ---- Read by the HUD and the debug controller ----
 	const UCombatantComponent* GetCombatant() const { return Combatant; }
 	const UAttackComponent* GetAttacks() const { return Attacks; }
@@ -487,8 +557,25 @@ public:
 	const UDeliveryComponent* GetDelivery() const { return Delivery; }
 	void ForceStagger();
 	void ForcePosture();        // tests and debugging: the aura circle now (AI off)
+	void ForceTransformation(); // debugging: drops him to 60% so the transformation starts at its next safe moment
+	void KillForDebug();        // debugging: a lethal hit now, skipping the 60% floor
+	float GetLiveGlideSpeed() const { return LiveGlideSpeed; }  // this phase's glide (phase two swaps in its own)
 	bool IsPostureFXActive() const { return PostureFX.Num() > 0; }
-	void ResetBoss();
+	void SetHealthForTesting(float Value);
+	void RemoveHealthFloorForTesting();
+	// Back to the start: dormant (hidden, waiting to be woken) or, with bDormant false, straight into the intro.
+	void ResetBoss(bool bDormant = true);
+
+	// ---- The encounter ----
+	// Wakes him from dormant into the intro; a retry plays the intro faster. Does nothing unless he's dormant.
+	void Wake(bool bRetry);
+	bool IsDormant() const { return States.GetState() == EBossState::Dormant; }
+	bool IsTransforming() const { return States.GetState() == EBossState::Transformation; }
+	int32 GetPhase() const { return Phase; }
+	FVector GetHomeLocation() const { return HomeTransform.GetLocation(); }
+	float GetTransformationTime() const { return TransformTime; }
+	float GetDarkenAlpha() const { return DarkenAlpha; }
+	int32 GetTransformationEffectCount() const { return TransformFX.Num() + PhaseTwoFX.Num(); }
 
 	// ---- The finishing blow ----
 	// True if his stagger's finisher window is open and Who is in front of him and close enough.
@@ -515,6 +602,18 @@ private:
 	void IgnoreCamera();
 	float SwingRange() const;
 	void StartIntro();
+	void EnterDormant();
+	void ShowForFight();
+	void CheckTransformationTrigger();
+	void StartTransformation();
+	void TickTransformation(float DeltaSeconds);
+	void FireTransformBeat(ETransformBeat Beat);
+	void BeginPhaseTwo();
+	void ClearTransformationEffects(bool bAlsoPhaseTwo);
+	void ApplyPhaseValues(int32 InPhase);
+	void ApplyDarkeningLook();
+	class UParticleSystemComponent* SpawnAttached(class UParticleSystem* Effect, FName Socket);
+	bool PlayerIsDead() const;
 	void Evaluate();
 	void StartSwing(const FString& Reason);
 	// With bRollCombo, the combo is picked after the action's version, so a version that ends alone gets no combo.
@@ -606,6 +705,31 @@ private:
 	FTransform HomeTransform;
 	FVector ArenaCentre = FVector::ZeroVector;
 	float IntroLength = 0.f;
+	float IntroRate = 1.f;
+
+	// The transformation and the phases.
+	int32 Phase = 1;
+	bool bTransformPending = false;     // his health reached the floor; the transformation waits for a safe moment
+	float TransformTime = 0.f;
+	float LastBeatTime = -1.f;
+	float DarkenAlpha = 0.f;
+	float DarkenTarget = 0.f;
+	float LiveGlideSpeed = 0.f;         // the movement he uses now: phase one's settings, or phase two's
+	float LiveGlideAcceleration = 0.f;
+	float LiveTurnRate = 0.f;
+	float LivePursuitSpeed = 0.f;
+
+	UPROPERTY()
+	TObjectPtr<class UPostProcessComponent> Darkening;
+
+	UPROPERTY()
+	TArray<TObjectPtr<class UParticleSystemComponent>> TransformFX;   // the consumption swirls, gone at the burst
+
+	UPROPERTY()
+	TArray<TObjectPtr<class UParticleSystemComponent>> PhaseTwoFX;    // the flames and the hammer's energy, for all of phase two
+
+	UPROPERTY()
+	TObjectPtr<class UParticleSystemComponent> DormantFX;
 	bool bRecoveringSent = false;
 
 	UPROPERTY()

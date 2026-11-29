@@ -24,6 +24,8 @@ const TCHAR* FBossStateMachine::StateName(EBossState S)
 	case EBossState::Reposition: return TEXT("reposition");
 	case EBossState::Posture: return TEXT("aura");
 	case EBossState::Reading: return TEXT("reading");
+	case EBossState::Dormant: return TEXT("dormant");
+	case EBossState::Transformation: return TEXT("transformation");
 	}
 	return TEXT("?");
 }
@@ -49,9 +51,21 @@ bool FBossStateMachine::IsLegal(EBossState From, EBossState To)
 	{
 		return false; // only Reset() leaves death
 	}
+	if (From == EBossState::Dormant)
+	{
+		return To == EBossState::Intro; // before the fight, the only way out is waking up
+	}
 	if (To == EBossState::Dead)
 	{
 		return true;
+	}
+	if (To == EBossState::Transformation)
+	{
+		return From != EBossState::Intro && From != EBossState::Transformation; // from anywhere in the fight, once
+	}
+	if (From == EBossState::Transformation)
+	{
+		return To == EBossState::Neutral || To == EBossState::Evaluate || To == EBossState::Paused;
 	}
 	if (To == EBossState::Stagger)
 	{
@@ -108,7 +122,8 @@ float FBossStateMachine::DefaultTimeout(EBossState S)
 	case EBossState::Reposition: return 2.3f;  // the longest reposition plus some slack
 	case EBossState::Posture: return 3.8f;     // a fallback; callers pass the rolled length
 	case EBossState::Reading: return 1.7f;     // the reading beat plus some slack
-	default: return -1.f;                      // paused (a debug state) and dead never time out
+	case EBossState::Transformation: return 7.f; // the whole sequence plus some slack
+	default: return -1.f;                      // paused (a debug state), dormant and dead never time out
 	}
 }
 
@@ -120,7 +135,9 @@ EBossPriority FBossStateMachine::GetHeldPriority() const
 	case EBossState::Attack: return bAttackRecovering ? EBossPriority::Recovery : EBossPriority::CommittedAttack;
 	case EBossState::Stagger:
 	case EBossState::CastBroken: return EBossPriority::Stagger;
-	case EBossState::Dead: return EBossPriority::Death;
+	case EBossState::Dead:
+	case EBossState::Dormant: return EBossPriority::Death;
+	case EBossState::Transformation: return EBossPriority::Transformation;
 	default: return EBossPriority::Decision;
 	}
 }
@@ -281,6 +298,13 @@ bool FBossStateMachine::Tick(float Dt)
 	Record(State, EBossState::Evaluate, EBossPriority::Scripted, true, Why, true);
 	Enter(EBossState::Evaluate, -1.f);
 	return true;
+}
+
+void FBossStateMachine::ResetDormant()
+{
+	Reset();
+	State = EBossState::Dormant;
+	Timeout = -1.f;
 }
 
 void FBossStateMachine::Reset(float IntroTimeout)

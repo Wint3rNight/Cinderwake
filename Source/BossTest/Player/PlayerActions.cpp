@@ -95,7 +95,7 @@ void FPlayerActions::Press(EPlayerInput Input)
 	Buffer.Press(Input);
 }
 
-void FPlayerActions::Reset()
+void FPlayerActions::ApplyTuning()
 {
 	Stamina.Max = Tuning.StaminaMax;
 	Stamina.RegenRate = Tuning.StaminaRegenRate;
@@ -103,8 +103,14 @@ void FPlayerActions::Reset()
 	Stamina.ExhaustedRegenDelay = Tuning.ExhaustedRegenDelay;
 	Stamina.ExhaustedUntil = Tuning.ExhaustedUntil;
 	Stamina.SprintDrain = Tuning.SprintDrain;
-	Stamina.ResetRuntime();
+	Stamina.Current = FMath::Min(Stamina.Current, Stamina.Max);
 	Buffer.Window = Tuning.InputBuffer;
+}
+
+void FPlayerActions::Reset()
+{
+	ApplyTuning();
+	Stamina.ResetRuntime();
 	Buffer.Clear();
 	State = EPlayerState::Free;
 	StateTime = 0.f;

@@ -3,6 +3,7 @@
 // UnrealEditor-Cmd BossTest.uproject -ExecCmds="Automation RunTests BossTestShots;Quit" -RenderOffscreen -unattended
 // Writes Saved/Screenshots/arena_*.png.
 #include "Misc/AutomationTest.h"
+#include "HAL/IConsoleManager.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 
@@ -89,6 +90,7 @@ bool FArenaShot::Update()
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FShotsArena, "BossTestShots.Arena", ShotTestFlags)
 bool FShotsArena::RunTest(const FString& Parameters)
 {
+	if (IConsoleVariable* Awake = IConsoleManager::Get().FindConsoleVariable(TEXT("BossTest.StartAwake"))) { Awake->Set(1, ECVF_SetByConsole); } // start with him awake
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(6.f));
