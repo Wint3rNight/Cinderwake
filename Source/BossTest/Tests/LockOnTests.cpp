@@ -1,4 +1,4 @@
-// Step 3, Task 4: lock-on rules (spec section 13).
+// Lock-on rules.
 #include "Misc/AutomationTest.h"
 #include "Player/LockOnComponent.h"
 

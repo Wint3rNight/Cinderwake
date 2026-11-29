@@ -1,6 +1,5 @@
-// Delivery types beyond the weapon sweep (Step 5, spec section 12), as plain C++ so they're unit tested: the shockwave
-// ring (Judgment Slam) and the projectile (Soul Mark). The boss's delivery component runs them on his clock and
-// resolves their hits through the target's combatant.
+// Attacks besides the weapon swing: the shockwave ring (Judgment Slam) and the projectile (Soul Mark).
+// Plain C++ so they're unit tested; the delivery component runs them.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -20,8 +19,8 @@ struct FRingBand
 struct FShockwaveRing
 {
 	float Radius = 0.f;
-	float Speed = 1000.f;      // cm/s (10 m/s)
-	float MaxRadius = 500.f;   // cm (5 m from the impact)
+	float Speed = 1000.f;      // cm/s
+	float MaxRadius = 500.f;   // cm from the impact
 	TSet<int32> Skip;          // target keys the direct strike already hit or that dodged it: one slam, one dodge
 
 	FRingBand Advance(float Dt)

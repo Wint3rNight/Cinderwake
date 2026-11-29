@@ -1,4 +1,4 @@
-// Step 2, Task 1: attack timelines (real seconds mapped onto clip time).
+// Attack timelines: real seconds mapped onto clip time.
 #include "Misc/AutomationTest.h"
 #include "Combat/AttackTimeline.h"
 #include "Combat/AttackDefinition.h"
@@ -10,7 +10,7 @@ namespace
 	constexpr EAutomationTestFlags TimelineTestFlags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
 	constexpr float TimelineTol = 1e-3f;
 
-	// Executioner's Swing on Swing1_Slow: windup 1.05, active 0.18, recovery 0.90.
+	// Executioner's Swing on Swing1_Slow.
 	FAttackTiming SwingTiming()
 	{
 		FAttackTiming T;
@@ -53,7 +53,7 @@ bool FTimelineClipMapping::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTimelineHold, "BossTest.Combat.Timeline.HoldFreezesPose", TimelineTestFlags)
 bool FTimelineHold::RunTest(const FString& Parameters)
 {
-	// Delayed Execution: 1.85 s windup, 1.25 s of it held at the loaded pose (clip 0.35).
+	// Delayed Execution: a long windup, most of it held at the loaded pose.
 	FAttackTiming T = SwingTiming();
 	T.Windup = 1.85f; T.Hold = 1.25f; T.ClipHoldAt = 0.35f;
 	const FAttackSample Held = EvaluateAttack(T, 1.0f);
@@ -68,7 +68,7 @@ bool FTimelineHold::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTimelineWindows, "BossTest.Combat.Timeline.ChainAndFreeWindows", TimelineTestFlags)
 bool FTimelineWindows::RunTest(const FString& Parameters)
 {
-	// Light 1 (Primary_A at speed 1.0): active 0.15-0.28, free at 0.70, chain from 0.38.
+	// Light 1 (Primary_A at normal speed).
 	FAttackTiming T;
 	T.Windup = 0.15f; T.Active = 0.13f; T.Recovery = 0.42f; T.ChainFrom = 0.38f;
 	T.ClipHoldAt = 0.15f; T.ClipActiveStart = 0.15f; T.ClipActiveEnd = 0.28f; T.ClipEnd = 0.70f;
@@ -102,9 +102,9 @@ bool FTimelineValidateOrder::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTimelineValidateStretch, "BossTest.Combat.Timeline.ValidateStretch", TimelineTestFlags)
 bool FTimelineValidateStretch::RunTest(const FString& Parameters)
 {
-	FAttackTiming T = SwingTiming(); // 0.40 s of clip played over a 1.05 s windup = 2.6x slower
+	FAttackTiming T = SwingTiming(); // the windup plays its clip more than 2x slower: too slow
 	TestTrue(TEXT("over 2x stretch warns"), HasPrefix(ValidateTiming(T), TEXT("Warning:")));
-	T.Hold = 0.6f;                   // the same windup with a hold: 0.40 s over 0.45 s
+	T.Hold = 0.6f;                   // the same windup with a hold: the moving part plays at a normal speed
 	TestFalse(TEXT("a hold instead of a stretch doesn't warn"), HasPrefix(ValidateTiming(T), TEXT("Warning:")));
 	return true;
 }
@@ -151,7 +151,7 @@ bool FTimelineLungeWindow::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDefinitionDefaults, "BossTest.Combat.Definition.DefaultsKeepPlayerBehaviour", TimelineTestFlags)
 bool FDefinitionDefaults::RunTest(const FString& Parameters)
 {
-	// The player's saved assets don't contain the Step 4 fields, so they get these C++ defaults.
+	// The player's saved assets don't have some newer fields, so they get these C++ defaults.
 	const UAttackDefinition* D = GetDefault<UAttackDefinition>();
 	TestEqual(TEXT("no tracking"), D->TrackingRate, 0.f);
 	TestEqual(TEXT("the lunge starts at the hit window"), D->LungeStartsBeforeActive, 0.f);
@@ -164,7 +164,7 @@ bool FDefinitionDefaults::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTimelineEasedHold, "BossTest.Combat.Timeline.EasedHoldIsContinuous", TimelineTestFlags)
 bool FTimelineEasedHold::RunTest(const FString& Parameters)
 {
-	// Executioner's Swing: a 1.05 s windup with a 0.40 s hold at the raised pose (clip 0.40), active at clip 0.43.
+	// Executioner's Swing with a hold at the raised pose.
 	FAttackTiming T;
 	T.Windup = 1.05f; T.Hold = 0.40f; T.Active = 0.18f; T.Recovery = 0.90f;
 	T.ClipHoldAt = 0.40f; T.ClipActiveStart = 0.43f; T.ClipActiveEnd = 0.57f; T.ClipEnd = 1.60f;
@@ -220,14 +220,14 @@ bool FTimelineValidateBranch::RunTest(const FString& Parameters)
 	Charged.Windup = 0.94f; Charged.Hold = 0.50f; Charged.ClipHoldAt = 0.26f; Charged.Recovery = 0.90f;
 	TestEqual(TEXT("the real pair at 0.40 s is valid"), ValidateBranch(Heavy, Charged, true, 0.40f).Num(), 0);
 	TestTrue(TEXT("too close to the strike (0.43 s of a 0.44 s windup)"), ValidateBranch(Heavy, Charged, true, 0.43f).Num() > 0);
-	// Step 4d: a variant on another clip restarts its own timeline at the branch (the charged heavy's deeper
-	// gather on Melee_B), so no pose has to match; it still has to come before the strike.
+	// A version on another clip restarts its own timeline at the branch (the charged heavy), so no pose has to match;
+	// it still has to come before the strike.
 	FAttackTiming Gather = Charged;
 	Gather.Windup = 0.74f; Gather.Hold = 0.30f; Gather.ClipHoldAt = 0.04f; Gather.ClipActiveStart = 0.52f;
 	TestEqual(TEXT("another clip, any pose: valid"), ValidateBranch(Heavy, Gather, false, 0.40f).Num(), 0);
 	TestTrue(TEXT("another clip, but too close to the strike"), ValidateBranch(Heavy, Gather, false, 0.43f).Num() > 0);
 	FAttackTiming Mismatched = Charged;
-	Mismatched.Windup = 1.10f; // a slower pre-hold windup: the pose at 0.40 s differs
+	Mismatched.Windup = 1.10f; // a slower windup before the hold: the pose at the branch differs
 	TestTrue(TEXT("a different pose at the branch"), ValidateBranch(Heavy, Mismatched, true, 0.40f).Num() > 0);
 	return true;
 }
@@ -235,8 +235,7 @@ bool FTimelineValidateBranch::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTimelineClipStartTrims, "BossTest.Combat.Timeline.ClipStartTrims", TimelineTestFlags)
 bool FTimelineClipStartTrims::RunTest(const FString& Parameters)
 {
-	// Step 4e: a borrowed clip can start partway in (Kwang's Ability_R skips its rising cut): the windup runs from
-	// ClipStartAt to the active start instead of from 0.
+	// A borrowed clip can start partway in (ClipStartAt): the windup runs from there to the active start instead of from 0.
 	FAttackTiming T;
 	T.ClipStartAt = 0.18f; T.ClipHoldAt = 0.18f; T.ClipActiveStart = 0.43f; T.ClipActiveEnd = 0.52f; T.ClipEnd = 1.50f;
 	T.Windup = 0.50f; T.Active = 0.09f; T.Recovery = 0.95f;
@@ -244,8 +243,7 @@ bool FTimelineClipStartTrims::RunTest(const FString& Parameters)
 	TestEqual(TEXT("halfway through the windup, halfway from the trim to the strike"), EvaluateAttack(T, 0.25f).ClipTime, 0.305f, 0.001f);
 	TestEqual(TEXT("the strike at the active start"), EvaluateAttack(T, 0.50f).ClipTime, 0.43f, 0.001f);
 	TestEqual(TEXT("valid"), ValidateTiming(T).Num(), 0);
-	// The first 4e charged heavy (since replaced by a creeping gather in the crouch): trimmed at 0.13, easing into the
-	// overhead pose at 0.17 over the whole 0.45 s hold (the drift is capped at the trim, so the hold starts at once).
+	// A trimmed clip easing into a hold over the whole hold (the drift is capped at the trim, so the hold starts at once).
 	FAttackTiming C;
 	C.ClipStartAt = 0.13f; C.ClipHoldAt = 0.17f; C.ClipActiveStart = 0.41f; C.ClipActiveEnd = 0.50f; C.ClipEnd = 1.27f;
 	C.Windup = 0.73f; C.Hold = 0.45f; C.bEaseIntoHold = true; C.Active = 0.10f; C.Recovery = 0.92f;
@@ -263,9 +261,9 @@ bool FTimelineClipStartTrims::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTimelineHoldCreeps, "BossTest.Combat.Timeline.HoldCreeps", TimelineTestFlags)
 bool FTimelineHoldCreeps::RunTest(const FString& Parameters)
 {
-	// After the 4e play (the charged heavy's frozen gather read as weird): a hold can creep at a steady slow rate from
-	// ClipHoldAt to ClipHoldTo instead of freezing, and the windup carries on from ClipHoldTo at its own rate.
-	FAttackTiming T; // the charged heavy's gather: the crouch at the clip's start, then the leap at full speed
+	// A hold can creep at a steady slow rate from ClipHoldAt to ClipHoldTo instead of freezing, and the windup carries
+	// on from ClipHoldTo at its own rate.
+	FAttackTiming T; // a gather: the crouch at the clip's start, then the leap at full speed
 	T.ClipHoldAt = 0.f; T.ClipHoldTo = 0.06f; T.ClipActiveStart = 0.41f; T.ClipActiveEnd = 0.50f; T.ClipEnd = 1.27f;
 	T.Windup = 0.73f; T.Hold = 0.38f; T.Active = 0.10f; T.Recovery = 0.92f;
 	TestTrue(TEXT("holding from the start"), EvaluateAttack(T, 0.f).Phase == EAttackPhase::Hold);
@@ -313,15 +311,14 @@ bool FTimelineHoldCreeps::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTimelineSpans, "BossTest.Combat.Timeline.Spans", TimelineTestFlags)
 bool FTimelineSpans::RunTest(const FString& Parameters)
 {
-	// Step 5: an attack can run across three clips. Double Execution's second hit: a lead-in (Swing1_Slow 0.57-1.50,
-	// his own re-raise), the main clip (Swing2_Slow), then a tail (its return clip, 0-0.97). The timeline works in one
-	// extended clip coordinate: the lead-in before the main clip's start, the tail after its end.
+	// An attack can run across three clips: a lead-in, the main clip, then a tail. The timeline works in one long clip
+	// time: the lead-in before the main clip's start, the tail after its end.
 	FAttackTiming T;
 	T.LeadInFrom = 0.57f; T.LeadInTo = 1.50f;
 	T.ClipActiveStart = 0.42f; T.ClipActiveEnd = 0.55f; T.ClipEnd = 1.53f;
 	T.TailFrom = 0.f; T.TailTo = 0.97f;
 	T.Windup = 0.55f; T.Active = 0.18f; T.Recovery = 1.15f;
-	const float WindupRate = 1.35f / 0.55f; // 0.93 s of lead-in plus 0.42 s of the main clip
+	const float WindupRate = 1.35f / 0.55f; // the lead-in plus the main clip up to its hit window, over the windup
 	FAttackSample S = EvaluateAttack(T, 0.f);
 	TestTrue(TEXT("starts in the lead-in"), S.Span == EAttackSpan::LeadIn);
 	TestEqual(TEXT("at the lead-in's first frame"), S.SpanTime, 0.57f, 0.001f);
@@ -356,8 +353,8 @@ bool FTimelineSpans::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTimelineHoldEase, "BossTest.Combat.Timeline.HoldEase", TimelineTestFlags)
 bool FTimelineHoldEase::RunTest(const FString& Parameters)
 {
-	// Delayed Execution: the same raise and eased stop as Executioner's Swing (a 0.40 s ease), then held still for the
-	// rest of a longer hold. Until the swing would have resumed, the two are identical: the deception is the timing.
+	// Delayed Execution: the same raise and eased stop as Executioner's Swing, then held still for the rest of a longer
+	// hold. Until the swing would have resumed, the two look identical: the trick is the timing.
 	FAttackTiming Swing;
 	Swing.ClipHoldAt = 0.40f; Swing.ClipActiveStart = 0.43f; Swing.ClipActiveEnd = 0.57f; Swing.ClipEnd = 1.60f;
 	Swing.Windup = 1.05f; Swing.Hold = 0.40f; Swing.bEaseIntoHold = true; Swing.Active = 0.18f; Swing.Recovery = 0.90f;
@@ -403,7 +400,7 @@ bool FTimelineHoldEase::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTimelineRecoveryHold, "BossTest.Combat.Timeline.RecoveryHold", TimelineTestFlags)
 bool FTimelineRecoveryHold::RunTest(const FString& Parameters)
 {
-	// Judgment Slam: the hammer held in the floor (creeping 0.78-0.80) for 0.45 s of the recovery, then his own return.
+	// Judgment Slam: the hammer held in the floor for part of the recovery, then his own return.
 	FAttackTiming T;
 	T.ClipHoldAt = 0.64f; T.ClipActiveStart = 0.64f; T.ClipActiveEnd = 0.78f; T.ClipEnd = 2.31f;
 	T.Windup = 1.00f; T.Active = 0.25f; T.Recovery = 1.55f;

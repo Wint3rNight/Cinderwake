@@ -1,4 +1,4 @@
-// Step 6, Task 1: his phase-one director (spec section 10). Plain C++: bands, scoring, combos, the rhythm, fallbacks.
+// The boss's phase-one director: distance bands, scoring, combos, the rhythm and fallbacks.
 #include "Misc/AutomationTest.h"
 #include "Boss/BossDirector.h"
 #include "Boss/BossMovement.h"
@@ -23,7 +23,7 @@ namespace
 		return O;
 	}
 
-	// Section 5's ranges and angles, section 10's phase-one weights.
+	// His actions' ranges, angles and weights.
 	TArray<FBossOption> PhaseOne()
 	{
 		TArray<FBossOption> O = {
@@ -51,7 +51,7 @@ namespace
 		return C;
 	}
 
-	// Section 5's combos A-F (E: swing, sweep, slam since the council's run, 2026-11-24).
+	// His combos.
 	TArray<FBossComboOption> CombosAF()
 	{
 		return { Combo(0, Swing, { Punish }), Combo(1, Swing, { Delayed }), Combo(2, Reverse, { Crushing }),
@@ -95,7 +95,7 @@ namespace
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorBandHysteresis, "BossTest.Boss.Director.BandHysteresis", DirectorTestFlags)
 bool FDirectorBandHysteresis::RunTest(const FString& Parameters)
 {
-	// Close 0-2.5 m, Medium 2.5-6, Far 6-10, Extreme beyond, with 0.2 m of hysteresis at every edge.
+	// The distance bands, with a little slack at every edge so standing on one doesn't flicker.
 	FBossDirector D = Make();
 	D.Observe(See(240.f), true, 0.1f);
 	TestTrue(TEXT("2.4 m: close"), D.GetBand() == EBossBand::Close);
@@ -128,8 +128,7 @@ bool FDirectorAngleHysteresis::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorWeightTables, "BossTest.Boss.Director.WeightTables", DirectorTestFlags)
 bool FDirectorWeightTables::RunTest(const FString& Parameters)
 {
-	// Close, in front: section 10's close column (Swing 1.0, Double 1.0, Reverse 0.8, Delayed 0.5, Crushing 0.6,
-	// Judgment 0.3, Circle 0.8, Reposition 0.25 since 2026-11-25; Punishment needs its trigger, Soul Mark its 2.5 m minimum).
+	// Close, in front: the close-range weights. Punishment Sweep needs its trigger and Soul Mark its minimum range.
 	FBossDirector D = Make();
 	D.Observe(See(150.f), true, 0.1f);
 	const TMap<int32, int32> R = Picks(D, See(150.f), 6000);
@@ -186,7 +185,7 @@ bool FDirectorCooldown::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorRepetition, "BossTest.Boss.Director.RepetitionLastFive", DirectorTestFlags)
 bool FDirectorRepetition::RunTest(const FString& Parameters)
 {
-	// M = max(0.4, 1 - 0.2n), n = uses among his last five offensive entries.
+	// Repetition: each recent use lowers a move's weight, down to a floor.
 	FBossDirector D = Make();
 	TestEqual(TEXT("unused: 1"), D.RepetitionScale(FBossDirector::ActionKey(Swing)), 1.f);
 	D.NoteCommitted(Swing, -1);
@@ -206,8 +205,8 @@ bool FDirectorRepetition::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorComboStop, "BossTest.Boss.Director.ComboStopWeight", DirectorTestFlags)
 bool FDirectorComboStop::RunTest(const FString& Parameters)
 {
-	// At commit: stopping weighs half the opener's valid combos' weights, so it stops alone a third of the time whether
-	// it opens three combos (the swing: A, B and E) or one (Reverse Sweep: C).
+	// At commit: stopping weighs half the opener's valid combos' weights, so it stops alone about a third of the time
+	// whether it opens three combos or one.
 	FBossDirector D = Make(CombosAF());
 	FRandomStream Rng(5);
 	TMap<int32, int32> R;
@@ -228,9 +227,8 @@ bool FDirectorComboStop::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorComboStopBase, "BossTest.Boss.Director.ComboStopUsesBaseWeights", DirectorTestFlags)
 bool FDirectorComboStopBase::RunTest(const FString& Parameters)
 {
-	// The stop weighs the combos' base weights, not their repetition-scaled ones: after three swings every swing combo is
-	// at 0.4, so stopping (1.5) beats the three of them (1.2) and he stops alone more often. Scaling the stop down with
-	// them would cancel that (and Step 7's habit modifiers).
+	// The stop weighs the combos' base weights, not their repetition-lowered ones: after several swings every swing
+	// combo is lowered, so stopping wins more often. Lowering the stop with them would cancel that (and the habit boosts).
 	FBossDirector D = Make(CombosAF());
 	D.NoteCommitted(Swing, -1);
 	D.NoteCommitted(Swing, -1);
@@ -249,14 +247,14 @@ bool FDirectorComboStopBase::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorMustAttack, "BossTest.Boss.Director.MustAttackAfterNeutral", DirectorTestFlags)
 bool FDirectorMustAttack::RunTest(const FString& Parameters)
 {
-	// QA (2026-11-25): past 2.5 s of neutral no movement is picked while any attack scores; with none scoring he still moves.
+	// After too long without attacking, no movement is picked while any attack fits; with none fitting he still moves.
 	FBossDirector D = Make();
 	D.Observe(See(150.f), true, 2.6f);
 	const TMap<int32, int32> R = Picks(D, See(150.f), 2000);
 	TestFalse(TEXT("close, 2.6 s of neutral: no circling or backing off"), R.Contains(CircleKey) || R.Contains(RepositionKey) || R.Contains(ApproachKey));
 	FBossDirector Far = Make();
 	Far.Observe(See(1300.f, 0.f), true, 2.6f);
-	Far.NoteStepStarted(Advance); // the Advance cools down: nothing scores at 13 m
+	Far.NoteStepStarted(Advance); // the Advance cools down: nothing fits from this far
 	const TMap<int32, int32> F = Picks(Far, See(1300.f, 0.f), 200);
 	TestTrue(TEXT("nothing scoring: he still moves"), F.Contains(ApproachKey) || F.Contains(CircleKey));
 	FBossDirector Hit = Make();
@@ -270,8 +268,8 @@ bool FDirectorMustAttack::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorComboGGates, "BossTest.Boss.Director.ComboGGates", DirectorTestFlags)
 bool FDirectorComboGGates::RunTest(const FString& Parameters)
 {
-	// Combo G (the gap study, 2026-11-25): Double Execution, Crushing Overhead, Delayed Execution. Only once all three have
-	// played this attempt, only with no major since his last breather, every 25 s at most, and it counts as two majors.
+	// Combo G: Double Execution, Crushing Overhead, Delayed Execution. Only once all three have played this attempt,
+	// only right after a breather, not too often, and it counts as two big attacks.
 	TArray<FBossComboOption> Combos = CombosAF();
 	FBossComboOption G = Combo(6, Double, { Crushing, Delayed });
 	G.Cooldown = 25.f;
@@ -301,7 +299,7 @@ bool FDirectorComboGGates::RunTest(const FString& Parameters)
 	D.Observe(See(200.f), true, 1.1f);
 	D.NoteCommitted(Reverse, 2); // another combo in between, so G isn't "the same combo twice"
 	D.PauseAfterAttack();
-	D.Observe(See(200.f), true, 1.1f); // a second of neutral clears the majors
+	D.Observe(See(200.f), true, 1.1f); // a long enough pause counts as a breather
 	TestTrue(TEXT("after 25 s it can come again"), Rolls());
 	D.Reset();
 	TestFalse(TEXT("a retry forgets what he has shown"), Rolls());
@@ -346,7 +344,7 @@ bool FDirectorComboRepetition::RunTest(const FString& Parameters)
 	FBossDirector D = Make(CombosAF());
 	D.NoteCommitted(Swing, -1);
 	D.NoteCommitted(Swing, -1);
-	D.NoteCommitted(Swing, -1); // the swing at 0.4
+	D.NoteCommitted(Swing, -1); // the swing used recently
 	TestEqual(TEXT("Combo A's weight is the opener's 0.4"), D.ComboWeight(0), 0.4f, 0.001f);
 	return true;
 }
@@ -354,7 +352,7 @@ bool FDirectorComboRepetition::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorBreather, "BossTest.Boss.Director.BreatherAfterTwo", DirectorTestFlags)
 bool FDirectorBreather::RunTest(const FString& Parameters)
 {
-	// The council's punish windows: a 0.25 s pause after each action, 1.0 s after every second major.
+	// The punish windows: a short pause after each action, a longer breather after every second big attack.
 	FBossDirector D = Make();
 	D.NoteCommitted(Swing, -1);
 	TestEqual(TEXT("after one: the 0.25 s commitment pause"), D.PauseAfterAttack(), 0.25f);
@@ -382,7 +380,7 @@ bool FDirectorHitEndsBreather::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorNeutralClears, "BossTest.Boss.Director.NeutralTimeClearsMajors", DirectorTestFlags)
 bool FDirectorNeutralClears::RunTest(const FString& Parameters)
 {
-	// A second of neutral (circling, approaching) is a beat too: the next action counts as the first again.
+	// A long enough stretch without attacking counts as a breather too: the next action counts as the first again.
 	FBossDirector D = Make();
 	D.NoteCommitted(Swing, -1);
 	D.PauseAfterAttack();
@@ -395,7 +393,7 @@ bool FDirectorNeutralClears::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorChainValidity, "BossTest.Boss.Director.ChainPointValidity", DirectorTestFlags)
 bool FDirectorChainValidity::RunTest(const FString& Parameters)
 {
-	// Rule 4: at the chain point a follow-up checks range and angle (its cooldown was checked at commit).
+	// At the chain point a follow-up checks range and angle (its cooldown was checked at commit).
 	FBossDirector D = Make(CombosAF());
 	D.Observe(See(200.f), true, 0.1f);
 	TestTrue(TEXT("Crushing Overhead after Reverse Sweep at 2 m: valid"), D.IsValidNow(Crushing, See(200.f), true));
@@ -438,7 +436,7 @@ bool FDirectorFallbacks::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorPursuit, "BossTest.Boss.Director.PursuitAfterFour", DirectorTestFlags)
 bool FDirectorPursuit::RunTest(const FString& Parameters)
 {
-	// Pursuit glide starts after 4 s continuously in Far or Extreme (a keeping-away habit starts it sooner: HabitStartsPursuit).
+	// He starts chasing once you stay far away long enough (a keeping-away habit starts it sooner: HabitStartsPursuit).
 	FBossDirector D = Make();
 	D.Observe(See(900.f), true, 3.9f);
 	TestFalse(TEXT("3.9 s far: not yet"), D.PursuitActive());
@@ -506,12 +504,12 @@ bool FMovementArena::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- From the QA breaker's review of the plan ----
+// ---- Edge cases and exploits ----
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorHitInPause, "BossTest.Boss.Director.HitInPauseFloors", DirectorTestFlags)
 bool FDirectorHitInPause::RunTest(const FString& Parameters)
 {
-	// A hit in his pause cuts it, but never below the 0.25 s commitment floor, or the ladder's answers miss their margin.
+	// A hit in his pause cuts it, but never below the minimum, or the punish answers miss their margin.
 	const FBossDirector D = Make();
 	TestEqual(TEXT("breather from 10.0, hit at 10.1: ends at 10.25"), D.PauseEndAfterHit(10.f, 1.f, 10.1f), 10.25f, 0.001f);
 	TestEqual(TEXT("hit at 10.6: ends now"), D.PauseEndAfterHit(10.f, 1.f, 10.6f), 10.6f, 0.001f);
@@ -537,8 +535,8 @@ bool FDirectorNoMoveLoop::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorFollowUpAngle, "BossTest.Boss.Director.FollowUpAngle90", DirectorTestFlags)
 bool FDirectorFollowUpAngle::RunTest(const FString& Parameters)
 {
-	// He can't turn in recovery and a sidestep leaves you ~57 deg off: follow-ups take anything within 90 deg (each
-	// tracks at least 110 deg before its cutoff), so one sidestep can't delete Combo E's front-only finisher.
+	// He can't turn in recovery and a sidestep leaves you well off to his side, so follow-ups accept anything roughly
+	// in front. One sidestep can't skip Combo E's front-only finisher.
 	FBossDirector D = Make();
 	D.Observe(See(300.f, 70.f), true, 0.1f);
 	TestTrue(TEXT("Judgment Slam as a follow-up at 70 deg"), D.IsValidNow(Judgment, See(300.f, 70.f), true));
@@ -551,7 +549,7 @@ bool FDirectorFollowUpAngle::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorFollowUpDown, "BossTest.Boss.Director.FollowUpRefusedWhenDown", DirectorTestFlags)
 bool FDirectorFollowUpDown::RunTest(const FString& Parameters)
 {
-	// Combo D's chain point can come while a landed Overhead still has you down: never then (section 10).
+	// Combo D's chain point can come while a landed Overhead still has you down: never then.
 	FBossDirector D = Make();
 	FBossPerception P = See(200.f);
 	D.Observe(P, true, 0.1f);
@@ -563,8 +561,8 @@ bool FDirectorFollowUpDown::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorBandWiggle, "BossTest.Boss.Director.BandWiggle", DirectorTestFlags)
 bool FDirectorBandWiggle::RunTest(const FString& Parameters)
 {
-	// Wiggling 0.3 m either side of the 6 m edge at 4 m/s for 10 s while he circles: a movement re-decides on a band
-	// change only after 0.4 s in it, so at most 3 decisions a second.
+	// Wiggling back and forth across a band edge while he circles: a movement only rethinks after a short time in the
+	// new band, so he can't be made to flicker between decisions.
 	FBossDirector D = Make();
 	D.Observe(See(600.f), true, 0.1f);
 	float InMove = 0.f;
@@ -590,7 +588,7 @@ bool FDirectorBandWiggle::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorComboOneMajor, "BossTest.Boss.Director.ComboIsOneMajor", DirectorTestFlags)
 bool FDirectorComboOneMajor::RunTest(const FString& Parameters)
 {
-	// Combo E (swing, swing, Judgment Slam) is one major: the opener and the combo each count once in the last five.
+	// Combo E is one big attack: the opener and the combo each count once in his recent history.
 	FBossDirector D = Make(CombosAF());
 	D.NoteCommitted(Swing, 4);
 	TestEqual(TEXT("one major: the short pause"), D.PauseAfterAttack(), 0.25f);
@@ -603,7 +601,7 @@ bool FDirectorComboOneMajor::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorNoProgress, "BossTest.Boss.Director.NoProgressExcluded", DirectorTestFlags)
 bool FDirectorNoProgress::RunTest(const FString& Parameters)
 {
-	// A movement that got nowhere (under 0.3 m in 0.4 s: pinned at the wall) sits out the next roll.
+	// A movement that got nowhere (pinned at the wall) sits out the next roll.
 	FBossDirector D = Make();
 	D.Observe(See(150.f), true, 0.1f);
 	D.NoteNoProgress(EBossMove::Circle);
@@ -614,7 +612,7 @@ bool FDirectorNoProgress::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorPursuitLeaks, "BossTest.Boss.Director.PursuitLeaks", DirectorTestFlags)
 bool FDirectorPursuitLeaks::RunTest(const FString& Parameters)
 {
-	// A one-frame dip into Medium doesn't reset the 4 s; and while pursuing he never picks circling.
+	// A one-frame dip into Medium doesn't reset the chase timer, and while chasing he never picks circling.
 	FBossDirector D = Make();
 	D.Observe(See(900.f), true, 3.0f);
 	D.Observe(See(560.f), true, 0.05f);
@@ -624,7 +622,7 @@ bool FDirectorPursuitLeaks::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- From the Unreal engineer's final review ----
+// ---- More edge cases ----
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorPursuitEnds, "BossTest.Boss.Director.PursuitEnds", DirectorTestFlags)
 bool FDirectorPursuitEnds::RunTest(const FString& Parameters)
@@ -653,8 +651,7 @@ bool FDirectorFarBehind::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorNeutralCap, "BossTest.Boss.Director.NeutralCapThreeSeconds", DirectorTestFlags)
 bool FDirectorNeutralCap::RunTest(const FString& Parameters)
 {
-	// Section 10: any stretch without an attack is capped at 3 s. Past 1.8 s of neutral he won't start a circle, and a
-	// movement never runs past the cap.
+	// Any stretch without an attack has a cap. Past a point he won't start a circle, and a movement never runs past the cap.
 	FBossDirector D = Make();
 	D.Observe(See(450.f), true, 2.0f);
 	FRandomStream Rng(6);
@@ -675,8 +672,8 @@ bool FDirectorNeutralCap::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorTouching, "BossTest.Boss.Director.TouchingStillAttacks", DirectorTestFlags)
 bool FDirectorTouching::RunTest(const FString& Parameters)
 {
-	// Pressed against him, the gap between capsules can read a little below zero. That's close, not out of range: the
-	// hug-back smoke test caught him repositioning forever because every attack's 0 cm minimum refused it.
+	// Pressed against him, the gap between capsules can read a little below zero. That's close, not out of range;
+	// otherwise every attack's 0 cm minimum would refuse it and he'd reposition forever.
 	FBossDirector D = Make();
 	D.Observe(See(-5.f, 20.f), true, 0.1f);
 	TestTrue(TEXT("touching: close"), D.GetBand() == EBossBand::Close);
@@ -688,8 +685,8 @@ bool FDirectorTouching::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorPostureRule, "BossTest.Boss.Director.PostureIsEarnedAndRare", DirectorTestFlags)
 bool FDirectorPostureRule::RunTest(const FString& Parameters)
 {
-	// The aura circle (the user, 2026-11-25): only after he's been winning, at Medium or Far in front, with you holding back,
-	// not while chasing or right after a hit broke his beat, at most once a minute, and half the time when all that holds.
+	// The aura circle: only after he's been winning, at Medium or Far in front, with you holding back, not while
+	// chasing or right after a hit broke his pause, rarely, and only some of the time when all that holds.
 	FPostureInputs In;
 	In.RecentHitsOnPlayer = 2;
 	In.Band = EBossBand::Medium;
@@ -718,12 +715,12 @@ bool FDirectorPostureRule::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- Step 7: habits ----
+// ---- Habits ----
 
 namespace
 {
-	// The real data's tags (setup_boss.py): delayed attacks answer dodging and hit and run, Punishment Sweep attacking,
-	// Reverse Sweep circling, the gap closers keeping away and heals at range, Soul Mark keeping away.
+	// The real data's habit tags: delayed attacks answer dodging and hit and run, Punishment Sweep attacking, Reverse
+	// Sweep circling, the gap closers keeping away and heals at range, Soul Mark keeping away.
 	TArray<FBossOption> TaggedPhaseOne()
 	{
 		TArray<FBossOption> O = PhaseOne();
@@ -747,8 +744,8 @@ namespace
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorHabitCounter, "BossTest.Boss.Director.HabitRaisesItsCounter", DirectorTestFlags)
 bool FDirectorHabitCounter::RunTest(const FString& Parameters)
 {
-	// Section 10: Score = W(band) x M(habit) x M(repetition). A full dodging habit takes Delayed Execution from 0.5 to 0.8 at
-	// Close, so it comes out more, but it never becomes certain.
+	// Score = distance weight x habit boost x repetition. A full dodging habit makes Delayed Execution come out more
+	// at Close, but it never becomes certain.
 	FBossDirector D;
 	D.Init(TaggedPhaseOne(), {}, FBossDirectorTuning());
 	D.Observe(See(150.f), true, 0.1f);
@@ -767,8 +764,8 @@ bool FDirectorHabitCounter::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorReadingBeat, "BossTest.Boss.Director.ReadingBeatOnARealHabit", DirectorTestFlags)
 bool FDirectorReadingBeat::RunTest(const FString& Parameters)
 {
-	// The beat comes when a habit at 0.6 or more drove the pick, at most once per habit every 20 s; never for a heal answer
-	// or a pinned action. Only Delayed Execution scores here, so every decision picks it.
+	// The beat comes when a strong enough habit drove the pick, at most once per habit per cooldown; never for a heal
+	// answer or a pinned action. Only Delayed Execution fits here, so every decision picks it.
 	TArray<FBossOption> Only = { TaggedPhaseOne()[Delayed] };
 	FBossDirectorTuning T;
 	T.CircleWeights = {};
@@ -813,7 +810,7 @@ bool FDirectorReadingBeat::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorHabitCombos, "BossTest.Boss.Director.HabitRaisesItsCombo", DirectorTestFlags)
 bool FDirectorHabitCombos::RunTest(const FString& Parameters)
 {
-	// A combo whose purpose matches a habit gets its modifier (B, swing into Delayed Execution, is for panic dodging);
+	// A combo whose purpose matches a habit gets its boost (B, swing into Delayed Execution, is for panic dodging);
 	// stopping still weighs the base weights, so the habit doesn't shrink it.
 	TArray<FBossComboOption> Combos = CombosAF();
 	Combos[1].Habits = HabitBit(EBossHabit::Dodging);
@@ -836,7 +833,7 @@ bool FDirectorHabitCombos::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorHabitPursuit, "BossTest.Boss.Director.HabitStartsPursuit", DirectorTestFlags)
 bool FDirectorHabitPursuit::RunTest(const FString& Parameters)
 {
-	// Keeping away at 0.6 or more starts the chase the moment you're in Far or Extreme, without the 4 s wait.
+	// A strong keeping-away habit starts the chase the moment you're far, without the usual wait.
 	FBossDirector D = Make();
 	D.Observe(SeeWith(900.f, EBossHabit::Disengaged, 0.5f), true, 0.1f);
 	TestFalse(TEXT("keeping away at 0.5: not yet"), D.PursuitActive());
@@ -850,8 +847,8 @@ bool FDirectorHabitPursuit::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorHealAnswer, "BossTest.Boss.Director.HealGetsAnAnswer", DirectorTestFlags)
 bool FDirectorHealAnswer::RunTest(const FString& Parameters)
 {
-	// Section 11: a heal he can see gets an attack (close and medium), and from beyond 8 m an attack or a chase. Never a
-	// circle, a step back or a wait.
+	// A heal he can see gets an attack up close, and from far away an attack or a chase. Never a circle, a step back
+	// or a wait.
 	auto Healing = [](float Edge)
 	{
 		FBossPerception P = See(Edge);

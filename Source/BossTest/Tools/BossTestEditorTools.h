@@ -28,8 +28,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "BossTest|Editor")
 	static UMirrorDataTable* CreateMirrorTable(USkeleton* Skeleton, const FString& PackagePath, const FString& AssetName);
 
-	// Mirrors a clip in place with the engine's mirror modifier (Step 4e: right-handed borrowed swings onto Feng
-	// Mao's left hand). Applying a modifier isn't exposed to Python.
+	// Mirrors a clip in place with the engine's mirror modifier (to put right-handed borrowed swings into Feng Mao's
+	// left hand). Applying a modifier isn't exposed to Python.
 	UFUNCTION(BlueprintCallable, Category = "BossTest|Editor")
 	static bool MirrorAnimation(UAnimSequence* Sequence, UMirrorDataTable* Table);
 #endif

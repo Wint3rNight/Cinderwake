@@ -1,4 +1,4 @@
-// Step 6b: the arena wall's ring of boxes (spec section 14: a solid invisible wall at 14 m).
+// The arena wall's ring of boxes.
 #include "Misc/AutomationTest.h"
 #include "Arena/ArenaBounds.h"
 
@@ -35,9 +35,8 @@ bool FArenaRingFacesTheCentre::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArenaRingHasNoGaps, "BossTest.Arena.RingHasNoGaps", ArenaTestFlags)
 bool FArenaRingHasNoGaps::RunTest(const FString& Parameters)
 {
-	// Every point of the wall's band, all the way round, is inside some box, so no capsule can find a seam between two of them.
-	// The flat boxes make a 48-sided polygon: its inner face is at 14 m mid-box and a little further out where two boxes meet
-	// (14 m / cos(3.75 deg)), so the band is sampled from there to the outer face, every half degree.
+	// Every point of the wall's band, all the way round, is inside some box, so no capsule can find a seam between two.
+	// The band is sampled from where two boxes meet (a little further out than mid-box) to the outer face.
 	constexpr int32 Count = AArenaBounds::SegmentCount;
 	const float Corner = 1400.f / FMath::Cos(PI / Count);
 	TestTrue(FString::Printf(TEXT("the wall is never more than 3.5 cm beyond 14 m (%.1f at the joins)"), Corner), Corner <= 1403.5f);

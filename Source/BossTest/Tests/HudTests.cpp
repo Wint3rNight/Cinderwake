@@ -1,4 +1,4 @@
-// Step 3, Task 5: HUD bar layout.
+// HUD bar layout.
 #include "Misc/AutomationTest.h"
 #include "UI/BossTestHUD.h"
 
@@ -58,7 +58,7 @@ bool FHudDamageTrail::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHudPoiseBarLayout, "BossTest.UI.PoiseBar.Layout", HudTestFlags)
 bool FHudPoiseBarLayout::RunTest(const FString& Parameters)
 {
-	// Step 4c: his poise, under his health bar.
+	// His poise, under his health bar.
 	const FPoiseBarLayout Half = LayoutPoiseBar(325.f, 650.f, false, 400.f);
 	TestTrue(TEXT("half full: half the width, shown, not grey"), FMath::IsNearlyEqual(Half.Fill, 200.f, HudTol) && Half.bVisible && !Half.bGrey);
 	TestFalse(TEXT("empty: hidden"), LayoutPoiseBar(0.f, 650.f, false, 400.f).bVisible);

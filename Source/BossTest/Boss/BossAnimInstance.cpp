@@ -17,8 +17,8 @@ void FBossAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float Delt
 
 bool FBossAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode)
 {
-	EvaluateAnimationNode_WithRoot(Output, InRootNode); // the blueprint's own graph, slots and all
-	// Only the main graph's pose (a linked layer evaluates its own root through here too), and only while flinching.
+	EvaluateAnimationNode_WithRoot(Output, InRootNode); // run the blueprint's own graph first
+	// Only touch the main pose, and only while there's a tilt to add.
 	if (InRootNode != GetRootNode() || (FMath::Abs(FlinchAngle) < 0.01f && FMath::Abs(StrainAngle) < 0.01f))
 	{
 		return true;
@@ -39,12 +39,12 @@ bool FBossAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_B
 		Index[i] = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshIndex));
 		if (Index[i] == INDEX_NONE)
 		{
-			return true; // not in this level of detail
+			return true; // this bone is missing at the current level of detail
 		}
 		Chain[i] = Output.Pose[Index[i]];
 	}
 	HitFlinch::Apply(Chain, FlinchAxis, FlinchAngle);
-	HitFlinch::Apply(Chain, StrainAxis, StrainAngle); // the second tilt composes on the first
+	HitFlinch::Apply(Chain, StrainAxis, StrainAngle); // the strain goes on top of the flinch
 	Output.Pose[Index[3]] = Chain[3];
 	Output.Pose[Index[4]] = Chain[4];
 	return true;

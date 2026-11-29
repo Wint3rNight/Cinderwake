@@ -1,6 +1,5 @@
-// Runs an attacker's rings and projectiles (Step 5, spec section 12) on his own clock: a component's tick delta carries
-// the owner's time dilation, so hit-stop pauses them too. Each resolves through the victim's combatant like a sweep,
-// unblockable, beaten by a timed dodge. Everything it spawns it owns, and ClearAll removes it (death, reset).
+// Runs an attacker's rings and projectiles on his own clock, so hit-stop pauses them too. Each hit goes through the
+// victim's combatant like a sweep; a guard can't stop them but a timed dodge can. ClearAll removes everything it spawned.
 #pragma once
 
 #include "CoreMinimal.h"

@@ -1,4 +1,4 @@
-// Player health and soul fragments (spec sections 4 and 8).
+// Player health and soul fragments.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -6,8 +6,8 @@
 struct FHealthModel
 {
 	float BaseMax = 300.f;
-	float FragmentFraction = 0.15f;     // each fragment lowers max HP by 15% of BaseMax
-	int32 MaxFragments = 2;             // 2 x 15% = the 30% cap
+	float FragmentFraction = 0.15f;     // each fragment lowers max health by this share of BaseMax
+	int32 MaxFragments = 2;             // the most fragments you can lose
 	float ReclaimPerFragment = 250.f;   // damage dealt to the boss that reclaims one fragment
 
 	float Current = 300.f;

@@ -1,9 +1,9 @@
-// His movement helpers (Step 6), plain maths so they're unit tested: the arena disc he stays inside (section 14: movement
-// targets clamped to 13 m), circling, and sliding along the edge instead of backing into it. Z is ignored throughout.
+// Small maths helpers for the boss's movement: staying inside the arena, circling, and sliding along the edge instead
+// of backing into it. Height is ignored.
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Combat/Lunge.h" // ClampToArena (the attack component clamps the Advance's dash with it too)
+#include "Combat/Lunge.h" // for ClampToArena
 
 // The direction that circles the target: across the line to it, Sign picking the side.
 inline FVector CircleDirection(const FVector& Self, const FVector& Target, int32 Sign)
@@ -19,8 +19,7 @@ inline bool LeavesArena(const FVector& Pos, const FVector& Dir, float Speed, flo
 	return FVector::DistSquared2D(Ahead, Centre) > FMath::Square(Radius);
 }
 
-// At the edge, the part of Dir that would leave the disc is removed, so he slides along the wall; straight into it, he
-// takes the edge's tangent.
+// At the edge, removes the part of Dir that would leave the arena, so he slides along the wall instead.
 inline FVector SlideAlongWall(const FVector& Pos, const FVector& Dir, const FVector& Centre, float Radius)
 {
 	const FVector Out = FVector(Pos.X - Centre.X, Pos.Y - Centre.Y, 0.f).GetSafeNormal();

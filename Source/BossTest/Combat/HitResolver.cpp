@@ -82,9 +82,9 @@ FHitOutcome ResolveCombatHit(const FCombatHitContext& Hit, FCombatantState& Targ
 		return Out;
 	}
 
-	// Step 4c: a guard raised by a fresh press just before a blockable hit deflects it perfectly: no damage,
-	// the hit used up, the raw damage reported (the defender's stamina cost, the poise sent back to the attacker).
-	// Checked before the block, because the guard is only up from 0.18 s and the window reaches it.
+	// A guard raised by a fresh press just before a blockable hit deflects it perfectly: no damage, the hit is used up,
+	// and the raw damage is reported (the defender's stamina cost, the poise sent back). Checked before the block,
+	// because the perfect window starts before the guard is fully up.
 	const double SincePress = Target.GuardPressTime >= 0.0 ? Hit.WorldTime - Target.GuardPressTime : -1.0;
 	if (Hit.bBlockable && Hit.AngleFromTargetFront <= Target.GuardArc && Target.GuardPressTime >= 0.0)
 	{
@@ -98,10 +98,8 @@ FHitOutcome ResolveCombatHit(const FCombatHitContext& Hit, FCombatantState& Targ
 		}
 	}
 
-	// Step 4: a raised guard stops a blockable hit from inside its arc. Chip damage still lands (and can
-	// kill), the hit is used up, poise is untouched.
-	// The guard counts as up from the press time too, so a block can't fall into the frame before the defender's
-	// own tick raises bGuarding (nothing orders the two fighters' ticks).
+	// A raised guard stops a blockable hit from in front. Chip damage still lands (and can kill), the hit is used up,
+	// and poise is untouched. The guard counts as up from the press too, since the two fighters' ticks have no fixed order.
 	const bool bGuardUp = Target.bGuarding || (Target.GuardPressTime >= 0.0 && SincePress >= Target.GuardRaiseTime - WindowSlack);
 	if (bGuardUp && Hit.bBlockable && Hit.AngleFromTargetFront <= Target.GuardArc)
 	{

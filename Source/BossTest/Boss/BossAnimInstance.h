@@ -5,8 +5,8 @@
 #include "Animation/AnimInstanceProxy.h"
 #include "BossAnimInstance.generated.h"
 
-// Sevarog's anim instance proxy: runs his Paragon animation blueprint's graph as usual, then adds the hit flinch
-// (HitFlinch.h) and the held swing's strain to the finished pose. The tilt comes from the game thread once a frame, in PreUpdate.
+// Runs Sevarog's animation blueprint as usual, then tilts his upper body on top of the result for the hit flinch
+// and the held-swing strain.
 struct FBossAnimInstanceProxy : public FAnimInstanceProxy
 {
 	FBossAnimInstanceProxy() = default;
@@ -23,8 +23,8 @@ private:
 	float StrainAngle = 0.f;
 };
 
-// The parent class of Sevarog's Paragon animation blueprint (Docs/tools/setup_feel.py reparents it), so the blueprint keeps
-// its own graph and the flinch runs on top. ABossCharacter sets the tilt every tick.
+// The parent class of Sevarog's animation blueprint. The blueprint keeps its own graph and this adds the tilt on top.
+// ABossCharacter sets the tilt every frame.
 UCLASS(Transient, Blueprintable, BlueprintType)
 class BOSSTEST_API UBossAnimInstance : public UAnimInstance
 {
@@ -33,7 +33,7 @@ class BOSSTEST_API UBossAnimInstance : public UAnimInstance
 public:
 	FVector FlinchAxis = FVector::ZeroVector; // component space
 	float FlinchAngle = 0.f;                  // degrees
-	FVector StrainAxis = FVector::ZeroVector; // the held swing's lean and tremble (HitFlinch::HoldStrain)
+	FVector StrainAxis = FVector::ZeroVector; // the lean and tremble while he holds a swing
 	float StrainAngle = 0.f;
 
 protected:

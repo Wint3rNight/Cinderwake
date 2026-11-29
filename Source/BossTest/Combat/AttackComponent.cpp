@@ -34,7 +34,7 @@ bool UAttackComponent::ShouldDrawDebug()
 
 void UAttackComponent::SetDrawDebug(bool bOn)
 {
-	CVarDrawHitboxes->Set(bOn, ECVF_SetByConsole); // same rank as typing it, so the key keeps working after the console was used
+	CVarDrawHitboxes->Set(bOn, ECVF_SetByConsole); // set it the same way typing it does, so the key keeps working after the console was used
 }
 
 namespace
@@ -61,7 +61,7 @@ UAttackComponent::UAttackComponent()
 void UAttackComponent::BeginPlay()
 {
 	Super::BeginPlay();
-	// Smoothstep: eases a lunge in and out, so a boss's hammer lands on the target instead of sliding past.
+	// Eases a lunge in and out, so a hammer lands on the target instead of sliding past.
 	EaseCurve = NewObject<UCurveFloat>(this);
 	for (int32 i = 0; i <= 10; ++i)
 	{
@@ -91,9 +91,8 @@ UAnimMontage* UAttackComponent::PlayPaused(UAnimSequenceBase* Clip, float BlendI
 	{
 		return nullptr;
 	}
-	// The montage is only a pose source: it's paused, and every tick its position is set from the gameplay
-	// timeline, so animation and hit timing can never drift apart. Playing on the same slot blends out whatever
-	// played there before (a chained attack).
+	// The animation is only a pose source: it's paused, and every frame its position is set from the game's timeline,
+	// so animation and hit timing never drift apart. Playing on the same slot blends out whatever was there.
 	UAnimMontage* Played = nullptr;
 	if (bEased)
 	{
@@ -266,7 +265,7 @@ bool UAttackComponent::StartAttack(UAttackDefinition* Definition, AActor* InTarg
 	bBranchResolved = !(Definition->BranchVariant && Definition->BranchVariant->Clip);
 	BranchWait = 0.f;
 
-	// An attack with a lead-in starts on that clip (Double Execution's re-raise).
+	// An attack with a lead-in starts on that clip.
 	CurrentSpan = First.Span;
 	Montage = PlayPaused(SpanClip(First.Span), BlendIn, bEasedBlend);
 	if (!Montage)
@@ -427,8 +426,8 @@ bool UAttackComponent::SwitchTo(UAttackDefinition* Definition)
 		return false;
 	}
 	const bool bSameClip = Definition->Clip == CurrentDefinition->Clip;
-	// Too late once the active window has started: something may already have been hit. (A variant on another
-	// clip starts its own timeline at 0, so only this attack's windup matters for it.)
+	// Too late once the hit window has started: something may already have been hit. (A version on another clip
+	// starts its own timeline at 0, so only this attack's windup matters.)
 	if (Elapsed >= Timing.Windup || (bSameClip && Elapsed >= Definition->GetTiming().Windup))
 	{
 		return false;
@@ -446,7 +445,7 @@ bool UAttackComponent::SwitchTo(UAttackDefinition* Definition)
 		{
 			if (UAnimInstance* Anim = Mesh->GetAnimInstance())
 			{
-				Anim->Montage_SetPosition(Montage, EvaluateAttack(Definition->GetTiming(), 0.f).SpanTime); // from its trim
+				Anim->Montage_SetPosition(Montage, EvaluateAttack(Definition->GetTiming(), 0.f).SpanTime); // from where its clip starts
 			}
 		}
 		PrevPoints.Reset();
@@ -500,7 +499,7 @@ void UAttackComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 		return;
 	}
 
-	// A dead attacker's weapon stops at once (spec section 12).
+	// A dead attacker's weapon stops at once.
 	const UCombatantComponent* Self = GetOwner()->FindComponentByClass<UCombatantComponent>();
 	if (Self && Self->IsDead())
 	{
@@ -508,11 +507,11 @@ void UAttackComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 		return;
 	}
 
-	// DeltaTime is scaled by the owner's time dilation, so hit-stop pauses the attack too.
-	// A hitch advances at most 1/30 s, so the attack runs a little late instead of skipping its active window.
+	// DeltaTime is scaled by the owner's time dilation, so hit-stop pauses the attack too. A hitch only moves it
+	// forward a small step, so the attack runs a little late instead of skipping its hit window.
 	float Step = ClampAttackStep(DeltaTime);
-	// A branch point holds the attack until the owner chooses (it ticks later this frame). If nobody does,
-	// it goes on as it is after 0.1 s.
+	// A branch point holds the attack until the owner chooses (it ticks later this frame). If nobody does, it carries
+	// on after a moment.
 	if (bAtBranch)
 	{
 		BranchWait += Step;
@@ -564,14 +563,14 @@ void UAttackComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 	const bool bHasWeapon = !CurrentDefinition->SocketStart.IsNone() && !CurrentDefinition->SocketEnd.IsNone();
 	if (CurrentDefinition->bStrikesTarget)
 	{
-		// The finishing blow: no sweep, one guaranteed hit on the target as the active window opens (the clip and the
-		// snap put the blade through him there; the riposte smoke test checks it).
+		// The finishing blow: no sweep, one guaranteed hit on the target as the hit window opens (the clip and the snap
+		// put the blade through him there).
 		PrevPoints.Reset();
 		if (!bStruckTarget && Sample.Phase >= EAttackPhase::Active)
 		{
 			bStruckTarget = true;
-			// Land on the exact strike pose: a frame that overshot the active start steps back to it, so the hit-stop
-			// holds the blade where it crosses him (it moves up to 65 cm a frame there).
+			// Land on the exact strike pose: a frame that went past the hit window's start steps back to it, so the hit-stop
+			// freezes the blade where it crosses him.
 			if (Elapsed > Timing.Windup)
 			{
 				Elapsed = Timing.Windup;
@@ -600,8 +599,8 @@ void UAttackComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 		{
 			return;
 		}
-		// Free. With a settle the clip plays on through its follow-through (the look only), then blends out; without,
-		// it blends out now, over the attack's own (sized, eased) blend-out.
+		// Free. With a settle the clip plays on through its follow-through (just the look), then blends out; without one
+		// it blends out now.
 		const UAttackDefinition* Def = CurrentDefinition;
 		USkeletalMeshComponent* SettleMesh = GetOwnerMesh();
 		UAnimInstance* SettleAnim = SettleMesh ? SettleMesh->GetAnimInstance() : nullptr;
@@ -689,7 +688,7 @@ void UAttackComponent::UpdateTrails(bool bActive)
 		{
 			return;
 		}
-		// Cascade's anim trail reads its parent mesh's sockets, so it must be attached to the mesh (a free one asserts).
+		// The trail effect reads its parent mesh's sockets, so it must be attached to the mesh.
 		if (!TrailComponent || TrailComponent->Template != Effect)
 		{
 			if (TrailComponent)
@@ -742,8 +741,8 @@ void UAttackComponent::Deliver()
 	}
 	else if (Def->Delivery == EAttackDelivery::Projectile)
 	{
-		// Aimed once, at its windup's end, then committed (spec section 5). With a lead it aims where a runner will be when it
-		// arrives (the gap study: aiming at where you stood missed every sideways runner), never ahead of a dodge.
+		// Aimed once, at the end of its windup, then it's committed. With a lead it aims where a runner will be when it
+		// arrives, never ahead of a dodge.
 		const AActor* TargetActor = Target.Get();
 		FVector Aim = TargetActor ? TargetActor->GetActorLocation() : From + GetOwner()->GetActorForwardVector() * 1000.f;
 		if (TargetActor && Def->DeliveryLeadMax > 0.f && Def->DeliverySpeed > 0.f)
@@ -761,7 +760,7 @@ void UAttackComponent::Deliver()
 
 void UAttackComponent::Pose(const FAttackSample& Sample)
 {
-	// Crossing into another span's clip: Paragon's chained clips join exactly, so the switch is instant.
+	// Crossing into another clip: the chained clips join exactly, so the switch is instant.
 	if (Sample.Span != CurrentSpan)
 	{
 		if (UAnimSequenceBase* Clip = SpanClip(Sample.Span))
@@ -789,9 +788,8 @@ void UAttackComponent::ApplyLunge(float Duration)
 	{
 		return;
 	}
-	// Toward the target when there is one (the owner picks it), measured along where the attacker
-	// faces now; otherwise half the cap straight ahead. An intercepting lunge (the Advance's dash) aims at where
-	// the target will be instead, whichever way he faces.
+	// Toward the target when there is one, measured along where the attacker faces now; otherwise half the cap straight
+	// ahead. An intercepting lunge (the Advance's dash) aims at where the target will be instead.
 	FVector Forward = Character->GetActorForwardVector().GetSafeNormal2D();
 	TOptional<float> Edge;
 	if (const AActor* TargetActor = Target.Get())
@@ -804,12 +802,12 @@ void UAttackComponent::ApplyLunge(float Duration)
 		FVector Aim = TargetActor->GetActorLocation();
 		if (CurrentDefinition->LungeAim == ELungeAim::Intercept)
 		{
-			// Running and sprinting are led; a dodge (even its steered tail), a lunge or a reaction never (it would fling him 2 m
-			// with it): the target reports what may be led.
+			// Running and sprinting are led; a dodge, a lunge or a hit reaction never is, or it would fling him past you.
+			// The target reports what may be led.
 			Aim = InterceptPoint(Aim, UCombatantComponent::LeadVelocityOf(TargetActor), Duration, CurrentDefinition->InterceptLeadMax);
 			if (ArenaRadius > 0.f)
 			{
-				Aim = ClampToArena(Aim, ArenaCentre, ArenaRadius); // a lead past the wall would drive him into it (6b)
+				Aim = ClampToArena(Aim, ArenaCentre, ArenaRadius); // a lead past the wall would drive him into it
 			}
 			const FVector ToAim = (Aim - Character->GetActorLocation()).GetSafeNormal2D();
 			if (!ToAim.IsNearlyZero())
@@ -831,7 +829,7 @@ void UAttackComponent::ApplyLunge(float Duration)
 	TSharedPtr<FRootMotionSource> Source;
 	if (CurrentDefinition->bEaseLunge)
 	{
-		// Position-based with an eased progress curve: lands exactly, at any frame rate.
+		// Moves by position with an eased curve, so it lands exactly at any frame rate.
 		TSharedPtr<FRootMotionSource_MoveToDynamicForce> Move = MakeShared<FRootMotionSource_MoveToDynamicForce>();
 		Move->StartLocation = Start;
 		Move->InitialTargetLocation = LungeTarget;
@@ -980,8 +978,8 @@ void UAttackComponent::ResolveVictims(const TArray<UCombatantComponent*>& Victim
 		OnSweepResolved.Broadcast(Outcome, Victim->GetOwner(), InstanceId);
 		if (Outcome.Result != EHitResult::Immune)
 		{
-			// One slam, one dodge: whoever the direct strike hit, or who dodged, blocked or deflected it, is skipped by
-			// this attack's ring.
+			// One slam, one dodge: whoever this attack's direct hit struck, or who dodged, blocked or deflected it, is skipped
+			// by its ring.
 			if (UDeliveryComponent* Delivery = GetOwner()->FindComponentByClass<UDeliveryComponent>())
 			{
 				Delivery->NoteDirectResult(InstanceId, Victim->GetTargetKey());
@@ -1026,9 +1024,8 @@ void UAttackComponent::ResolveVictims(const TArray<UCombatantComponent*>& Victim
 			{
 				const FVector Along = (GetOwner()->GetActorLocation() - Victim->GetOwner()->GetActorLocation()).GetSafeNormal2D();
 				Self->StartHitStop(Freeze, Along, Victim->State.PerfectGuardTrembleCm);
-				// The deflect pays him in poise: a 0-damage hit through his own combatant, so his armour, a deferred
-				// stagger and his immunity all apply exactly as they do to a sword hit. Its own registry, so the
-				// attack's never collects one-off entries.
+				// A deflect costs him poise: a 0-damage hit through his own combatant, so his armour, a waiting stagger and his
+				// immunity all work just like with a sword hit. It uses its own hit registry, so the attack's doesn't fill up.
 				FCombatHitContext Back;
 				Back.AttackInstanceId = AllocateInstanceId();
 				Back.PoiseDamage = Outcome.BlockedDamage;

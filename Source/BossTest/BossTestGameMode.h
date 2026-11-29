@@ -1,5 +1,4 @@
-// The game mode (Step 4, replacing the spike's): Feng Mao, the debug controller, the HUD, and a boss
-// spawned on levels that don't place one. The encounter lifecycle comes in Step 8.
+// The game mode: Feng Mao, the debug controller, the HUD, and a boss spawned on levels that don't place one.
 #pragma once
 
 #include "CoreMinimal.h"

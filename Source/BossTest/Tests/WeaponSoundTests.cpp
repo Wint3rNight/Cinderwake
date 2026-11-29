@@ -1,4 +1,4 @@
-// Feel round 1: the weapon sounds' variant pick.
+// The weapon sounds' variant pick.
 #include "Misc/AutomationTest.h"
 #include "Combat/WeaponSounds.h"
 

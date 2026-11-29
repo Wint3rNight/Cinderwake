@@ -63,7 +63,7 @@ APlayerCharacter::APlayerCharacter(const FObjectInitializer& ObjectInitializer)
 	Arm = CreateDefaultSubobject<USpringArmComponent>(TEXT("Arm"));
 	Arm->SetupAttachment(RootComponent);
 	Arm->SetRelativeLocation(FVector(0.f, 0.f, 50.f));
-	Arm->TargetArmLength = 520.f; // the normal combat profile, 5.2 m
+	Arm->TargetArmLength = 520.f; // the normal combat distance
 	Arm->SocketOffset = FVector(0.f, 55.f, 75.f);
 	Arm->bUsePawnControlRotation = true;
 	Arm->bEnableCameraLag = true;
@@ -211,7 +211,7 @@ void APlayerCharacter::Tick(float DeltaSeconds)
 	Frame.bAttackRunning = Attacks->IsAttacking();
 	Frame.bChainOpen = Frame.bAttackRunning && Attacks->GetSample().bChainOpen;
 	Frame.bAtChargeBranch = Attacks->IsAtBranch();
-	// The attack's own clock (capped at 1/30 s a step), so a slow frame rate can't drop a dodge pressed in time.
+	// Uses the attack's own capped clock, so a slow frame rate can't drop a dodge pressed in time.
 	// Given to the rules before this frame's presses (the attack has already ticked this frame).
 	Frame.bPastActive = Frame.bAttackRunning && Attacks->GetSample().Phase >= EAttackPhase::Recovery;
 	Frame.TimeToFree = Frame.bAttackRunning ? Attacks->GetTimeToFree() : 0.f;
@@ -219,7 +219,7 @@ void APlayerCharacter::Tick(float DeltaSeconds)
 	Frame.bRiposteReady = RiposteAttack && Boss && Boss->CanBeFinishedBy(this);
 	Actions.NoteAttack(Frame.bPastActive, Frame.TimeToFree);
 	ReadInput(Frame);
-	// Moving ends an attack's settle (its follow-through): the legs take over (after the Step 6 play).
+	// Moving ends an attack's follow-through: the legs take over.
 	if (Frame.bMoveHeld && Attacks->IsSettling())
 	{
 		Attacks->StopSettle(0.25f);
@@ -256,7 +256,7 @@ void APlayerCharacter::ReadInput(FPlayerFrame& Frame)
 		return;
 	}
 
-	// All input is read here into plain values, so moving to Enhanced Input later touches one function.
+	// All input is read here into plain values, so switching to Enhanced Input later only touches this function.
 	Move.X = (PC->IsInputKeyDown(EKeys::D) ? 1.f : 0.f) - (PC->IsInputKeyDown(EKeys::A) ? 1.f : 0.f);
 	Move.Y = (PC->IsInputKeyDown(EKeys::W) ? 1.f : 0.f) - (PC->IsInputKeyDown(EKeys::S) ? 1.f : 0.f);
 	Frame.bMoveHeld = !Move.IsNearlyZero();
@@ -343,7 +343,7 @@ void APlayerCharacter::Execute(const FPlayerCommands& Commands)
 			break;
 		case EPlayerCommand::StartHeal:
 			FaceForAction();
-			// The committed heal: the clip's old landing moment arrives at the rules' Heal Land At (1.30 s).
+			// The heal clip is sped up so its landing moment matches the rules' Heal Land At.
 			PlayClip(HealClip, HealClipLandAt / FMath::Max(Actions.Tuning.HealLandAt, 0.1f), 0.15f, 0.25f);
 			break;
 		case EPlayerCommand::CancelHeal:
@@ -412,8 +412,8 @@ void APlayerCharacter::Execute(const FPlayerCommands& Commands)
 		case EPlayerCommand::PlayDeflect:
 		case EPlayerCommand::PlayHeavyDeflect:
 		{
-			// The block's impact, a touch slower, over the short deflect-stun; a small push (his hammer still has
-			// weight), a big spark, and no camera kick: a steady camera says you won the exchange.
+			// The block's impact, a bit slower, over the short deflect-stun; a small push, a big spark, and no camera kick:
+			// a steady camera says you won the exchange.
 			const bool bHeavy = Command == EPlayerCommand::PlayHeavyDeflect;
 			PlayClip(BlockClip, 0.8f, 0.03f, 0.1f, 1, 0.06f);
 			PushBack(bHeavy ? Actions.Tuning.HeavyDeflectPush : Actions.Tuning.DeflectPush, 0.1f);
@@ -427,7 +427,7 @@ void APlayerCharacter::Execute(const FPlayerCommands& Commands)
 			break;
 		}
 		case EPlayerCommand::PlayGuardBreak:
-			PlayClip(GuardBreakClip, 1.f, 0.05f, 0.25f); // held at 0.30 s by TickGuardVisuals
+			PlayClip(GuardBreakClip, 1.f, 0.05f, 0.25f); // TickGuardVisuals holds its pose
 			PushBack(50.f, 0.25f);
 			CameraKick(16.f, 0.3f);
 			SetEvent(TEXT("GUARD BROKEN"), 1.5f);
@@ -441,7 +441,7 @@ void APlayerCharacter::Execute(const FPlayerCommands& Commands)
 				{
 					Instance->bEnableAutoBlendOut = false;
 				}
-				// The clip ends mid-fall (Paragon handed over to physics here): a ragdoll finishes it.
+				// The clip ends mid-fall: a ragdoll finishes it.
 				Combatant->RagdollAfter(ClipMontage ? ClipMontage->GetPlayLength() : DeathClip->GetPlayLength());
 			}
 			SetEvent(TEXT("YOU DIED  (R to retry)"), 1000.f);
@@ -476,9 +476,9 @@ void APlayerCharacter::StartAttack(UAttackDefinition* Definition, float MinBlend
 {
 	const float BlendIn = Definition ? FMath::Max(Definition->BlendIn, MinBlendIn) : MinBlendIn;
 	const bool bEasedBlend = bForceEase || (Definition && Definition->bEaseBlendIn);
-	// Snap to the target or the stick at the start; no steering during the attack (spec section 4).
-	// Without lock-on, a target roughly in front still pulls the swing toward him (a soft lock), so
-	// the lunge goes at him rather than past his flank.
+	// Snap to the target or the stick at the start; no steering during the attack.
+	// Without lock-on, a target roughly in front still pulls the swing toward him (a soft lock), so the lunge goes at
+	// him rather than past his side.
 	FaceForAction();
 	AActor* Target = LungeTarget();
 	if (Target)
@@ -689,7 +689,7 @@ void APlayerCharacter::TickEvadeVisuals(float DeltaSeconds)
 		}
 		else if (EvadePhase == 0 && Actions.CanSteer())
 		{
-			EvadePhase = 1; // the stick took over: the push-off at 1x, then a blend into the run
+			EvadePhase = 1; // the stick took over: the push-off at normal speed, then a blend into the run
 			Anim->Montage_SetPosition(EvadeMontage, DodgeLeanTo);
 			Anim->Montage_SetPlayRate(EvadeMontage, 1.f);
 			Anim->Montage_Resume(EvadeMontage);
@@ -777,8 +777,8 @@ void APlayerCharacter::TickAfterimages(float DeltaSeconds)
 	}
 	if (Actions.GetState() == EPlayerState::Dodging)
 	{
-		// Copy i appears once the dodge's clock passes i x the interval, from its first tick after the press: at any frame
-		// rate all five appear inside the i-frames (QA: a per-spawn clock spread them past it at 30 fps).
+		// Copy i appears once the dodge's clock passes i x the interval, counting from its first tick after the press, so
+		// at any frame rate every copy appears inside the invulnerable window.
 		const float T = Actions.GetStateTime();
 		while (T > 0.f && AfterimagesShown < Afterimages.Num() && T >= AfterimagesShown * AfterimageInterval - KINDA_SMALL_NUMBER)
 		{
@@ -849,8 +849,8 @@ void APlayerCharacter::EndEvadeVisuals(float BlendOut)
 
 void APlayerCharacter::ReleaseDodgePush()
 {
-	// The stick took over at the re-dodge point: the push goes, but its speed carries into the run (its finish velocity
-	// is zero, for dodges an action ends, so switch it to keep the last speed first).
+	// The stick took over at the re-dodge point: the push goes, but its speed carries into the run (switch its finish
+	// velocity to keep the last speed first, since by default it ends at zero).
 	UCharacterMovementComponent* MoveComp = GetCharacterMovement();
 	const FVector Keep = MoveComp->Velocity;
 	if (DodgeMoveId != 0)
@@ -961,8 +961,7 @@ void APlayerCharacter::TickMovement()
 
 	if (Actions.GetState() == EPlayerState::Dodging)
 	{
-		// Steering in the dodge's tail (from the re-dodge point): he keeps facing the dodge's way until it ends (QA: turning
-		// to the target here would whip him round mid-clip).
+		// Steering in the dodge's tail: he keeps facing the dodge's way until it ends, so he doesn't whip round mid-clip.
 		MoveComp->bOrientRotationToMovement = false;
 		MoveComp->bUseControllerDesiredRotation = false;
 		if (bMoving)
@@ -998,7 +997,7 @@ void APlayerCharacter::TickStrafeVisuals()
 	UAnimSequenceBase* Wanted = StrafeClipShown ? StrafeClipShown.Get() : StrafeForward.Get();
 	if (Speed > 40.f)
 	{
-		// The jog clip by direction relative to his facing, with 15 degrees of hysteresis at the diagonals (as the guard walk).
+		// The jog clip by direction compared to his facing, with some slack at the diagonals (like the guard walk).
 		Wanted = PickDirectionalClip(Angle, StrafeClipShown, StrafeForward, StrafeRight, StrafeBack, StrafeLeft);
 	}
 	const float Rate = FMath::Max(0.75f, Speed / FMath::Max(StrafeAuthoredSpeed, 1.f));
@@ -1113,7 +1112,7 @@ void APlayerCharacter::TickGuardVisuals()
 	TOptional<float> WalkAngle; // set while walking with the guard up
 	if (Actions.GetStateTime() < Actions.Tuning.GuardRaiseTime)
 	{
-		Wanted = GuardRaiseClip; // lifting the sword: only its first 0.18 s play before the loop takes over
+		Wanted = GuardRaiseClip; // lifting the sword: only its start plays before the loop takes over
 	}
 	else
 	{
@@ -1121,7 +1120,7 @@ void APlayerCharacter::TickGuardVisuals()
 		const float Speed = Local.Size2D();
 		if (Speed > 40.f)
 		{
-			// The walk clip by direction relative to his facing, with 15 degrees of hysteresis at the diagonals.
+			// The walk clip by direction compared to his facing, with some slack at the diagonals.
 			WalkAngle = FMath::RadiansToDegrees(FMath::Atan2(Local.Y, Local.X)); // 0 ahead, +90 right
 			Wanted = PickDirectionalClip(WalkAngle.GetValue(), GuardClipShown, GuardWalkForward, GuardWalkRight, GuardWalkBack, GuardWalkLeft);
 			Rate = FMath::Max(0.75f, Speed / FMath::Max(GuardWalkAuthoredSpeed, 1.f)); // slower plays the legs too slowly
@@ -1210,8 +1209,8 @@ void APlayerCharacter::SyncCombatant()
 	// Written after every model call, so a hit landing later this frame sees the current i-frames.
 	Combatant->State.bInvulnerable = Actions.IsInvulnerable();
 	Combatant->State.bGuarding = Actions.IsGuardActive();
-	// Where his aims may lead you: your velocity only while you move freely (QA: a dodge whose push ended early is still a
-	// dodge, and must never drag the Advance's dash or Soul Mark's aim).
+	// How far his aims may lead you: your velocity only while you move freely, so a dodge never drags the Advance's
+	// dash or Soul Mark's aim.
 	const EPlayerState S = Actions.GetState();
 	Combatant->bReportsLeadVelocity = true;
 	Combatant->LeadVelocity = (S == EPlayerState::Free || S == EPlayerState::Guard) ? GetVelocity() * FVector(1.f, 1.f, 0.f) : FVector::ZeroVector;
@@ -1327,7 +1326,7 @@ void APlayerCharacter::OnHitResolved(const FHitOutcome& Outcome, AActor* Attacke
 		SetEvent(TEXT("DODGED (i-frames)"), 1.2f);
 		return;
 	}
-	// How long before the hit the guard was pressed, for the event line (perfect: 0.04-0.18 s).
+	// How long before the hit the guard was pressed, for the event log.
 	const double PressTime = Combatant->State.GuardPressTime;
 	const double SincePress = PressTime >= 0.0 ? GetWorld()->GetTimeSeconds() - PressTime : -1.0;
 	if (Outcome.Result == EHitResult::Hit || Outcome.Result == EHitResult::Blocked || Outcome.Result == EHitResult::PerfectGuard)
@@ -1372,7 +1371,7 @@ void APlayerCharacter::OnHitResolved(const FHitOutcome& Outcome, AActor* Attacke
 
 void APlayerCharacter::OnHitLanded(const FHitOutcome& Outcome, AActor* Victim)
 {
-	// Damage dealt reclaims soul fragments (spec section 8), with a burst on you when one comes back.
+	// Damage you deal wins back soul fragments, with a burst on you when one comes back.
 	const int32 FragmentsBefore = Combatant->State.Health.Fragments;
 	Combatant->State.Health.OnDamageDealtToBoss(Outcome.DamageDealt);
 	if (Combatant->State.Health.Fragments < FragmentsBefore)

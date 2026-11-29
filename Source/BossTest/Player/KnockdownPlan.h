@@ -1,6 +1,5 @@
-// How a knockdown plays (after the Step 5 playtest). Paragon's knock clips are airborne poses (both feet 40-80 cm up:
-// in the MOBA, code threw the hero), so on the ground he floated. A knockdown is the stun fall onto the floor instead,
-// then the stun get-up (they join exactly), both at one rate so he's standing when the knockdown ends.
+// How a knockdown plays: the stun fall onto the floor, then the stun get-up (they join exactly), both at one rate
+// so he's standing when the knockdown ends. The original knockdown clips are mid-air poses, which floated on the ground.
 #pragma once
 
 #include "CoreMinimal.h"

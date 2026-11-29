@@ -1,11 +1,10 @@
-# Builds the borrowed clips (Step 4e): retargets attacks from Paragon Kwang and Aurora onto Feng Mao, then mirrors them
-# (both swing right-handed; Feng Mao's sword is in his left hand). Also mirrors three of Sevarog's own clips for Double
-# Execution (after Step 6). The results go in /Game/Retargeted, which is
-# git-ignored because it's derived from Fab content: anyone with the Paragon Feng Mao, Kwang and Aurora packs can
-# rebuild it with this script.
+# Builds the borrowed clips: retargets attacks from Kwang and Aurora onto Feng Mao, then mirrors them (both swing
+# right-handed; Feng Mao's sword is in his left hand). Also mirrors three of Sevarog's own clips for Double Execution.
+# The results go in /Game/Retargeted, which is git-ignored because it's made from Fab content: anyone with the
+# Feng Mao, Kwang and Aurora packs can rebuild it with this script.
 #
 # Run once, with the editor closed, after building (the mirror step needs the BossTest editor module):
-#   UnrealEditor-Cmd BossTest.uproject -run=pythonscript -script=<path to this file> -unattended -nullrhi
+# UnrealEditor-Cmd BossTest.uproject -run=pythonscript -script=<path to this file> -unattended -nullrhi
 # Log: Saved/ToolLogs/build_borrowed_clips.txt
 import os
 import unreal
@@ -22,7 +21,7 @@ MESHES = {
 }
 CLIPS = {
     "Kwang": ["Ability_R", "PrimaryAttack_A_Slow"],
-    "Aurora": ["Primary_Attack_Slow_C", "Emote_Slice"],  # Emote_Slice: the charged heavy since feel round 1 (2026-11-29)
+    "Aurora": ["Primary_Attack_Slow_C", "Emote_Slice"],  # Emote_Slice is the charged heavy
 }
 ANIMS = {
     "Kwang": "/Game/ParagonKwang/Characters/Heroes/Kwang/Animations/",
@@ -94,20 +93,18 @@ for name in made_all:
     EAL.save_asset(dst)
     out.append("%s_Mirrored: mirrored" % name)
 
-# Sevarog's own clips, mirrored (the council's variety run after Step 6): Double Execution starts from his other side,
-# a silhouette tell. Copied from the Paragon pack into /Game/Retargeted/Sevarog (derived content, git-ignored) and
-# mirrored there; the Paragon originals are never touched.
+# Sevarog's own clips, mirrored, so Double Execution starts from his other side as a tell. Copied into
+# /Game/Retargeted/Sevarog (made from Fab content, git-ignored) and mirrored there; the originals are never touched.
 SEV_ANIMS = "/Game/ParagonSevarog/Characters/Heroes/Sevarog/Animations/"
 SEV_OUT = "/Game/Retargeted/Sevarog"
 sev = unreal.load_asset("/Game/ParagonSevarog/Characters/Heroes/Sevarog/Meshes/Sevarog")
 SEV_TABLE = RIGS + "/MT_Sevarog"
 sev_table = unreal.load_asset(SEV_TABLE) if EAL.does_asset_exist(SEV_TABLE) else unreal.BossTestEditorTools.create_mirror_table(sev.skeleton, RIGS, "MT_Sevarog")
 EAL.save_asset(SEV_TABLE)
-# The hammer hangs off weapon_r at a fixed offset along the bone's own -Y; mirroring swaps weapon_r with weapon_l and
-# mirrors their rotations, which flips that offset the wrong way (measured: at the strike the head sat near his body,
-# 2.3 m from the reflection). So weapon_r is rewritten every key: its world position reflected across X, its world
-# rotation the mirror image (the quaternion's y and z negated: a proper rotation that keeps the hammer's head-to-handle
-# axis, which has no X), back into its parent's space in the mirrored pose.
+# The hammer hangs off weapon_r at a fixed offset; mirroring swaps weapon_r with weapon_l and mirrors their rotations,
+# which flips that offset the wrong way (the hammer head ended up near his body). So weapon_r is rewritten every key:
+# its world position reflected across X and its world rotation mirrored, then put back into its parent's space in
+# the mirrored pose.
 E, ML = unreal.AnimPoseExtensions, unreal.MathLibrary
 POSE = unreal.AnimPoseEvaluationOptions()
 def fix_hammer(original, mirrored):

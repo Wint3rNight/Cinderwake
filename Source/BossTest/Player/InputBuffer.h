@@ -1,5 +1,4 @@
-// The player's input buffer (spec section 4): one slot, the latest press wins, and a press
-// lasts Window seconds on the player's own clock.
+// The player's input buffer: one slot, the latest press wins, and a press lasts Window seconds on the player's own clock.
 #pragma once
 
 #include "CoreMinimal.h"

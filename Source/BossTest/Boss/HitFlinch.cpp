@@ -8,7 +8,7 @@ float HitFlinch::Envelope(float T, float Amplitude, float Rise, float Fall)
 	}
 	if (T < Rise)
 	{
-		return Amplitude * FMath::Sin(HALF_PI * T / FMath::Max(Rise, 1e-4f)); // fast out, easing into the peak
+		return Amplitude * FMath::Sin(HALF_PI * T / FMath::Max(Rise, 1e-4f)); // quick at first, slowing into the peak
 	}
 	const float Back = (T - Rise) / FMath::Max(Fall, 1e-4f);
 	if (Back >= 1.f)
@@ -16,7 +16,7 @@ float HitFlinch::Envelope(float T, float Amplitude, float Rise, float Fall)
 		return 0.f;
 	}
 	const float Left = 1.f - Back;
-	return Amplitude * Left * Left * (3.f - 2.f * Left); // smoothstep back to rest
+	return Amplitude * Left * Left * (3.f - 2.f * Left); // ease back to rest
 }
 
 float HitFlinch::RiseTimeFor(float Current, float Amplitude, float Rise)
@@ -53,7 +53,7 @@ void HitFlinch::Apply(FTransform (&Chain)[5], const FVector& AxisComponent, floa
 	{
 		return;
 	}
-	// Component-space rotations down the chain (a child's is its local times its parent's).
+	// Each bone's rotation in component space (a child's is its own rotation times its parent's).
 	FQuat Comp[5];
 	Comp[0] = Chain[0].GetRotation();
 	for (int32 i = 1; i < 5; ++i)
@@ -63,8 +63,8 @@ void HitFlinch::Apply(FTransform (&Chain)[5], const FVector& AxisComponent, floa
 	const float Radians = FMath::DegreesToRadians(AngleDeg);
 	const FQuat Lower(AxisComponent, Radians * LowerShare);
 	const FQuat Full(AxisComponent, Radians);
-	// spine_02 turns by the lower share; spine_03 ends up turned by the full angle. Each local rotation is re-expressed
-	// under its (already turned) parent, so translations ride along and nothing below spine_02 moves.
+	// spine_02 turns by part of the angle and spine_03 by the full angle. Each local rotation is recomputed under its
+	// turned parent, so the bones above follow along and nothing below spine_02 moves.
 	const FQuat New2 = Lower * Comp[3];
 	const FQuat New3 = Full * Comp[4];
 	Chain[3].SetRotation((Comp[2].Inverse() * New2).GetNormalized());

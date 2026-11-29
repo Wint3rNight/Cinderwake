@@ -1,6 +1,6 @@
-// Screenshots of the arena with real rendering (Step 6b), so its look can be checked without opening the editor. Not under
+// Screenshots of the arena with real rendering, so its look can be checked without opening the editor. Not under
 // "BossTest." so the normal headless runs (no GPU) skip it. Run with rendering:
-//   UnrealEditor-Cmd BossTest.uproject -ExecCmds="Automation RunTests BossTestShots;Quit" -RenderOffscreen -unattended
+// UnrealEditor-Cmd BossTest.uproject -ExecCmds="Automation RunTests BossTestShots;Quit" -RenderOffscreen -unattended
 // Writes Saved/Screenshots/arena_*.png.
 #include "Misc/AutomationTest.h"
 

@@ -1,4 +1,4 @@
-// The player's HUD (Step 3): health with the part lost to soul fragments, stamina, heal charges.
+// The player's HUD: health (with the part lost to soul fragments), stamina and heal charges.
 // Drawn on the canvas, so it needs no widget assets.
 #pragma once
 
@@ -27,7 +27,7 @@ struct FBossBarLayout
 
 FBossBarLayout LayoutBossBar(float Current, float Max, float TrailValue, float PhaseAt, float Width);
 
-// His poise bar (Step 4c), under his health: shown above 0, grey and empty during his stagger immunity.
+// His poise bar, under his health: shown above 0, grey and empty while he's immune to staggers.
 struct FPoiseBarLayout
 {
 	float Fill = 0.f;
@@ -42,7 +42,7 @@ FPoiseBarLayout LayoutPoiseBar(float Current, float Threshold, bool bImmune, flo
 struct FDamageTrail
 {
 	float Hold = 0.6f;              // seconds after the latest hit
-	float DrainPerSecond = 1100.f;  // health points per second (a fifth of his bar)
+	float DrainPerSecond = 1100.f;  // health points per second
 
 	void Reset(float Current);
 	void Tick(float Dt, float Current);

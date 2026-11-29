@@ -1,4 +1,4 @@
-// Step 5, Task 2: the shockwave ring and the projectile (spec section 12, delivery types).
+// The shockwave ring and the projectile.
 #include "Misc/AutomationTest.h"
 #include "Combat/Delivery.h"
 
@@ -12,8 +12,8 @@ namespace
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeliveryRingPasses, "BossTest.Combat.Delivery.RingPassesOnce", DeliveryTestFlags)
 bool FDeliveryRingPasses::RunTest(const FString& Parameters)
 {
-	// Judgment Slam's ring: 10 m/s from the floor contact out to 5 m. A target 3 m out (capsule radius 40 cm) is
-	// touched only while the edge crosses its capsule, 2.6-3.4 m, so a dodge timed to the ring beats it.
+	// Judgment Slam's ring grows out from the floor contact. A target partway out is touched only while the edge crosses
+	// its capsule, so a dodge timed to the ring beats it.
 	FShockwaveRing Ring;
 	Ring.Speed = 1000.f;
 	Ring.MaxRadius = 500.f;
@@ -60,7 +60,7 @@ bool FDeliveryRingSkips::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeliveryProjectile, "BossTest.Combat.Delivery.ProjectileTravelsAndHits", DeliveryTestFlags)
 bool FDeliveryProjectile::RunTest(const FString& Parameters)
 {
-	// Soul Mark: 14 m/s, aimed when it's released, never steered after.
+	// Soul Mark: aimed when it's released, never steered after.
 	FProjectileFlight P;
 	P.Position = FVector(0.f, 0.f, 150.f);
 	P.Velocity = FVector(1400.f, 0.f, 0.f);
@@ -69,7 +69,7 @@ bool FDeliveryProjectile::RunTest(const FString& Parameters)
 	const FVector To = P.Advance(0.5f);
 	TestEqual(TEXT("0.5 s: 7 m along"), To.X, 700.0, 0.1);
 	TestEqual(TEXT("it remembers how far it's gone"), P.Travelled, 700.f, 0.1f);
-	// A capsule (radius 40, half height 90) standing 9 m out: the 0.5-1.0 s step passes through it.
+	// A capsule standing in its path: one step passes right through it.
 	const FVector Capsule(900.f, 0.f, 90.f);
 	TestFalse(TEXT("the first step stops short of it"), SegmentHitsCapsule(From, To, 20.f, Capsule, 40.f, 90.f));
 	const FVector Before = P.Position;

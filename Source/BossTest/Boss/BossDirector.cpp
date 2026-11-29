@@ -4,7 +4,7 @@
 
 FBossPerception FBossDirector::Touching(FBossPerception P)
 {
-	// Pressed against him the capsule gap reads a little below zero: that's close, never out of range.
+	// Pressed right against him the gap can read slightly below zero; treat that as zero.
 	P.EdgeCm = FMath::Max(0.f, P.EdgeCm);
 	return P;
 }
@@ -58,8 +58,8 @@ EBossAngleBand FBossDirector::RawAngleBand(float Angle) const
 bool FBossDirector::Observe(const FBossPerception& InP, bool bNeutral, float Dt)
 {
 	const FBossPerception P = Touching(InP);
-	// Bands change only past the edge plus the hysteresis, measured toward the current band, so standing on an edge
-	// can't flicker his decisions.
+	// Bands only change once you're a bit past the edge, so standing right on an edge can't make him flicker
+	// between decisions.
 	const EBossBand OldBand = Band;
 	if (!bBandKnown)
 	{
@@ -101,7 +101,7 @@ bool FBossDirector::Observe(const FBossPerception& InP, bool bNeutral, float Dt)
 		NeutralTime += Dt;
 		if (NeutralTime >= Tuning.NeutralClearsMajors)
 		{
-			Majors = 0; // a beat of neutral counts as the rhythm's rest
+			Majors = 0; // a long enough pause counts as a breather
 		}
 	}
 	// Leaky, so a one-frame dip into Medium can't reset the chase.
@@ -121,7 +121,7 @@ float FBossDirector::GetCooldownLeft(int32 Action) const
 
 bool FBossDirector::PursuitActive() const
 {
-	// The 4 s timer still starts a chase; a keeping-away habit starts it the moment you're far again.
+	// The timer starts a chase; a keeping-away habit starts it the moment you're far.
 	const bool bFar = Band == EBossBand::Far || Band == EBossBand::Extreme;
 	return FarTime >= Tuning.PursuitAfter || (bFar && Habits.Get(EBossHabit::Disengaged) >= Tuning.PursuitHabit);
 }
@@ -156,8 +156,7 @@ bool FBossDirector::IsValidNow(int32 Action, const FBossPerception& InP, bool bA
 	}
 	if (bAsFollowUp)
 	{
-		// He can't turn in recovery, and every follow-up tracks at least 110 deg before its cutoff: anything within
-		// 90 deg will do. Never while the player is down (section 10).
+		// He can't turn while recovering, so a follow-up only needs you roughly in front. Never while you're knocked down.
 		return !P.bPlayerDown && P.AngleDeg <= 90.f;
 	}
 	if (!AngleFits(*O))
@@ -189,7 +188,7 @@ bool FBossDirector::ComboValid(const FBossComboOption& C) const
 	}
 	if (C.bNeedsSeen)
 	{
-		// A long string only uses moves you've met: it tests knowing him, not surprise (the AI engineer, 2026-11-25).
+		// A long combo only uses moves you've already seen, so it tests whether you know him, not surprise.
 		if (!Seen.Contains(C.Opener))
 		{
 			return false;
@@ -270,7 +269,7 @@ FBossDecision FBossDirector::Decide(const FBossPerception& InP, FRandomStream& R
 		D.Move = EBossMove::Wait;
 		D.Duration = 0.5f;
 		D.Why = TEXT("player down: waiting");
-		return D; // he doesn't commit to an attack while you're knocked down (section 10)
+		return D; // he doesn't commit to an attack while you're knocked down
 	}
 
 	// Score every valid attack, then the movement rows of the table.
@@ -294,7 +293,7 @@ FBossDecision FBossDirector::Decide(const FBossPerception& InP, FRandomStream& R
 			bAngleOnly = true;
 			continue;
 		}
-		// Score = W(band) x M(habit) x M(repetition), times the angle's scale.
+		// Score = distance weight x habit boost x repetition penalty x angle.
 		int32 Driver = -1;
 		const float Habit = Pinned >= 0 ? 1.f : HabitScale(O.Habits, P.Habits, Tuning.HabitCaps, &Driver);
 		const float W = (Pinned >= 0 ? 1.f : O.Weights.Get(Band)) * AngleScale(O) * RepetitionScale(ActionKey(O.Id)) * Habit;
@@ -305,15 +304,14 @@ FBossDecision FBossDirector::Decide(const FBossPerception& InP, FRandomStream& R
 	}
 	if (Pinned < 0 && AngleBand != EBossAngleBand::Behind)
 	{
-		// Section 10 caps any stretch without an attack at 3 s: past 2.5 s of neutral a movement never beats an attack that
-		// scores (QA, 2026-11-25: the cap leaked, as he could keep picking approach in 0.4 s pieces).
-		// A heal he can see gets an answer (section 11): an attack if one fits, or from beyond 8 m a chase.
+		// If he's gone too long without attacking, a movement can't beat an attack that fits.
+		// A heal he can see always gets an answer: an attack if one fits, or a chase if you're far.
 		const bool bAttackScored = Scored.ContainsByPredicate([](const FScored& S) { return S.Move == EBossMove::Attack; });
 		const bool bMustAttack = bAttackScored && (NeutralTime >= Tuning.MustAttackAfter || P.bAnswerHeal);
 		const bool bHealChase = P.bAnswerHeal && P.EdgeCm > Tuning.HealChaseFrom;
 		const float Approach = (bMustAttack && !bHealChase) || ExcludeOnce == EBossMove::Approach ? 0.f : Tuning.ApproachWeights.Get(Band);
-		// No circling right after a hit ended his beat, while he's chasing, or after a circle got nowhere.
-		// Nor past 1.8 s of neutral.
+		// No circling right after a hit broke his pause, while he's chasing, after a circle got nowhere, or after too long
+		// without attacking.
 		const bool bNoCircle = bMustAttack || P.bAnswerHeal || bJustHit || PursuitActive() || ExcludeOnce == EBossMove::Circle || NeutralTime >= 1.8f;
 		const float Circle = bNoCircle ? 0.f : Tuning.CircleWeights.Get(Band);
 		// Backing off on purpose (close only); never right after a hit, which must get an answer.
@@ -343,8 +341,8 @@ FBossDecision FBossDirector::Decide(const FBossPerception& InP, FRandomStream& R
 
 	if (Total <= 0.f)
 	{
-		// Fallbacks: an attack that fits once he faces you turns him, but right behind him and close he moves instead
-		// (the backstab spot moves); far away with nothing fitting he closes in; otherwise he repositions.
+		// Fallbacks: if an attack fits once he turns, he turns. Close and right behind him, he moves instead, so the backstab
+		// spot moves. Far away with nothing fitting, he closes in. Otherwise he repositions.
 		if (AngleBand == EBossAngleBand::Behind && Band != EBossBand::Close)
 		{
 			D.Move = EBossMove::Turn;
@@ -387,8 +385,8 @@ FBossDecision FBossDirector::Decide(const FBossPerception& InP, FRandomStream& R
 	D.Action = Pick->Action;
 	D.HabitModifier = Pick->Habit;
 	D.Habit = Pick->Driver;
-	// The reading beat (section 10): when a real habit drove the pick he shows he noticed, at most once per habit every 20 s.
-	// Never while answering a heal (that answer can't wait) or for a pinned test action.
+	// The reading beat: when a habit drove the pick he shows he noticed, at most once per habit per cooldown.
+	// Never while answering a heal (that can't wait) or for a pinned test action.
 	if (D.Move == EBossMove::Attack && D.Habit >= 0 && Pinned < 0 && !P.bAnswerHeal
 		&& P.Habits.Scores[D.Habit] >= Tuning.ReadingScore && ReadingLeft[D.Habit] <= 0.f)
 	{
@@ -410,7 +408,7 @@ FBossDecision FBossDirector::Decide(const FBossPerception& InP, FRandomStream& R
 	}
 	if (D.Move != EBossMove::Attack)
 	{
-		D.Duration = FMath::Min(D.Duration, FMath::Max(0.4f, 3.f - NeutralTime)); // the 3 s cap
+		D.Duration = FMath::Min(D.Duration, FMath::Max(0.4f, 3.f - NeutralTime)); // never past the limit on time without attacking
 	}
 	D.Why = FString::Printf(TEXT("picked from %s%s%s"), *D.Why.TrimEnd(),
 		D.Habit >= 0 ? *FString::Printf(TEXT(" (x%.2f for %s %.2f)"), D.HabitModifier, HabitName(D.Habit), P.Habits.Scores[D.Habit]) : TEXT(""),

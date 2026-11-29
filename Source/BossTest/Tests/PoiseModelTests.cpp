@@ -1,4 +1,4 @@
-// Step 1, Task 3: poise, stagger, armour and cast breaks (spec section 9).
+// Poise, staggers, armour and cast breaks.
 #include "Misc/AutomationTest.h"
 #include "Combat/PoiseModel.h"
 
@@ -190,7 +190,7 @@ bool FPoiseHeavyBreaksDeferred::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPoiseStaggerLengthens, "BossTest.Combat.Poise.StaggerLengthens", EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FPoiseStaggerLengthens::RunTest(const FString& Parameters)
 {
-	// The finishing blow makes the running stagger 2.40 s long in all, counted from its start, wherever it's triggered.
+	// The finishing blow sets the running stagger's total length, counted from its start, wherever it's triggered.
 	FPoiseModel P;
 	P.StaggerDuration = 1.8f;
 	P.SetStaggerLength(2.4f);

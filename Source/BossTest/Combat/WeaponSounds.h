@@ -1,6 +1,5 @@
-// The weapons' sounds (feel round 1, 2026-11-29: "I dont think the characters making sound is the sound effect we should go
-// for... the weapon hitting the body"): what a fighter's weapon sounds like when it lands, is blocked or is deflected. The
-// attack component plays them where the blade met the body.
+// What a fighter's weapon sounds like when it lands, is blocked or is deflected. The attack component plays them
+// where the blade met the body.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -19,7 +18,7 @@ struct FWeaponSounds
 	UPROPERTY(EditAnywhere, Category = "Sound", meta = (ToolTip = "A heavy attack's hit (empty: Hit)"))
 	TArray<TObjectPtr<USoundBase>> HeavyHit;
 
-	UPROPERTY(EditAnywhere, Category = "Sound", meta = (ToolTip = "Played under every hit: a blade's slice over the thud"))
+	UPROPERTY(EditAnywhere, Category = "Sound", meta = (ToolTip = "Played on top of every hit, like a blade's slice over the thud"))
 	TArray<TObjectPtr<USoundBase>> HitLayer;
 
 	UPROPERTY(EditAnywhere, Category = "Sound", meta = (ToolTip = "The guard stopped it"))

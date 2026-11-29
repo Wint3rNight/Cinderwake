@@ -1,5 +1,5 @@
-// Orientation warping (after the 6d play, 2026-11-25): which of four clips a locked-on movement shows, and the skeleton warp that
-// makes its steps follow the real direction while the chest stays toward the target.
+// Orientation warping: which of four clips a locked-on movement shows, and the skeleton warp that makes its steps
+// follow the real direction while the chest stays toward the target.
 #include "Misc/AutomationTest.h"
 #include "Player/OrientationWarp.h"
 
@@ -21,7 +21,7 @@ namespace
 		return Out;
 	}
 
-	// Feng Mao's reference chain: root, pelvis, spine_01, spine_02, spine_03 (Docs/tools/probe_feng_spine.py).
+	// Feng Mao's reference chain: root, pelvis, spine_01, spine_02, spine_03.
 	TArray<FTransform> FengMaoChain()
 	{
 		return {
@@ -67,7 +67,7 @@ bool FWarpPickNearest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWarpPickKeepsWithinBand, "BossTest.Player.OrientationWarp.PickKeepsWithinBand", WarpTestFlags)
 bool FWarpPickKeepsWithinBand::RunTest(const FString& Parameters)
 {
-	// The clip on now stays to 60 degrees off its direction (15 past the diagonal), so a stick held near one doesn't flicker.
+	// The clip on now stays a bit past the diagonal, so a stick held near one doesn't flicker.
 	using OrientationWarp::Pick;
 	TestTrue(TEXT("forward holds at 60"), Pick(60.f, EDir::Forward).Dir == EDir::Forward);
 	TestEqual(TEXT("warping the full 60"), Pick(60.f, EDir::Forward).Residual, 60.f, 1e-3f);

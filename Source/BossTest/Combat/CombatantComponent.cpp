@@ -225,8 +225,8 @@ void UCombatantComponent::StopRagdoll()
 		Mesh->SetPhysicsAsset(SavedPhysicsOverride, true);
 		SavedPhysicsOverride = nullptr;
 	}
-	// In 5.8 the simulating mesh stays attached but physics moves it; put it back in its place on the capsule.
-	// (The attach is a safety net in case a future version detaches it.)
+	// The simulating mesh stays attached but physics moves it; put it back in its place on the capsule.
+	// (The attach is a safety net in case a future engine version detaches it.)
 	if (const ACharacter* Character = Cast<ACharacter>(GetOwner()))
 	{
 		if (Mesh->GetAttachParent() != Character->GetCapsuleComponent())

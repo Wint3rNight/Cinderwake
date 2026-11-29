@@ -1,4 +1,4 @@
-// The boss's poise, stagger and cast breaks (spec section 9).
+// The boss's poise, staggers and cast breaks.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -20,8 +20,8 @@ struct FPoiseModel
 	bool IsStaggered() const;
 	float StaggerElapsed() const { return IsStaggered() ? StaggerLength - StaggerLeft : 0.f; }
 	float StaggerRemaining() const { return StaggerLeft; }
-	// The running stagger lasts this long in all, from its start (the finishing blow: he stands at 2.40 s). No effect
-	// outside a stagger; never shorter than what has already passed.
+	// Sets how long the running stagger lasts in total, from its start (the finishing blow uses it). No effect outside
+	// a stagger; never shorter than what has already passed.
 	void SetStaggerLength(float Length);
 	bool IsImmune() const;
 	bool HasDeferredStagger() const;
@@ -42,7 +42,7 @@ private:
 // and independent of the poise bar's immunity.
 struct FCastBreak
 {
-	void Open(float InThreshold);    // 70 Soul Mark, 100 Soul Siphon
+	void Open(float InThreshold);    // opens a cast with its own break threshold
 	void Close();
 	bool IsOpen() const;
 	bool Apply(float PoiseAmount);   // true when the cast breaks (it then closes)

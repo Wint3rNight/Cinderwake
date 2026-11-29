@@ -1,5 +1,5 @@
-// The dodge's movement over time (spec section 4): an exponential ease-out, so most of the distance
-// comes early (1.6 m of 2.7 m in the first 0.25 s) and the end settles instead of stopping dead.
+// The dodge's movement over time: fast at first and slowing down, so most of the distance comes early and the end
+// settles instead of stopping dead.
 #pragma once
 
 #include "CoreMinimal.h"

@@ -1,4 +1,4 @@
-// Player stamina rules (spec section 4).
+// Player stamina rules.
 #pragma once
 
 #include "CoreMinimal.h"

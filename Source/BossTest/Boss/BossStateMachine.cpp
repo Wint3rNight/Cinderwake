@@ -2,7 +2,7 @@
 
 namespace
 {
-	// Timers accumulate frame by frame, so compare with a little slack: 3.13 + 0.01 must reach 3.14.
+	// Timers add up frame by frame and small float errors build up, so allow a tiny bit of slack.
 	constexpr float StateTimeSlack = 1e-4f;
 }
 
@@ -76,15 +76,15 @@ bool FBossStateMachine::IsLegal(EBossState From, EBossState To)
 	case EBossState::Neutral:
 		return To == EBossState::Evaluate || To == EBossState::Paused;
 	case EBossState::Attack:
-		return To == EBossState::Neutral || To == EBossState::Evaluate || To == EBossState::Posture; // the aura replaces a breather
+		return To == EBossState::Neutral || To == EBossState::Evaluate || To == EBossState::Posture; // the aura (Posture) can replace the breather after an attack
 	case EBossState::Paused:
-		return To == EBossState::Evaluate || To == EBossState::Attack || To == EBossState::Posture; // Posture: tests and debugging
+		return To == EBossState::Evaluate || To == EBossState::Attack || To == EBossState::Posture; // Posture from Paused is for tests and debugging
 	case EBossState::Posture:
 		return To == EBossState::Neutral || To == EBossState::Evaluate || To == EBossState::Paused; // never straight into an attack
 	case EBossState::Reading:
 		return To == EBossState::Attack || To == EBossState::Evaluate || To == EBossState::Paused; // the counter, or a fresh look if it no longer fits
 	case EBossState::Stagger:
-		return To == EBossState::Evaluate || To == EBossState::Neutral; // the commitment pause first (the council's run)
+		return To == EBossState::Evaluate || To == EBossState::Neutral; // usually Neutral first: a short pause before his next move
 	case EBossState::CastBroken:
 		return To == EBossState::Evaluate;
 	default:
@@ -98,16 +98,16 @@ float FBossStateMachine::DefaultTimeout(EBossState S)
 	{
 	case EBossState::Intro: return 10.f;
 	case EBossState::Evaluate: return 1.f;     // evaluating should resolve at once
-	case EBossState::Approach: return 4.f;     // the approach itself ends at 3 s
+	case EBossState::Approach: return 4.f;     // the approach gives up on its own before this
 	case EBossState::Turn: return 3.f;
 	case EBossState::Neutral: return 2.f;
-	case EBossState::Attack: return 5.f;       // callers pass the attack's length plus 1 s
-	case EBossState::Stagger: return 2.8f;     // 1.8 s plus 1 s (callers pass the stagger's own length plus 1 s)
-	case EBossState::CastBroken: return 1.8f;  // the 0.8 s recoil plus 1 s
-	case EBossState::Circle: return 3.6f;      // at most 2.6 s plus 1 s (callers pass the rolled length plus 1 s)
-	case EBossState::Reposition: return 2.3f;  // at most 1.3 s plus 1 s
-	case EBossState::Posture: return 3.8f;     // at most 2.5 s plus 1.3 s (callers pass the rolled length plus 1.3 s)
-	case EBossState::Reading: return 1.7f;     // the 0.7 s beat plus 1 s
+	case EBossState::Attack: return 5.f;       // a fallback; callers pass the attack's own length
+	case EBossState::Stagger: return 2.8f;     // a fallback; callers pass the stagger's own length
+	case EBossState::CastBroken: return 1.8f;  // the recoil plus some slack
+	case EBossState::Circle: return 3.6f;      // a fallback; callers pass the rolled length
+	case EBossState::Reposition: return 2.3f;  // the longest reposition plus some slack
+	case EBossState::Posture: return 3.8f;     // a fallback; callers pass the rolled length
+	case EBossState::Reading: return 1.7f;     // the reading beat plus some slack
 	default: return -1.f;                      // paused (a debug state) and dead never time out
 	}
 }
@@ -266,8 +266,8 @@ bool FBossStateMachine::Tick(float Dt)
 	{
 		return false;
 	}
-	// Stuck: log it and fall back to a state that always recovers (spec section 12). An attack that
-	// times out still plays its pending safe-point request (a deferred stagger) instead.
+	// Stuck: log it and fall back to a state that always recovers. A timed-out attack still plays a waiting
+	// safe-point request (like a deferred stagger) instead.
 	const FString Why = FString::Printf(TEXT("timeout after %.2f s in %s"), StateTime, StateName(State));
 	++TimeoutCount;
 	if (State == EBossState::Attack && bHasPending)

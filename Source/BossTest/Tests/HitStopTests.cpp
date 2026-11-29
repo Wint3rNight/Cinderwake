@@ -1,4 +1,4 @@
-// Step 2, Task 2: hit-stop.
+// Hit-stop.
 #include "Misc/AutomationTest.h"
 #include "Combat/HitStop.h"
 

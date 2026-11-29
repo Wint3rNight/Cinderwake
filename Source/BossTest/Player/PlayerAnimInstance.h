@@ -7,8 +7,8 @@
 
 class UPlayerAnimInstance;
 
-// The proxy is the anim instance's worker-thread half: it runs Feng Mao's animation blueprint graph as usual, then warps the
-// finished pose (OrientationWarp.h). The angle comes from the game thread once a frame, in PreUpdate.
+// Runs Feng Mao's animation blueprint as usual, then warps the finished pose (OrientationWarp.h). The angle comes
+// from the game thread once a frame.
 struct FPlayerAnimInstanceProxy : public FAnimInstanceProxy
 {
 	FPlayerAnimInstanceProxy() = default;
@@ -23,8 +23,8 @@ private:
 	float ChestCounter = 0.5f;
 };
 
-// The parent class of Feng Mao's Paragon animation blueprint (Docs/tools/setup_player.py reparents it), so the blueprint keeps
-// its own graph and the warp runs on top. The character sets the angle every tick.
+// The parent class of Feng Mao's animation blueprint. The blueprint keeps its own graph and the warp runs on top.
+// The character sets the angle every frame.
 UCLASS(Transient, Blueprintable, BlueprintType)
 class BOSSTEST_API UPlayerAnimInstance : public UAnimInstance
 {
@@ -34,7 +34,7 @@ public:
 	// Degrees the skeleton turns about the vertical: + turns it right (the way a +90 movement angle points).
 	float WarpAngle = 0.f;
 
-	// How much of that the spine turns back, so the chest stays toward the target (the engine node's default is 0.5).
+	// How much of that the spine turns back, so the chest stays toward the target.
 	float ChestCounter = 0.5f;
 
 protected:

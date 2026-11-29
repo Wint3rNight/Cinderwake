@@ -1,4 +1,4 @@
-// Step 3, Task 3: the player's action rules (spec section 4).
+// The player's action rules.
 #include "Misc/AutomationTest.h"
 #include "Player/PlayerActions.h"
 #include "Player/KnockdownPlan.h"
@@ -11,8 +11,8 @@ namespace
 	constexpr float ActionsTol = 1e-3f;
 	using C = EPlayerCommand;
 
-	// The rules are tested with fixed numbers (the original section 4 set), so retuning the defaults
-	// doesn't rewrite every test. DefaultsMatchSpec checks the current defaults.
+	// The rules are tested with a fixed set of numbers, so retuning the defaults doesn't rewrite every test.
+	// DefaultsMatchSpec checks the current defaults.
 	FPlayerActions MakeActions()
 	{
 		FPlayerActions A;
@@ -107,7 +107,7 @@ bool FActionsFreeOnTheFrameAttackEnds::RunTest(const FString& Parameters)
 {
 	FPlayerActions A = MakeActions();
 	PressNow(A, EPlayerInput::Light);
-	A.Tick(Frame(0.25f).Running().PastActive(0.10f)); // after the swing (Step 4d: a dodge in the windup is dropped)
+	A.Tick(Frame(0.25f).Running().PastActive(0.10f)); // after the swing (a dodge in the windup is dropped)
 	A.Press(EPlayerInput::Dodge);
 	TestTrue(TEXT("recovery is the commitment: no dodge yet"), A.Tick(Frame(0.05f).Move().Running().PastActive(0.05f)).IsEmpty());
 	TestTrue(TEXT("the dodge comes out on the tick the attack ends"), Same(A.Tick(Frame(0.05f).Move()), { C::StartDodge }));
@@ -165,8 +165,8 @@ bool FActionsDodgeTimings::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsDodgePressSweep, "BossTest.Player.Actions.DodgePressSweep", ActionsTestFlags)
 bool FActionsDodgePressSweep::RunTest(const FString& Parameters)
 {
-	// A dodge pressed during a dodge (game feel and QA, 2026-11-25): before 0.15 s it's dropped silently (no refusal
-	// flash: the flash means "can't afford"); from 0.15 s it's held and comes out at max(press, 0.40), never lost.
+	// A dodge pressed during a dodge: too early it's dropped silently (no refusal flash, since the flash means
+	// "can't afford"); later it's held and comes out at the re-dodge point, never lost.
 	for (int32 i = 0; i < 72; ++i)
 	{
 		const float PressAt = i * 0.01f;
@@ -208,8 +208,8 @@ bool FActionsDodgePressSweep::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsLightReplacesHeldDodge, "BossTest.Player.Actions.LightReplacesHeldDodge", ActionsTestFlags)
 bool FActionsLightReplacesHeldDodge::RunTest(const FString& Parameters)
 {
-	// One held slot, latest press wins: a dodge held at 0.30, then a light at 0.35, gives the dodge light at 0.50 (the
-	// punish ladder's answers don't move).
+	// One held slot, latest press wins: a dodge held, then a light, gives the dodge light (the punish ladder's answers
+	// don't move).
 	FPlayerActions A = MakeActions();
 	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
 	A.Tick(Frame(0.30f).Move());
@@ -224,7 +224,7 @@ bool FActionsLightReplacesHeldDodge::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsHeldDodgeExhausted, "BossTest.Player.Actions.HeldDodgeExhaustedRefused", ActionsTestFlags)
 bool FActionsHeldDodgeExhausted::RunTest(const FString& Parameters)
 {
-	// A dodge that overdrew the bar: the held second dodge meets exhaustion at 0.40 and is refused, with the flash.
+	// A dodge that overdrew the bar: the held second dodge meets exhaustion and is refused, with the flash.
 	FPlayerActions A = MakeActions();
 	A.Stamina.Current = 10.f;
 	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
@@ -249,8 +249,8 @@ bool FActionsBackstepWithoutDirection::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsSteerFromReDodge, "BossTest.Player.Actions.SteerFromReDodge", ActionsTestFlags)
 bool FActionsSteerFromReDodge::RunTest(const FString& Parameters)
 {
-	// The feel pass (2026-11-25): from 0.40 s the stick takes over (the push hands its speed to the run) while the state
-	// stays Dodging, so attacks still wait for 0.50. With no stick it settles to 0.72 as before.
+	// From the re-dodge point the stick takes over (the push hands its speed to the run) while the state stays Dodging,
+	// so attacks still wait for the lock. With no stick it settles as before.
 	FPlayerActions A = MakeActions();
 	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
 	TestTrue(TEXT("nothing before 0.40"), A.Tick(Frame(0.39f).Move()).IsEmpty());
@@ -272,7 +272,7 @@ bool FActionsSteerFromReDodge::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsDodgeEndsOnInputFromLock, "BossTest.Player.Actions.DodgeEndsOnInputFromLock", ActionsTestFlags)
 bool FActionsDodgeEndsOnInputFromLock::RunTest(const FString& Parameters)
 {
-	// From 0.50 s the guard, a sprint or a heal ends the dodge at once; before it they wait.
+	// From the lock, the guard, a sprint or a heal ends the dodge at once; before it they wait.
 	FPlayerActions A = MakeActions();
 	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
 	A.Tick(Frame(0.45f).Guard());
@@ -341,7 +341,7 @@ bool FActionsDodgeLightChains::RunTest(const FString& Parameters)
 	TestTrue(TEXT("one press: one hit, nothing more on its own"), A.Tick(Frame(0.1f).Running().Chain()).IsEmpty());
 	TestTrue(TEXT("pressing again makes it a combo: the dodge finisher, not Light 2"), Same(PressNow(A, EPlayerInput::Light, Frame(0.f).Running().Chain()), { C::StartDodgeLight }));
 	TestEqual(TEXT("the finisher"), A.GetLightIndex(), 1);
-	// Step 4d: a third press carries on into Light 2 of the normal string (the evade is three hits).
+	// A third press carries on into Light 2 of the normal string (the evade is three hits).
 	TestTrue(TEXT("a third press: Light 2"), Same(PressNow(A, EPlayerInput::Light, Frame(0.f).Running().Chain()), { C::StartLight }) && A.GetLightIndex() == 1);
 	TestEqual(TEXT("28 + 12 + 16 + 14 spent"), A.Stamina.Current, 50.f, ActionsTol);
 	return true;
@@ -403,8 +403,8 @@ bool FActionsKnockdownInvulnerable::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsKnockdownHeldDodge, "BossTest.Player.Actions.KnockdownHeldDodge", ActionsTestFlags)
 bool FActionsKnockdownHeldDodge::RunTest(const FString& Parameters)
 {
-	// The get-up dodge (the player's kit pass, 2026-11-25): a dodge pressed from 0.80 s into the 1.4 s knockdown is held
-	// and comes out the moment it ends; earlier ones are dropped (the buffer used to lose a single press at 1.0 s).
+	// The get-up dodge: a dodge pressed late in the knockdown is held and comes out the moment it ends; earlier ones
+	// are dropped.
 	FPlayerActions A = MakeActions();
 	A.OnHit(true);
 	A.Tick(Frame(0.85f));
@@ -425,7 +425,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsHealFlow, "BossTest.Player.Actions.Heal
 bool FActionsHealFlow::RunTest(const FString& Parameters)
 {
 	FPlayerActions A = MakeActions();
-	// The committed heal (the user's call, 2026-11-25): the health lands at 1.30 s, then a tail to 1.70.
+	// The committed heal: the health lands partway through, then a tail.
 	TestTrue(TEXT("the heal starts"), Same(PressNow(A, EPlayerInput::Heal), { C::StartHeal }));
 	TestTrue(TEXT("nothing at 1.29 s"), A.Tick(Frame(1.29f)).IsEmpty());
 	TestTrue(TEXT("lands at 1.30 s"), Same(A.Tick(Frame(0.01f)), { C::FinishHeal }));
@@ -459,8 +459,8 @@ bool FActionsHealInterruptedKeepsCharge::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsHealIsCommitted, "BossTest.Player.Actions.HealIsCommitted", ActionsTestFlags)
 bool FActionsHealIsCommitted::RunTest(const FString& Parameters)
 {
-	// No dodging out before the health lands: a dodge pressed before 1.00 s is refused with the flash; from 1.00 s it's held
-	// and comes out at 1.30, after the health (FinishHeal first, then the dodge: one charge used).
+	// No dodging out before the health lands: a dodge pressed too early is refused with the flash; a later one is held
+	// and comes out after the health (FinishHeal first, then the dodge: one charge used).
 	FPlayerActions A = MakeActions();
 	PressNow(A, EPlayerInput::Heal);
 	A.Tick(Frame(0.90f));
@@ -478,8 +478,8 @@ bool FActionsHealIsCommitted::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsHealTail, "BossTest.Player.Actions.HealTail", ActionsTestFlags)
 bool FActionsHealTail::RunTest(const FString& Parameters)
 {
-	// After the health lands: a dodge or the guard ends the tail at once; attacks wait for 1.70; a hit in the tail is an
-	// ordinary hit (the health stays, no "heal interrupted", no retry delay).
+	// After the health lands: a dodge or the guard ends the tail at once; attacks wait for its end; a hit in the tail is
+	// an ordinary hit (the health stays, no "heal interrupted", no retry delay).
 	FPlayerActions A = MakeActions();
 	PressNow(A, EPlayerInput::Heal);
 	A.Tick(Frame(1.40f));
@@ -588,8 +588,8 @@ bool FActionsHitMidAttackRegenResumes::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsNoDodgeAttackAfterHit, "BossTest.Player.Actions.NoDodgeAttackAfterHit", ActionsTestFlags)
 bool FActionsNoDodgeAttackAfterHit::RunTest(const FString& Parameters)
 {
-	// Dodged too early and got hit after the i-frames: the light mashed during the reaction is Light 1,
-	// not a dodge attack, even though it comes out inside the 0.50-0.90 s window.
+	// Dodged too early and got hit after the invulnerable frames: the light mashed during the reaction is Light 1,
+	// not a dodge attack, even though it comes out inside the dodge-attack window.
 	FPlayerActions A = MakeActions();
 	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
 	A.Tick(Frame(0.30f));
@@ -611,7 +611,7 @@ bool FActionsNoDodgeAttackAfterHit::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsDefaultsMatchSpec, "BossTest.Player.Actions.DefaultsMatchSpec", ActionsTestFlags)
 bool FActionsDefaultsMatchSpec::RunTest(const FString& Parameters)
 {
-	// Section 4 after the 2026-11-23 playtest ("5 dodges and it's gone").
+	// The current tuning numbers.
 	const FPlayerTuning T;
 	TestEqual(TEXT("150 stamina"), T.StaminaMax, 150.f);
 	TestEqual(TEXT("regenerating at 40/s"), T.StaminaRegenRate, 40.f);
@@ -633,7 +633,7 @@ bool FActionsDefaultsMatchSpec::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsDoubleClickDuringDodge, "BossTest.Player.Actions.DoubleClickDuringDodgeGivesCombo", ActionsTestFlags)
 bool FActionsDoubleClickDuringDodge::RunTest(const FString& Parameters)
 {
-	// Both clicks land during the dodge, before the window opens (at 0.35 and 0.42 s).
+	// Both clicks land during the dodge, before the dodge-attack window opens.
 	FPlayerActions A = MakeActions();
 	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
 	A.Tick(Frame(0.35f));
@@ -689,7 +689,7 @@ bool FActionsQueuedClickDoesntLeak::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- Step 4b: the charged heavy and the sprint attack ----
+// ---- The charged heavy and the sprint attack ----
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsHoldChargesHeavy, "BossTest.Player.Actions.HoldChargesHeavy", ActionsTestFlags)
 bool FActionsHoldChargesHeavy::RunTest(const FString& Parameters)
@@ -753,7 +753,7 @@ bool FActionsSprintAttackChains::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- Step 4b: guard ----
+// ---- Guard ----
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsGuardRaises, "BossTest.Player.Actions.GuardRaisesAfter018", ActionsTestFlags)
 bool FActionsGuardRaises::RunTest(const FString& Parameters)
@@ -839,8 +839,8 @@ bool FActionsGuardBreak::RunTest(const FString& Parameters)
 	A.Tick(Frame(0.99f).Guard());
 	TestTrue(TEXT("staggered at 0.99 s"), A.GetState() == EPlayerState::GuardBroken);
 	TestTrue(TEXT("the break ends at 1.0 s (so its held pose is released)"), Same(A.Tick(Frame(0.01f)), { C::EndGuardBreak }));
-	// After the Step 5 play (the user: "the boss is already a bit hard"): stamina regenerates through the break stun,
-	// so the break costs the turn but never a free hit. 1.0 s at 40/s is past exhaustion's 25.
+	// Stamina regenerates through the break stun, so the break costs the turn but never a free hit: by the end of the
+	// stun you're past exhaustion.
 	TestTrue(FString::Printf(TEXT("free, no longer exhausted (%.0f stamina)"), A.Stamina.Current), A.GetState() == EPlayerState::Free && !A.Stamina.bExhausted);
 	TestTrue(TEXT("a dodge the moment the break ends"), Same(PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move()), { C::StartDodge }));
 	return true;
@@ -928,7 +928,7 @@ bool FActionsSecondBlockKeepsStun::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- Step 4c: the perfect guard (window, lockout, deflect) ----
+// ---- The perfect guard (window, lockout, deflect) ----
 
 namespace
 {
@@ -1109,7 +1109,7 @@ bool FActionsResetClearsWindow::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsBlockBeforeOwnTick, "BossTest.Player.Actions.BlockAcceptedBeforeRaiseTick", ActionsTestFlags)
 bool FActionsBlockBeforeOwnTick::RunTest(const FString& Parameters)
 {
-	// The resolver measures the raise from the press, so a block can arrive before this frame's tick has passed 0.18 s.
+	// The resolver measures the raise from the press, so a block can arrive before this frame's tick sees the guard up.
 	FPlayerActions A = MakeActions();
 	A.Tick(Frame(0.f).GuardPressed());
 	A.Tick(Frame(0.17f).Guard());
@@ -1123,7 +1123,7 @@ bool FActionsBlockBeforeOwnTick::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsAttackThroughHeavyDeflect, "BossTest.Player.Actions.EarlyAttackSurvivesHeavyDeflect", ActionsTestFlags)
 bool FActionsAttackThroughHeavyDeflect::RunTest(const FString& Parameters)
 {
-	// The heavy deflect-stun (0.30 s) outlasts the 0.18 s buffer: an early press is held like a dodge is.
+	// The heavy deflect-stun outlasts the buffer: an early press is held like a dodge is.
 	FPlayerActions A = MakeActions();
 	A.Tick(Frame(0.f).GuardPressed());
 	A.Tick(Frame(0.10f).Guard());
@@ -1138,7 +1138,7 @@ bool FActionsAttackThroughHeavyDeflect::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- Step 4d: Elden Ring flow (one chain rule, held presses) ----
+// ---- Souls-style flow: one chain rule, held presses ----
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsLightLightHeavy, "BossTest.Player.Actions.HeldHeavyChainsFromLight", ActionsTestFlags)
 bool FActionsLightLightHeavy::RunTest(const FString& Parameters)
@@ -1301,7 +1301,7 @@ bool FActionsRePressNoCharge::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsChainedHeavyNotSlam, "BossTest.Player.Actions.ChainedHeavyIsNotSlam", ActionsTestFlags)
 bool FActionsChainedHeavyNotSlam::RunTest(const FString& Parameters)
 {
-	// Dodge light into heavy starts 0.82 s after the dodge, inside the dodge-attack window: still the normal heavy.
+	// Dodge light into heavy starts inside the dodge-attack window: still the normal heavy.
 	FPlayerActions A = MakeActions();
 	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
 	A.Tick(Frame(0.30f));
@@ -1341,7 +1341,7 @@ bool FActionsHitClearsHeld::RunTest(const FString& Parameters)
 	A.Press(EPlayerInput::Light);
 	A.OnHit(false);
 	TestTrue(TEXT("a held attack never comes out after the reaction"), A.Tick(Frame(0.35f)).IsEmpty() && A.GetState() == EPlayerState::Free);
-	// A held dodge younger than 0.18 s survives the hit; an older one doesn't.
+	// A held dodge younger than the buffer survives the hit; an older one doesn't.
 	FPlayerActions B = MakeActions();
 	PressNow(B, EPlayerInput::Light);
 	B.Tick(Frame(0.30f).Running().PastActive(0.40f));
@@ -1410,7 +1410,7 @@ bool FActionsExhaustedAtLock::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- Step 4e: the second heavy ----
+// ---- The second heavy ----
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsHeavyLine, "BossTest.Player.Actions.ChainedHeavyFollowsLine", ActionsTestFlags)
 bool FActionsHeavyLine::RunTest(const FString& Parameters)
@@ -1474,8 +1474,8 @@ bool FActionsEndFrameHeavy2::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsKnockdownPlan, "BossTest.Player.Actions.KnockdownPlan", ActionsTestFlags)
 bool FActionsKnockdownPlan::RunTest(const FString& Parameters)
 {
-	// After the Step 5 play: he floated when knocked down (the knock clips are airborne). The stun fall from its drop
-	// (0.35-0.97 s) and the stun get-up (1.07 s) share one rate so he's standing when the 1.4 s knockdown ends.
+	// The knockdown: the stun fall from its drop and the stun get-up share one rate, so he's standing when the
+	// knockdown ends.
 	const FKnockdownPlan P = PlanKnockdown(0.35f, 0.97f, 1.07f, 1.4f);
 	TestEqual(TEXT("one rate: 1.69 s of clips in 1.4 s"), P.Rate, 1.69f / 1.4f, 0.001f);
 	TestEqual(TEXT("the get-up starts when the fall reaches the floor"), P.GetUpAt, 0.62f / P.Rate, 0.001f);
@@ -1488,8 +1488,8 @@ bool FActionsKnockdownPlan::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsRiposteFromFree, "BossTest.Player.Actions.RiposteFromFree", ActionsTestFlags)
 bool FActionsRiposteFromFree::RunTest(const FString& Parameters)
 {
-	// The finishing blow (the council's run, 2026-11-24): a light or heavy while his window is open, no stamina spent,
-	// invulnerable until free, then free as usual.
+	// The finishing blow: a light or heavy while his window is open, no stamina spent, invulnerable until free, then
+	// free as usual.
 	for (const EPlayerInput Input : { EPlayerInput::Light, EPlayerInput::Heavy })
 	{
 		FPlayerActions A = MakeActions();
@@ -1511,8 +1511,8 @@ bool FActionsRiposteFromFree::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsRiposteNeedsWindow, "BossTest.Player.Actions.RiposteNeedsWindowAndStamina", ActionsTestFlags)
 bool FActionsRiposteNeedsWindow::RunTest(const FString& Parameters)
 {
-	// Without the window a press is a normal attack; exhausted, no finishing blow either (it costs nothing, but QA's
-	// overdrawn finisher must not be possible: exhaustion blocks it like any attack).
+	// Without the window a press is a normal attack; exhausted, no finishing blow either (it costs nothing, but
+	// exhaustion blocks it like any attack).
 	FPlayerActions A = MakeActions();
 	TestTrue(TEXT("no window: a normal light"), Same(PressNow(A, EPlayerInput::Light), { C::StartLight }));
 	FPlayerActions B = MakeActions();

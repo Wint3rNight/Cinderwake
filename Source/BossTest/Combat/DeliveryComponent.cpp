@@ -190,7 +190,7 @@ FHitOutcome UDeliveryComponent::Resolve(UCombatantComponent* Victim, uint32 Id, 
 	FCombatHitContext Hit;
 	Hit.AttackInstanceId = Id;
 	Hit.Damage = Damage;
-	Hit.bBlockable = false; // rings and projectiles: a guard can't stop them (spec section 12)
+	Hit.bBlockable = false; // rings and projectiles: a guard can't stop them
 	Hit.bSoulFragment = bSoulFragment;
 	Hit.Time = Age;
 	Hit.WorldTime = GetWorld()->GetTimeSeconds();
@@ -261,7 +261,7 @@ void UDeliveryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 		const FVector From = P.Flight.Position;
 		FVector To = P.Flight.Advance(DeltaTime);
 		bool bEnded = P.Flight.IsSpent();
-		// Walls stop it (spec section 12: projectiles don't pass through solid geometry).
+		// Walls stop it.
 		FHitResult Wall;
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(DeliveryProjectile), false, GetOwner());
 		// Static geometry only: a channel trace would also stop at the player's capsule, and a dodged shot must fly on.

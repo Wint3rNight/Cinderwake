@@ -1,4 +1,4 @@
-// Step 1, Task 2: health and soul fragments (spec sections 4 and 8).
+// Health and soul fragments.
 #include "Misc/AutomationTest.h"
 #include "Combat/HealthModel.h"
 

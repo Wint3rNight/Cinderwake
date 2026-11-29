@@ -1,4 +1,4 @@
-// Step 4, Task 1: attack tracking.
+// Attack tracking.
 #include "Misc/AutomationTest.h"
 #include "Combat/Tracking.h"
 

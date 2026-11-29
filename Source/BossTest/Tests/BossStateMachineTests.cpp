@@ -1,4 +1,4 @@
-// Step 4, Task 2: the boss's state authority (spec section 12).
+// The boss's state machine.
 #include "Misc/AutomationTest.h"
 #include "Boss/BossStateMachine.h"
 
@@ -154,7 +154,7 @@ bool FBossStatesStaggerEnd::RunTest(const FString& Parameters)
 	Paused.SetTimeout(3.4f);
 	TestEqual(TEXT("a finisher lengthens the stagger's backstop"), Paused.GetTimeout(), 3.4f);
 	TestTrue(TEXT("or into the commitment pause (the council's run, 2026-11-24)"), Paused.Complete(S::Neutral, TEXT("stagger over")));
-	// The aura circle (2026-11-25): it replaces a breather after an attack, never goes straight into one, and ends in the pause.
+	// The aura circle: it replaces a breather after an attack, never goes straight into an attack, and ends in the pause.
 	TestTrue(TEXT("an attack can end into the aura"), FBossStateMachine::IsLegal(S::Attack, S::Posture));
 	TestFalse(TEXT("the aura never goes straight into an attack"), FBossStateMachine::IsLegal(S::Posture, S::Attack));
 	TestTrue(TEXT("it ends into the pause"), FBossStateMachine::IsLegal(S::Posture, S::Neutral));
@@ -251,8 +251,8 @@ bool FBossStatesRecordHook::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBossStatesCastBroken, "BossTest.Boss.States.CastBroken", BossStateTestFlags)
 bool FBossStatesCastBroken::RunTest(const FString& Parameters)
 {
-	// Step 5: breaking Soul Mark's cast (spec section 9) puts him in a 0.8 s recoil. It isn't a stagger, but it holds
-	// stagger priority, and a real stagger can still take over.
+	// Breaking Soul Mark's cast puts him in a short recoil. It isn't a stagger, but it holds stagger priority, and a
+	// real stagger can still take over.
 	FBossStateMachine M = Attacking();
 	TestTrue(TEXT("a broken cast interrupts the attack"), M.Request(S::CastBroken, P::Stagger, TEXT("cast broken"), 1.8f));
 	TestTrue(TEXT("he's recoiling"), M.GetState() == S::CastBroken);
@@ -273,8 +273,8 @@ bool FBossStatesCastBroken::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBossStatesNextStep, "BossTest.Boss.States.NextStep", BossStateTestFlags)
 bool FBossStatesNextStep::RunTest(const FString& Parameters)
 {
-	// Step 5 review: a sequence's next step (Double Execution's hit 2, the Advance's swing) is a fresh commitment:
-	// committed-attack priority again, its own clock and timeout. A pending safe-point request plays instead.
+	// A sequence's next step (Double Execution's hit 2, the Advance's swing) is a fresh commitment: committed-attack
+	// priority again, its own clock and timeout. A waiting safe-point request plays instead.
 	FBossStateMachine M = Attacking();
 	M.SetAttackRecovering(true);
 	M.Tick(1.f);
@@ -299,7 +299,7 @@ bool FBossStatesNextStep::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBossStatesMovement, "BossTest.Boss.States.MovementStatesTimeOut", BossStateTestFlags)
 bool FBossStatesMovement::RunTest(const FString& Parameters)
 {
-	// Step 6: circling and repositioning are states of their own, entered from Evaluate, and they time out like the rest.
+	// Circling and repositioning are states of their own, entered from Evaluate, and they time out like the rest.
 	FBossStateMachine M = Evaluating();
 	TestTrue(TEXT("he can circle"), M.Request(S::Circle, P::Decision, TEXT("circle"), 2.0f));
 	TestTrue(TEXT("and attack out of it"), FBossStateMachine::IsLegal(S::Circle, S::Attack) && FBossStateMachine::IsLegal(S::Reposition, S::Attack));
@@ -313,7 +313,7 @@ bool FBossStatesMovement::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBossStatesReading, "BossTest.Boss.States.ReadingBeat", BossStateTestFlags)
 bool FBossStatesReading::RunTest(const FString& Parameters)
 {
-	// Step 7's reading beat: a decision, then the counter (a fresh commitment) or a fresh look if it no longer fits. It holds
+	// The reading beat: a decision, then the counter (a fresh commitment) or a fresh look if it no longer fits. It holds
 	// only decision priority, so a stagger lands in it, and it times out like every other state.
 	FBossStateMachine M = Evaluating();
 	TestTrue(TEXT("a decision starts the beat"), M.Request(S::Reading, P::Decision, TEXT("reading you")));

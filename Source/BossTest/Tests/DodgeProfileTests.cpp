@@ -1,4 +1,4 @@
-// Step 3, Task 2: the dodge's distance over time.
+// The dodge's distance over time.
 #include "Misc/AutomationTest.h"
 #include "Player/DodgeProfile.h"
 

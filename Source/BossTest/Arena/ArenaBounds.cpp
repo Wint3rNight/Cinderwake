@@ -10,7 +10,7 @@ ArenaRing::FSegment ArenaRing::Segment(int32 Index, int32 Count, float InnerRadi
 	FSegment S;
 	S.Centre = FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.f) * (InnerRadius + Thickness * 0.5f) + FVector(0.f, 0.f, Height * 0.5f);
 	S.Yaw = FMath::RadiansToDegrees(Angle);
-	// Neighbouring flat boxes meet at half the step; at the outer face that's furthest along each box.
+	// Make each box long enough to reach its neighbours, even at the outer edge.
 	S.Extent = FVector(Thickness * 0.5f, (InnerRadius + Thickness) * FMath::Tan(Step * 0.5f) + Overlap, Height * 0.5f);
 	return S;
 }
@@ -26,7 +26,7 @@ AArenaBounds::AArenaBounds()
 		Box->SetupAttachment(Root);
 		Box->SetHiddenInGame(true);
 		Box->SetCanEverAffectNavigation(false);
-		// Fighters (capsules are Pawn) and a ragdoll (PhysicsBody) stop at it; the camera, sight lines and attack traces don't see it.
+		// Fighters and ragdolls bump into it; the camera, line-of-sight checks and attacks pass through.
 		Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 		Box->SetCollisionObjectType(ECC_WorldStatic);
 		Box->SetCollisionResponseToAllChannels(ECR_Ignore);
@@ -39,7 +39,7 @@ AArenaBounds::AArenaBounds()
 void AArenaBounds::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
-	LayoutWall(); // in the editor, so the boxes show where the wall is when you edit the radius
+	LayoutWall(); // so you can see the wall in the editor while changing its size
 }
 
 void AArenaBounds::BeginPlay()

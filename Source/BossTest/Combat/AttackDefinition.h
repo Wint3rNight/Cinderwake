@@ -1,4 +1,4 @@
-// One attack as editable data (Step 2). Timings are real seconds; markers are measured clip seconds.
+// One attack as editable data. Timings are in real seconds; markers are times inside the animation clip.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -21,7 +21,7 @@ enum class EAttackHitPolicy : uint8
 	Projectile
 };
 
-// The attacker's armour in a phase (spec section 9). Windup: light hits can't stagger.
+// How much armour the attacker has in a phase. With windup armour, light hits can't stagger.
 UENUM(BlueprintType)
 enum class EAttackArmor : uint8
 {
@@ -30,7 +30,7 @@ enum class EAttackArmor : uint8
 	Full
 };
 
-// Where a lunge aims (Step 5): along the attacker's facing, or at the point where a moving target will be.
+// Where a lunge aims: straight ahead, or at where a moving target will be.
 UENUM(BlueprintType)
 enum class ELungeAim : uint8
 {
@@ -38,7 +38,7 @@ enum class ELungeAim : uint8
 	Intercept
 };
 
-// A delivery launched by the attack besides its weapon sweep (Step 5, spec section 12).
+// Something the attack launches besides the weapon swing, like a shockwave or a projectile.
 UENUM(BlueprintType)
 enum class EAttackDelivery : uint8
 {
@@ -47,7 +47,7 @@ enum class EAttackDelivery : uint8
 	Projectile   // a straight shot from the socket at the target (Soul Mark)
 };
 
-// An effect tied to the attack's clip time (Step 5): the hammer's glow during a hold, dust on impact.
+// An effect tied to a moment in the attack's clip, like the hammer's glow during a hold or dust on impact.
 USTRUCT(BlueprintType)
 struct FAttackCue
 {
@@ -59,7 +59,7 @@ struct FAttackCue
 	UPROPERTY(EditAnywhere, Category = "Cue", meta = (ToolTip = "Socket on the attacker's mesh; None = at his feet"))
 	FName Socket;
 
-	UPROPERTY(EditAnywhere, Category = "Cue", meta = (ToolTip = "Clip second it starts at (extended: a lead-in comes before Clip Start At, a tail after Clip End)"))
+	UPROPERTY(EditAnywhere, Category = "Cue", meta = (ToolTip = "Clip second it starts at (a lead-in comes before Clip Start At, a tail after Clip End)"))
 	float ClipFrom = 0.f;
 
 	UPROPERTY(EditAnywhere, Category = "Cue", meta = (ToolTip = "Clip second it stops at; at or before Clip From = when the attack ends. One-shots ignore it"))
@@ -91,7 +91,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "Blend in on a smooth curve instead of a straight crossfade"))
 	bool bEaseBlendIn = false;
 
-	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "Once free, real seconds the clip keeps playing its own follow-through at normal speed before blending out (any action replaces it; the owner can end it). 0 = none"))
+	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "Once you can act again, seconds the clip keeps playing its follow-through before blending out. Any action cuts it. 0 = none"))
 	float SettleTime = 0.f;
 
 	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "Seconds it blends back to the owner's own animation when it ends (longer when the clip ends far from idle)"))
@@ -100,16 +100,16 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Animation")
 	bool bEaseBlendOut = false;
 
-	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "Clip second the attack starts from (a borrowed clip trimmed at its start); 0 = the clip's start"))
+	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "Clip second the attack starts from, to skip the start of a borrowed clip. 0 = the clip's start"))
 	float ClipStartAt = 0.f;
 
 	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "Clip second of the pose held during the hold (at most Clip Active Start)"))
 	float ClipHoldAt = 0.f;
 
-	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "Set past Clip Hold At, the hold creeps steadily on to this clip second instead of freezing (at most Clip Active Start; not with Ease Into Hold)"))
+	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "If set past Clip Hold At, the hold slowly keeps moving to this clip second instead of freezing. Not with Ease Into Hold"))
 	float ClipHoldTo = 0.f;
 
-	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "Clip second where the hit window opens (measured from the weapon's speed)"))
+	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "Clip second where the hit window opens"))
 	float ClipActiveStart = 0.f;
 
 	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "Clip second where the hit window closes"))
@@ -134,14 +134,14 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Timing", meta = (ToolTip = "Real seconds held inside the recovery (the hammer left in the floor)"))
 	float RecoveryHold = 0.f;
 
-	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "Clip second (extended: past Clip End is the tail) where the recovery hold starts"))
+	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "Clip second where the recovery hold starts (past Clip End means in the tail clip)"))
 	float ClipRecoveryHoldAt = 0.f;
 
-	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "Set past Clip Recovery Hold At, the recovery hold creeps on to here instead of holding still"))
+	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ToolTip = "If set past Clip Recovery Hold At, the recovery hold slowly moves on to here instead of holding still"))
 	float ClipRecoveryHoldTo = 0.f;
 
-	// ---- Other clips around the main one (Step 5) ----
-	UPROPERTY(EditAnywhere, Category = "Animation|Spans", meta = (ToolTip = "Played before the main clip, as part of the windup (Double Execution's re-raise)"))
+	// ---- Other clips around the main one ----
+	UPROPERTY(EditAnywhere, Category = "Animation|Spans", meta = (ToolTip = "Played before the main clip, as part of the windup"))
 	TObjectPtr<UAnimSequenceBase> LeadInClip;
 
 	UPROPERTY(EditAnywhere, Category = "Animation|Spans")
@@ -182,7 +182,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Damage")
 	bool bKnockdown = false;
 
-	UPROPERTY(EditAnywhere, Category = "Damage", meta = (ToolTip = "Used from Step 3"))
+	UPROPERTY(EditAnywhere, Category = "Damage", meta = (ToolTip = "Stamina it costs"))
 	float StaminaCost = 0.f;
 
 	UPROPERTY(EditAnywhere, Category = "Damage", meta = (ToolTip = "Real seconds both fighters freeze when this lands"))
@@ -208,10 +208,10 @@ public:
 	float Radius = 22.f;
 
 	// ---- Movement ----
-	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "The AI's range for this attack: edge-to-edge cm inside which it's worth starting (reach plus lunge). The hitbox is always the swept weapon"))
+	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "The AI's range for this attack: how close (cm, edge to edge) it's worth starting from. The hitbox is always the swung weapon"))
 	float Range = 0.f;
 
-	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Max cm pushed toward the target when the hit window opens"))
+	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Most cm the attacker slides toward the target when the hit window opens"))
 	float LungeCap = 0.f;
 
 	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "The lunge stops this far from the target, edge to edge (cm)"))
@@ -226,13 +226,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Ease the lunge in and out instead of a constant speed"))
 	bool bEaseLunge = false;
 
-	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Facing: along where the attacker faces. Intercept: at where a moving target will be when the lunge ends (the Advance's dash)"))
+	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Facing: straight ahead. Intercept: at where a moving target will be when the lunge ends"))
 	ELungeAim LungeAim = ELungeAim::Facing;
 
-	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Intercept: the most the aim leads the target, cm (a dodge's burst can't fling him past you)"))
+	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Intercept: how far ahead of the target it may aim, at most (cm), so a dodge can't fling him past you"))
 	float InterceptLeadMax = 200.f;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "cm: a projectile aims ahead of a moving target by up to this much (its velocity times the flight time), never ahead of a dodge. 0 aims where it stands"))
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "How far ahead of a moving target a projectile may aim (cm), never ahead of a dodge. 0 = where it stands"))
 	float DeliveryLeadMax = 0.f;
 
 	// ---- Tracking: turning toward the target during the windup ----
@@ -242,24 +242,24 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Tracking", meta = (ToolTip = "Real seconds before the hit window that tracking stops, so a late sidestep works"))
 	float TrackingStopsBeforeActive = 0.f;
 
-	// ---- Branch: a held variant (the charged heavy) ----
-	UPROPERTY(EditAnywhere, Category = "Branch", meta = (ToolTip = "Real second where the attack waits for its owner to choose this or Branch Variant (the charge). -1 = no branch"))
+	// ---- Branch: a held version of the attack (the charged heavy) ----
+	UPROPERTY(EditAnywhere, Category = "Branch", meta = (ToolTip = "Real second where the attack waits for its owner to pick this or Branch Variant (the charge). -1 = no branch"))
 	float BranchAt = -1.f;
 
-	UPROPERTY(EditAnywhere, Category = "Branch", meta = (ToolTip = "Same clip: its pose at Branch At must match this attack's. Another clip: it crossfades in and its own timeline starts at the branch"))
+	UPROPERTY(EditAnywhere, Category = "Branch", meta = (ToolTip = "Same clip: its pose at Branch At must match this one's. Another clip: it crossfades in and starts its own timing at the branch"))
 	TObjectPtr<UAttackDefinition> BranchVariant;
 
 	// ---- Delivery ----
-	UPROPERTY(EditAnywhere, Category = "Damage", meta = (ToolTip = "A guard can't stop it (the Finale's impact, soul attacks)"))
+	UPROPERTY(EditAnywhere, Category = "Damage", meta = (ToolTip = "A guard can't stop it"))
 	bool bUnblockable = false;
 
-	UPROPERTY(EditAnywhere, Category = "Damage", meta = (ToolTip = "No sweep: one guaranteed hit on the attack's target as its active window opens (the finishing blow). The sockets still carry the trail and the hit effect"))
+	UPROPERTY(EditAnywhere, Category = "Damage", meta = (ToolTip = "No sweep: one guaranteed hit on the target as the hit window opens (the finishing blow). The sockets still carry the trail and hit effect"))
 	bool bStrikesTarget = false;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery")
 	EAttackDelivery Delivery = EAttackDelivery::None;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Clip second (extended) it launches at: the floor contact, the release"))
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Clip second it launches at, like the moment the hammer hits the floor"))
 	float DeliveryClipAt = 0.f;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Where it starts: the ring under this socket, the projectile at it"))
@@ -277,7 +277,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Delivery")
 	float DeliveryDamage = 0.f;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "A soul hit: a landed one takes a fragment of max HP (spec section 8)"))
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "A soul hit: if it lands, it takes away a piece of your max health"))
 	bool bDeliverySoulFragment = false;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Real seconds the victim freezes when it lands"))
@@ -286,13 +286,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "An effect at the ring's centre (the impact), or the projectile's look"))
 	TObjectPtr<UParticleSystem> DeliveryEffect;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "The ring's edge: a flat mesh on the floor rescaled to the ring's radius every tick, so the look always matches the hitbox"))
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "The ring's edge: a flat mesh on the floor resized to the ring every frame, so the look always matches the hitbox"))
 	TObjectPtr<UStaticMesh> DeliveryRingMesh;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery")
 	TObjectPtr<UMaterialInterface> DeliveryRingMaterial;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "The ring mesh's scale per cm of radius (a 100 cm plane whose texture's ring touches its edge: 0.02)"))
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "The ring mesh's scale per cm of radius"))
 	float DeliveryRingMeshScale = 0.02f;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery")
@@ -301,14 +301,14 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Where the projectile ends: on a hit or a wall"))
 	TObjectPtr<UParticleSystem> DeliveryImpactEffect;
 
-	// ---- Effects (Step 5) ----
+	// ---- Effects ----
 	UPROPERTY(EditAnywhere, Category = "Effects")
 	TArray<FAttackCue> Cues;
 
-	UPROPERTY(EditAnywhere, Category = "Effects", meta = (ToolTip = "A Cascade anim trail between the two weapon sockets while the hit window is open"))
+	UPROPERTY(EditAnywhere, Category = "Effects", meta = (ToolTip = "A trail between the two weapon sockets while the hit window is open"))
 	TObjectPtr<UParticleSystem> TrailEffect;
 
-	UPROPERTY(EditAnywhere, Category = "Effects", meta = (ToolTip = "Played at the weapon's end socket when the sweep lands"))
+	UPROPERTY(EditAnywhere, Category = "Effects", meta = (ToolTip = "Played where the weapon meets the body"))
 	TObjectPtr<UParticleSystem> HitEffect;
 
 	UPROPERTY(EditAnywhere, Category = "Effects")

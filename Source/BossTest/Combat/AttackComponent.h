@@ -1,6 +1,5 @@
-// Runs one attack at a time from a UAttackDefinition (Step 2): advances its timeline on the
-// actor's own clock, poses the montage to that timeline, lunges, sweeps the weapon during the
-// active window, resolves hits through the target's UCombatantComponent and applies hit-stop.
+// Runs one attack at a time from a UAttackDefinition: moves its timeline forward on the owner's clock, poses the
+// animation to match, lunges, sweeps the weapon during the hit window, sends hits to the target and applies hit-stop.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -34,26 +33,24 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ToolTip = "Montage slot in the owner's animation blueprint"))
 	FName MontageSlot = TEXT("FullBody");
 
-	// Hitboxes and lunge targets are drawn while the console variable BossTest.DrawHitboxes is on (key 2).
+	// Hitboxes and lunge targets are drawn while BossTest.DrawHitboxes is on.
 	static bool ShouldDrawDebug();
 	static void SetDrawDebug(bool bOn);
 
-	// BlendIn: seconds the attack's clip blends in over the slot (a chained heavy uses a longer one); eased with a
-	// smooth curve instead of a linear crossfade.
-	// ExtraHold: this instance's hold is longer (or shorter) by this much (Delayed Execution's variation).
+	// BlendIn: seconds the attack's clip blends in over what played before; bEasedBlend uses a smooth curve.
+	// ExtraHold: makes this play's hold longer (or shorter) by this much.
 	bool StartAttack(UAttackDefinition* Definition, AActor* InTarget, float BlendIn = 0.08f, bool bEasedBlend = false, float ExtraHold = 0.f);
 
-	// A sequence's next step (Step 5): when the running attack is done, this one starts inside the same tick (no gap
-	// without armour), as a new instance with its own blend-in, unless CanContinue says no (a stagger is pending).
-	// Cleared whenever an attack ends.
+	// Queues the next step of a sequence: when the running attack ends, this one starts in the same frame, so there's
+	// no moment without armour. CanContinue can refuse it (a stagger is waiting). Cleared whenever an attack ends.
 	void QueueNext(UAttackDefinition* Next, float ExtraHold = 0.f);
-	// Step 6: a combo's follow-up starts at a chain point this far into the running attack's recovery. CanContinue is
-	// asked once, then; refused, the queue clears and the running attack plays its full recovery (spec section 10, rule 4).
+	// Queues a combo's follow-up to start this far into the running attack's recovery. CanContinue is asked once, then;
+	// if it refuses, the queue clears and the running attack plays its full recovery.
 	void QueueNextAt(UAttackDefinition* Next, float ExtraHold, float ChainIntoRecovery);
 	void ClearQueue();
-	// Swaps the running attack for one on the same clip with the same windup and active window but another recovery
-	// (Double Execution's first hit when the player's guard breaks: he stops). Only before the active window ends; clears
-	// the queue. The instance and its hits are kept.
+	// Swaps the running attack for one on the same clip with the same windup and hit window but a different recovery
+	// (when your guard breaks on his first hit, he stops). Only before the hit window ends; clears the queue.
+	// The hits already landed are kept.
 	bool SwapRecovery(UAttackDefinition* SameClip);
 	bool HasQueued() const { return QueuedNext != nullptr; }
 	TFunction<bool()> CanContinue;
@@ -67,21 +64,19 @@ public:
 	static uint32 AllocateInstanceId(); // ids for anything that hits (attacks, rings, projectiles): never 0, never reused
 	void StopAttack(float BlendOut = 0.2f, bool bEased = false);
 
-	// After the Step 6 play: once an attack frees its owner, its clip can keep playing its own follow-through for the
-	// definition's SettleTime (no hits, no armour: purely the look), then blend out. Any new attack or clip on the slot
-	// replaces it; the owner ends it early (moving).
+	// Once an attack frees its owner, its clip can keep playing its follow-through for SettleTime (no hits, no armour,
+	// just the look), then blend out. Any new attack or clip replaces it; the owner ends it early by moving.
 	bool IsSettling() const { return SettleMontage != nullptr; }
 	void StopSettle(float BlendOut = 0.25f);
-	// Swaps the running attack for its variant (the charged heavy), keeping the instance so nothing already hit can
-	// be hit twice. Same clip: keeps the elapsed time and the montage, no pop. Another clip: crossfades to it
-	// (SwitchBlend, eased) and the variant's own timeline starts at 0.
+	// Swaps the running attack for its held version (the charged heavy), keeping the same instance so nothing gets hit
+	// twice. Same clip: carries on with no pop. Another clip: crossfades to it and the new timeline starts at 0.
 	bool SwitchTo(UAttackDefinition* Definition);
 
 	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ToolTip = "Seconds a branch variant on another clip crossfades in"))
 	float SwitchBlend = 0.20f;
 
-	// An attack with a branch (BranchAt) holds there until its owner chooses, later in the same frame:
-	// true takes the variant (SwitchTo), false goes on as it is. Held more than 0.1 s, it goes on by itself.
+	// An attack with a branch waits at BranchAt until its owner chooses, later in the same frame: true takes the held
+	// version (SwitchTo), false carries on. If nobody chooses within a moment, it carries on by itself.
 	bool IsAtBranch() const;
 	bool ResolveBranch(bool bTakeVariant);
 
@@ -102,10 +97,10 @@ public:
 	bool IsLunging() const;
 	FVector GetLungeTarget() const { return LungeTarget; }
 
-	// Step 6b: an intercepting dash aims no further out than Radius from Centre (the arena's wall less the owner's capsule).
+	// Keeps an intercepting dash inside the arena: it aims no further than Radius from Centre.
 	void SetArena(const FVector& Centre, float Radius) { ArenaCentre = Centre; ArenaRadius = Radius; }
 
-	// The weapon's sounds (feel round 1): a hit, a block or a deflect plays where the blade met the body.
+	// The weapon's sounds: a hit, a block or a deflect plays where the blade met the body.
 	void SetWeaponSounds(const FWeaponSounds& InSounds) { Sounds = InSounds; }
 	int32 GetSoundsPlayed() const { return SoundsPlayed; } // tests: counted even with no audio device
 
@@ -119,8 +114,7 @@ private:
 	bool StartQueued(); // true if the queued step started (the running attack is replaced)
 	UAnimMontage* PlayPaused(UAnimSequenceBase* Clip, float BlendIn, bool bEased);
 	void SweepWeapon();
-	// Every victim of this frame's strike through the resolver, with its hit-stop, effect and events (a sweep's, or the
-	// target of an attack that strikes it directly).
+	// Sends every victim of this frame's strike through the resolver, with its hit-stop, effect and events.
 	// Contacts: where the sweep first touched each victim (same order); empty for a scripted strike, which uses the blade's tip.
 	void ResolveVictims(const TArray<class UCombatantComponent*>& Victims, const TArray<FVector>& Contacts = TArray<FVector>());
 	void PlayWeaponSound(const TArray<TObjectPtr<USoundBase>>& Set, int32& Last, const FVector& At, float Volume);
@@ -163,7 +157,7 @@ private:
 	UPROPERTY()
 	TObjectPtr<UAttackDefinition> QueuedNext;
 	float QueuedHold = 0.f;
-	float QueuedChainAt = -1.f; // into the running attack's recovery; below 0: when it's done (a sequence join)
+	float QueuedChainAt = -1.f; // when in the running attack's recovery it starts; below 0: when the attack ends
 
 	UPROPERTY()
 	TArray<TObjectPtr<UParticleSystemComponent>> CueComponents; // looping cues, by cue index (null when none)
@@ -172,7 +166,7 @@ private:
 	TArray<TObjectPtr<UParticleSystemComponent>> OneShotCues; // attached one-shots: stopped (not cut) when the attack ends
 
 	UPROPERTY()
-	TObjectPtr<UParticleSystemComponent> TrailComponent; // one, reused: Cascade's anim trails need it attached to the mesh
+	TObjectPtr<UParticleSystemComponent> TrailComponent; // one, reused: the trail effect needs to be attached to the mesh
 	FVector LungeTarget = FVector::ZeroVector;
 	FVector ArenaCentre = FVector::ZeroVector;
 	float ArenaRadius = 0.f; // 0: no arena

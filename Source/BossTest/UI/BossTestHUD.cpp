@@ -87,7 +87,7 @@ void ABossTestHUD::DrawHUD()
 		const float OneFragment = Health.FragmentFraction * Health.BaseMax * HealthPixelsPerPoint;
 		const float Progress = Health.ReclaimPerFragment > 0.f ? FMath::Clamp(Health.GetReclaimProgress() / Health.ReclaimPerFragment, 0.f, 1.f) : 0.f;
 		DrawRect(FLinearColor(0.70f, 0.55f, 0.95f), LostX, Y + HealthHeight - 3.f, OneFragment * Progress, 3.f);
-		// Say what the purple part is and how to get it back (the newer player didn't know why the bar shrank).
+		// Say what the purple part is and how to get it back.
 		DrawText(TEXT("soul taken: hit him to take it back"), FLinearColor(0.70f, 0.55f, 0.95f), LostX + Bar.Lost + 8.f, Y - 1.f, GEngine->GetSmallFont());
 	}
 	Y += HealthHeight + Border * 2.f + 4.f;
@@ -162,10 +162,10 @@ void ABossTestHUD::DrawBossBar()
 	DrawRect(FLinearColor(0.10f, 0.03f, 0.03f), X, Y, Width, Height);
 	DrawRect(FLinearColor(0.85f, 0.68f, 0.18f), X + Bar.Fill, Y, Bar.Trail, Height);
 	DrawRect(FLinearColor(0.55f, 0.05f, 0.04f), X, Y, Bar.Fill, Height);
-	// Where the transformation will start (Step 8).
+	// Where the transformation starts.
 	DrawRect(FLinearColor(0.9f, 0.9f, 0.9f, 0.7f), X + Bar.PhaseMark - 1.f, Y - 3.f, 2.f, Height + 6.f);
 
-	// His poise under it (Step 4c): you build it on purpose now, so it has to be readable. Grey while he's immune.
+	// His poise under it, so you can see how close a stagger is. Grey while he's immune.
 	const FPoiseModel& Poise = Boss->GetCombatant()->State.Poise;
 	const FPoiseBarLayout PoiseBar = LayoutPoiseBar(Poise.Current(), Poise.Threshold, Poise.IsImmune() || Poise.IsStaggered(), Width);
 	if (PoiseBar.bVisible)

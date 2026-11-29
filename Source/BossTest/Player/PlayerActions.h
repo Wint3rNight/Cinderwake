@@ -1,6 +1,6 @@
-// The player's action rules (spec section 4) as a plain state machine: no engine code, so every
-// timing rule is unit tested. Each tick it takes the frame's input and the running attack's state
-// and answers with commands; APlayerCharacter carries them out (clips, pushes, the attack component).
+// The player's action rules as a plain state machine with no engine code, so every timing rule is unit tested.
+// Each frame it takes the input and the running attack's state and answers with commands; APlayerCharacter carries
+// them out (clips, pushes, the attack component).
 #pragma once
 
 #include "CoreMinimal.h"
@@ -8,8 +8,7 @@
 #include "Player/InputBuffer.h"
 #include "PlayerActions.generated.h"
 
-// Section 4's numbers. A reflected struct, so APlayerCharacter exposes them on BP_FengMao and they tune
-// without a rebuild; the model itself stays plain C++.
+// The player's tuning numbers. Shown on BP_FengMao so they can be tuned without a rebuild.
 USTRUCT(BlueprintType)
 struct FPlayerTuning
 {
@@ -33,7 +32,7 @@ struct FPlayerTuning
 	UPROPERTY(EditAnywhere, Category = "Stamina", meta = (ToolTip = "Per second while sprinting"))
 	float SprintDrain = 12.f;
 
-	UPROPERTY(EditAnywhere, Category = "Input", meta = (ToolTip = "Seconds an early press is remembered (from free, and a second dodge during a dodge); attack presses during an attack are held until its chain point"))
+	UPROPERTY(EditAnywhere, Category = "Input", meta = (ToolTip = "Seconds an early press is remembered; attack presses during an attack are held until its chain point"))
 	float InputBuffer = 0.18f;
 
 	UPROPERTY(EditAnywhere, Category = "Input", meta = (ToolTip = "A dodge pressed during an attack is held until free only if pressed after the attack's own hit window and within this many seconds of free; earlier it's dropped"))
@@ -54,7 +53,7 @@ struct FPlayerTuning
 	UPROPERTY(EditAnywhere, Category = "Dodge", meta = (ToolTip = "A dodge attack from here; a held guard, sprint or heal also ends the dodge from here"))
 	float DodgeLock = 0.50f;
 
-	UPROPERTY(EditAnywhere, Category = "Dodge", meta = (ToolTip = "Another dodge, and steering, from here: the push hands its speed to the run (the feel pass, 2026-11-25)"))
+	UPROPERTY(EditAnywhere, Category = "Dodge", meta = (ToolTip = "Another dodge, and steering, from here: the push hands its speed over to running"))
 	float ReDodgeAt = 0.40f;
 
 	UPROPERTY(EditAnywhere, Category = "Dodge", meta = (ToolTip = "A dodge pressed this long into a dodge is held for Re Dodge At; earlier presses are dropped"))
@@ -78,7 +77,7 @@ struct FPlayerTuning
 	UPROPERTY(EditAnywhere, Category = "Heal", meta = (ToolTip = "The whole heal: the health lands at Heal Land At, then a tail that a dodge or the guard ends; attacks wait for its end"))
 	float HealCast = 1.70f;
 
-	UPROPERTY(EditAnywhere, Category = "Heal", meta = (ToolTip = "The health lands here; no dodging out before it (the committed heal, 2026-11-25)"))
+	UPROPERTY(EditAnywhere, Category = "Heal", meta = (ToolTip = "The health lands here; no dodging out before it"))
 	float HealLandAt = 1.30f;
 
 	UPROPERTY(EditAnywhere, Category = "Heal", meta = (ToolTip = "A dodge pressed from here is held until the health lands; earlier ones are refused"))
@@ -158,7 +157,7 @@ struct FAttackCosts
 {
 	TArray<float> Lights;           // in combo order
 	float Heavy = 0.f;
-	float Heavy2 = 0.f;             // the rising uppercut (Step 4e)
+	float Heavy2 = 0.f;             // the rising uppercut
 	TArray<float> DodgeLights;      // the quick combo out of a dodge, in order
 	float DodgeHeavy = 0.f;         // the leaping slam out of a dodge
 	float SprintAttack = 0.f;
@@ -230,9 +229,9 @@ public:
 	FStaminaModel Stamina;
 	FInputBuffer Buffer;
 
-	// Classifies a press the moment it's made (Step 4d). During an attack, a light or heavy is held until the
-	// chain point and a late dodge until free (an early dodge is dropped and takes back a held attack); during a
-	// dodge, a light or heavy is held until the lock. One slot: the latest press wins. Otherwise the buffer.
+	// Sorts a press the moment it's made. During an attack, a light or heavy is held until the chain point and a late
+	// dodge until free (an early dodge is dropped and cancels a held attack); during a dodge, a light or heavy is held
+	// until the lock. One slot: the latest press wins. Otherwise it goes to the buffer.
 	void Press(EPlayerInput Input);
 	// The running attack's sample for this frame, given before the frame's presses so they're classified against it
 	// (Tick also records it, for presses that arrive without a call to this).
@@ -258,8 +257,7 @@ public:
 	bool CanSteer() const { return State == EPlayerState::Free || (State == EPlayerState::Dodging && bDodgeReleased); }
 	bool IsHealLanded() const { return State == EPlayerState::Healing && bHealLanded; }
 	bool IsRiposting() const { return State == EPlayerState::Attacking && bRiposte; }
-	// A light or heavy pressed now would become the finishing blow if his window is open (the in-range cue): free, guarding,
-	// dodging or attacking (held to the chain point), and not exhausted.
+	// True if a light or heavy pressed now would become the finishing blow (this lights the in-range cue).
 	bool CouldRiposte() const;
 
 private:
@@ -282,7 +280,7 @@ private:
 	// What's running decides which light follows it at the chain point.
 	enum class EAttackLine : uint8 { None, Light, DodgeLight, Sprint, Heavy, Heavy2, Slam, Riposte };
 	EAttackLine Line = EAttackLine::None;
-	EPlayerInput Held = EPlayerInput::None; // the one held press (Step 4d), latest wins
+	EPlayerInput Held = EPlayerInput::None; // the one held press; the latest wins
 	float HeldAge = 0.f;
 	bool bChainQueued = false;    // a second light during a dodge: the finisher, after the dodge light the first one starts
 	bool bRefused = false;        // a press was dropped; shown on the next tick

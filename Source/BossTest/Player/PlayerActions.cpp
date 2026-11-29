@@ -2,14 +2,14 @@
 
 namespace
 {
-	// Timers accumulate frame by frame, so compare with a little slack: 0.34 + 0.01 must reach 0.35.
+	// Timers add up frame by frame and small float errors build up, so allow a tiny bit of slack.
 	constexpr float TimeSlack = 1e-4f;
 	bool Reached(float Time, float Mark) { return Time >= Mark - TimeSlack; }
 }
 
 void FPlayerActions::Press(EPlayerInput Input)
 {
-	// Classified the moment it's pressed, so even a long frame right after the click can't lose it.
+	// Sorted the moment it's pressed, so even a long frame right after the click can't lose it.
 	const bool bAttackInput = Input == EPlayerInput::Light || Input == EPlayerInput::Heavy;
 	if (State == EPlayerState::Attacking)
 	{
@@ -45,8 +45,8 @@ void FPlayerActions::Press(EPlayerInput Input)
 	}
 	if (Input == EPlayerInput::Dodge && State == EPlayerState::Dodging)
 	{
-		// Held for the re-dodge point from DodgeHoldFrom (latest press wins); earlier it's dropped, silently: the
-		// stamina flash means "can't afford", which a full bar would teach wrong (game feel, 2026-11-25).
+		// Held for the re-dodge point from DodgeHoldFrom (latest press wins); earlier it's dropped silently, since the
+		// stamina flash means "can't afford", which would be the wrong lesson with a full bar.
 		if (StateTime >= Tuning.DodgeHoldFrom - TimeSlack)
 		{
 			Held = EPlayerInput::Dodge;
@@ -782,8 +782,8 @@ FPlayerCommands FPlayerActions::OnBlock(float RawDamage, bool bHeavyBlock)
 	Stamina.Spend(RawDamage * Tuning.BlockCostPerDamage);
 	if (Stamina.bExhausted)
 	{
-		// Stamina regenerates through the break stun (the user, after Step 5): the break costs the turn, but the dodge
-		// is back when the stun ends, so his next attack stays dodgeable (the charter's guard and exhaustion lesson).
+		// Stamina regenerates through the break stun: the break costs you the turn, but the dodge is back when the stun
+		// ends, so his next attack stays dodgeable.
 		Stamina.SetDrain(0.f);
 		Stamina.RestartRegenDelay(0.f);
 		bDodgeHeld = false;

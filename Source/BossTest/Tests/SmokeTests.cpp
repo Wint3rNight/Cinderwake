@@ -1,6 +1,6 @@
-// Step 3: plays the arena in the editor (headless) and checks the player kit is wired up: the right
-// pawn, controller and HUD, the starting resources, and a few seconds of play with no errors logged
-// (an error-level log fails the test, so a missing asset or a broken tick order shows up here).
+// Plays the arena in the editor (headless) and checks the player kit is wired up: the right pawn, controller and HUD,
+// the starting resources, and a few seconds of play with no errors logged (an error-level log fails the test, so a
+// missing asset or a broken tick order shows up here).
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
@@ -87,8 +87,8 @@ bool FCheckPlayerKitInArena::Update()
 	return true;
 }
 
-// Waits (up to 40 s of play) for the spike boss to land a hit on the standing player, which proves his
-// attacks reach the new player through the resolver and the hit reaction plays without trouble.
+// Waits for the boss to land a hit on the standing player, which proves his attacks reach the player through the
+// resolver and the hit reaction plays without trouble.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FWaitForBossHitOnPlayer, FAutomationTestBase*, Test, double, StartTime);
 bool FWaitForBossHitOnPlayer::Update()
 {
@@ -128,7 +128,7 @@ bool FWaitForBossHitOnPlayer::Update()
 	return false;
 }
 
-// Forces a stagger on the boss, then checks it holds for its 1.25 s and ends on its own.
+// Forces a stagger on the boss, then checks it holds for its length and ends on its own.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FCheckForcedStagger, FAutomationTestBase*, Test, int32, Phase);
 bool FCheckForcedStagger::Update()
 {
@@ -202,8 +202,8 @@ bool FWatchBossSwing::Update()
 			Test->AddError(TEXT("no swing seen from its start in 20 s"));
 			return true;
 		}
-		// Until the watched swing starts, hold the player 3.5 m in front of him, so its lunge has ground to cover (a
-		// lunge stops 1 m short: from point blank, after an earlier swing, there's nothing to lunge, by design).
+		// Until the watched swing starts, hold the player in front of him with room to spare, so its lunge has ground to
+		// cover (a lunge stops short of you, so from point blank there's nothing to lunge, by design).
 		if (!Attacks->IsAttacking())
 		{
 			if (ACharacter* P = World->GetFirstPlayerController() ? Cast<ACharacter>(World->GetFirstPlayerController()->GetPawn()) : nullptr)
@@ -319,15 +319,15 @@ bool FCheckDeferredStagger::Update()
 	}
 	const TArray<FBossRequestRecord>& H = Boss->GetStates().GetHistory();
 	// A safe point: his recovery, or the end of a sequence step with no recovery of its own (Double Execution's first
-	// hit, the Advance's dash), so a stagger earned on hit one lands before hit two (Step 5).
+	// hit, the Advance's dash), so a stagger earned on hit one lands before hit two.
 	const bool bSafePoint = H.Num() > 0 && H.Last().To == EBossState::Stagger
 		&& (H.Last().Reason.Contains(TEXT("recovery")) || H.Last().Reason.Contains(TEXT("attack's end")) || H.Last().Reason.Contains(TEXT("between steps")));
 	Test->TestTrue(FString::Printf(TEXT("the stagger started at a safe point (%s)"), H.Num() > 0 ? *H.Last().Reason : TEXT("-")), bSafePoint);
 	return true;
 }
 
-// The guard tests time their press to Executioner's Swing, so they pin him to that one action and no combos (Step 5
-// gave him nine, Step 6 combos), from the moment play starts: his first pick comes as soon as his intro ends.
+// The guard tests time their press to Executioner's Swing, so they pin him to that one action and no combos from
+// the moment play starts: his first pick comes as soon as his intro ends.
 DEFINE_LATENT_AUTOMATION_COMMAND(FPinBossToSwing);
 bool FPinBossToSwing::Update()
 {
@@ -362,8 +362,8 @@ bool FSmokePlayerKitInArena::RunTest(const FString& Parameters)
 {
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
-	// It watches his swing's armour and a deferred stagger: pinned to Executioner's Swing (his director picks any of
-	// nine actions since Step 6, and Soul Mark's windup has no armour on purpose).
+	// It watches his swing's armour and a deferred stagger, so it's pinned to Executioner's Swing (Soul Mark's windup
+	// has no armour on purpose).
 	ADD_LATENT_AUTOMATION_COMMAND(FPinBossToSwing());
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(4.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FCheckPlayerKitInArena(this));
@@ -381,9 +381,9 @@ bool FSmokePlayerKitInArena::RunTest(const FString& Parameters)
 	return true;
 }
 
-// The same fight in the Paragon arena test level (Content/Developers/ArenaTest, made by
-// Docs/tools/setup_arena_test.py, git-ignored): the characters, the ground and the boss must behave
-// in real scenery too. Skipped with a warning where the level doesn't exist (a fresh clone).
+// The same fight in the arena test level (Content/Developers/ArenaTest, made by Docs/tools/setup_arena_test.py,
+// git-ignored): the characters, the ground and the boss must behave in real scenery too. Skipped with a warning
+// where the level doesn't exist (a fresh clone).
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeArenaTest, "BossTest.Smoke.ArenaTestLevel", SmokeTestFlags)
 bool FSmokeArenaTest::RunTest(const FString& Parameters)
 {
@@ -403,7 +403,7 @@ bool FSmokeArenaTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- Step 4b, played live: simulated key presses through the player controller ----
+// ---- Played live: simulated key presses through the player controller ----
 
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FSimulateKey, FKey, Key, bool, bPress);
 bool FSimulateKey::Update()
@@ -416,8 +416,8 @@ bool FSimulateKey::Update()
 	return true;
 }
 
-// Raises the guard once his swing starts (so the hold's drain can't empty the bar first), then checks the
-// swing is blocked: 30% chip, and the block itself costing 1.5 x 35 stamina on that frame.
+// Raises the guard once his swing starts (so the hold's drain can't empty the bar first), then checks the swing is
+// blocked: chip damage only, and the block itself costing stamina on that frame.
 struct FBlockWatch
 {
 	double Start = 0.0;
@@ -449,7 +449,7 @@ bool FGuardNextSwing::Update()
 		Test->AddError(TEXT("no player or boss"));
 		return true;
 	}
-	// These guard tests time the press to Executioner's Swing: keep him to that one action (Step 5 gave him nine).
+	// These guard tests time the press to Executioner's Swing: keep him to that one action.
 	Boss->PinAction(0);
 	if (FPlatformTime::Seconds() - W.Start > 40.0)
 	{
@@ -460,7 +460,7 @@ bool FGuardNextSwing::Update()
 	{
 		if (Boss->GetStates().GetState() == EBossState::Attack)
 		{
-			PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Q, IE_Pressed, 1.f)); // up in 0.18 s; his windup is 1.05 s
+			PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Q, IE_Pressed, 1.f)); // the guard is up well before his swing lands
 			W.bRaised = true;
 		}
 		return false;
@@ -488,7 +488,7 @@ bool FCheckCharged::Update()
 	const UAttackDefinition* Current = Player && Player->GetAttacks() ? Player->GetAttacks()->GetCurrent() : nullptr;
 	Test->TestTrue(FString::Printf(TEXT("holding RMB charged the heavy (current attack: %s)"), Current ? *Current->GetName() : TEXT("none")),
 		Current && Current->GetName() == TEXT("DA_ChargedHeavy"));
-	// The charge crossfades to its own clip (Aurora's slice since feel round 1) and restarts its timeline at the 0.15 s branch.
+	// The charge crossfades to its own clip and restarts its timeline at the branch.
 	if (Current && Player->GetAttacks())
 	{
 		Test->TestTrue(FString::Printf(TEXT("its timeline restarted at the 0.15 s switch (%.2f s in, 0.7 s after the press)"), Player->GetAttacks()->GetElapsed()), Player->GetAttacks()->GetElapsed() < 0.65f);
@@ -521,10 +521,10 @@ bool FSmokeGuardAndCharge::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- Step 4c, played live: a perfect guard ----
+// ---- Played live: a perfect guard ----
 
-// Presses guard 0.10 s before his swing's hit window opens (inside 0.04-0.18 s even a frame or two late), then
-// checks the result: a perfect guard, no health lost, and the swing's 35 on his poise bar.
+// Presses guard just before his swing's hit window opens (inside the perfect window even a frame or two late), then
+// checks the result: a perfect guard, no health lost, and the swing's damage on his poise bar.
 struct FPerfectWatch
 {
 	double Start = 0.0;
@@ -555,7 +555,7 @@ bool FPerfectGuardNextSwing::Update()
 		Test->AddError(TEXT("no player or boss"));
 		return true;
 	}
-	// These guard tests time the press to Executioner's Swing: keep him to that one action (Step 5 gave him nine).
+	// These guard tests time the press to Executioner's Swing: keep him to that one action.
 	Boss->PinAction(0);
 	if (FPlatformTime::Seconds() - W.Start > 40.0)
 	{
@@ -703,7 +703,7 @@ bool FCheckBodiesOnFloor::Update()
 	Test->TestTrue(FString::Printf(TEXT("and his head lies near the floor (%.0f cm up)"), HeadAboveFloor(Player, W.FloorZ)), HeadAboveFloor(Player, W.FloorZ) < 45.f);
 	Test->TestTrue(TEXT("Sevarog's body is a ragdoll after his"), Boss->GetMesh()->IsSimulatingPhysics());
 	Test->TestTrue(FString::Printf(TEXT("and his head lies near the floor (%.0f cm up)"), HeadAboveFloor(Boss, W.FloorZ)), HeadAboveFloor(Boss, W.FloorZ) < 80.f);
-	// In one piece: a ragdoll with missing joints scatters its limbs (Feng Mao's head once landed 30 m from his pelvis).
+	// In one piece: a ragdoll with missing joints scatters its limbs.
 	for (const ACharacter* C : { static_cast<const ACharacter*>(Player), static_cast<const ACharacter*>(Boss) })
 	{
 		const USkeletalMeshComponent* Mesh = C->GetMesh();
@@ -736,7 +736,7 @@ bool FCheckBodiesRestored::Update()
 		Test->TestTrue(FString::Printf(TEXT("%s: the mesh is back on the capsule"), *C->GetName()), Mesh->GetAttachParent() == C->GetCapsuleComponent());
 		const FVector Want = C == Player ? W.PlayerMeshRelative : W.BossMeshRelative;
 		Test->TestTrue(FString::Printf(TEXT("%s: in its old place"), *C->GetName()), Mesh->GetRelativeLocation().Equals(Want, 1.f));
-		// Whatever it had before death (his is Custom: CharacterMesh with the camera ignored, after the Step 6 play).
+		// Whatever it had before death (his is Custom: CharacterMesh with the camera ignored).
 		Test->TestEqual(FString::Printf(TEXT("%s: its collision profile is back"), *C->GetName()), Mesh->GetCollisionProfileName(), C == Player ? W.PlayerProfile : W.BossProfile);
 		if (C != Player)
 		{
@@ -776,7 +776,7 @@ bool FSmokeDeathRagdoll::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- Step 4d, played live: light, light, heavy from early presses ----
+// ---- Played live: light, light, heavy from early presses ----
 
 // Presses LMB, LMB again once Light 1 is running, then RMB once Light 2 is (released at once, so no charge),
 // and checks the heavy comes out of Light 2's chain point.
@@ -861,7 +861,7 @@ bool FSmokeLightLightHeavy::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- Step 4e, played live: the borrowed moves play their borrowed clips ----
+// ---- Played live: the borrowed moves play their borrowed clips ----
 
 // Light, light, light gives Light 3 on Aurora's clip; once free, heavy, heavy gives heavy 2 on Kwang's.
 struct FBorrowWatch
@@ -935,7 +935,7 @@ bool FSmokeBorrowedMoves::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- Step 5, played live: his phase-one actions ----
+// ---- Played live: his phase-one actions ----
 
 namespace
 {
@@ -1068,8 +1068,8 @@ struct FDeliveryWatch
 	float Health = 0.f;
 };
 
-// The ring hits a player standing beyond the hammer's reach for 35, without a knockdown; Soul Mark's grasp takes 30
-// and a fragment; a reset with a ring in flight leaves nothing behind and no hit afterwards.
+// The ring hits a player standing beyond the hammer's reach, without a knockdown; Soul Mark's grasp takes damage and
+// a fragment; a reset with a ring in flight leaves nothing behind and no hit afterwards.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FDeliveriesLive, FAutomationTestBase*, Test, TSharedRef<FDeliveryWatch>, Watch);
 bool FDeliveriesLive::Update()
 {
@@ -1223,7 +1223,7 @@ bool FAdvanceFromBehind::Update()
 	}
 	if (Now - W.Forced < 0.7)
 	{
-		return false; // the coil and the dash (0.50 s), with a little slack
+		return false; // the coil and the dash, with a little slack
 	}
 	const float Edge = SmokeEdge(Boss, Player);
 	Test->TestTrue(FString::Printf(TEXT("the dash closed from %.0f to %.0f cm"), W.StartEdge, Edge), Edge < 350.f);
@@ -1241,7 +1241,7 @@ bool FSmokeAdvanceFromBehind::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- Step 6, played live: his director ----
+// ---- Played live: his director ----
 
 struct FDirectorWatch
 {
@@ -1255,8 +1255,8 @@ struct FDirectorWatch
 	float MaxFromCentre = 0.f;
 };
 
-// A minute of fighting with an immune player moved between the bands every 5 s: he fights in combos, circles, takes his
-// breather, stays inside the 13 m disc, and nothing times out.
+// A minute of fighting with an immune player moved between the bands every few seconds: he fights in combos,
+// circles, takes his breather, stays inside the arena, and nothing times out.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FDirectorFights, FAutomationTestBase*, Test, TSharedRef<FDirectorWatch>, Watch);
 bool FDirectorFights::Update()
 {
@@ -1287,8 +1287,8 @@ bool FDirectorFights::Update()
 		const float Edges[] = { 150.f, 450.f, 800.f, 200.f, 1100.f };
 		const float Angles[] = { 0.f, 20.f, 0.f, 70.f, 0.f };
 		PlaceSmokePlayer(Player, Boss, Edges[W.Spot % 5], Angles[W.Spot % 5]);
-		// Never outside the arena: 6b's wall keeps you in; his own movement is what this checks (his dash and lunges
-		// follow you, and only get the boundary clamp with that wall).
+		// Never outside the arena: the wall keeps you in, so this checks his own movement (his dash and lunges follow you,
+		// and only get the boundary clamp with that wall).
 		const FVector Centre = Boss->GetArenaCentre();
 		FVector At = Player->GetActorLocation();
 		const FVector Flat(At.X - Centre.X, At.Y - Centre.Y, 0.f);
@@ -1336,9 +1336,9 @@ struct FComboWatch
 	bool bOwnSweep = false;
 };
 
-// Combo C (Reverse Sweep into Crushing Overhead) forced at 2 m: the follow-up starts at its chain point with windup armour
-// from its first frame. Forced again with the player moved to 6 m once the sweep starts: no follow-up, and the sweep
-// plays its whole recovery. Then Combo E at 2 m: its own quicker sweep starts 0.81 s into the swing's recovery.
+// Combo C forced up close: the follow-up starts at its chain point with windup armour from its first frame. Forced
+// again with the player moved away once the sweep starts: no follow-up, and the sweep plays its whole recovery.
+// Then Combo E up close: its own quicker sweep starts during the swing's recovery.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FComboChain, FAutomationTestBase*, Test, TSharedRef<FComboWatch>, Watch);
 bool FComboChain::Update()
 {
@@ -1407,7 +1407,7 @@ bool FComboChain::Update()
 		W.LastOpenerElapsed = Attacks->GetElapsed();
 		if (W.Phase == 1 && Attacks->GetElapsed() < 0.3f)
 		{
-			PlaceSmokePlayer(Player, Boss, 600.f, 0.f); // out of Crushing Overhead's 4 m before the chain point
+			PlaceSmokePlayer(Player, Boss, 600.f, 0.f); // out of Crushing Overhead's range before the chain point
 		}
 		return false;
 	}
@@ -1458,8 +1458,8 @@ struct FHugWatch
 	float LongestIdle = 0.f;
 };
 
-// A runner trying to stay at his back at contact range (moving at 4 m/s, a little under what holding it takes): he moves
-// the backstab spot, gets an attack in within 10 s, and no state other than an attack lasts past 3 s.
+// A runner trying to stay at his back at contact range: he moves the backstab spot, gets an attack in soon, and no
+// state other than an attack runs too long.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FHugBack, FAutomationTestBase*, Test, TSharedRef<FHugWatch>, Watch);
 bool FHugBack::Update()
 {
@@ -1485,7 +1485,7 @@ bool FHugBack::Update()
 	}
 	const float Dt = static_cast<float>(Now - W.LastTick);
 	W.LastTick = Now;
-	// Toward the spot right behind him, at most 4 m/s.
+	// Toward the spot right behind him, at a capped speed.
 	const float Radii = Boss->GetCapsuleComponent()->GetScaledCapsuleRadius() + Player->GetCapsuleComponent()->GetScaledCapsuleRadius();
 	FVector Spot = Boss->GetActorLocation() - Boss->GetActorForwardVector().GetSafeNormal2D() * (Radii + 30.f);
 	Spot.Z = Player->GetActorLocation().Z;
@@ -1517,10 +1517,10 @@ bool FSmokeHugBack::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- After the Step 6 play: the camera shoved into his body when a dodge put him between it and you ----
+// ---- The camera passes through him ----
 
-// His capsule and mesh blocked the camera channel, so the camera arm's probe treated his 3.7 m body as a wall. A
-// camera-channel sweep straight through him now hits nothing of his (the camera passes through, as in souls games).
+// A camera-channel sweep straight through him hits nothing of his, so the camera arm never treats his body as a
+// wall and shoves the camera into him.
 DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FCheckCameraPassesBoss, FAutomationTestBase*, Test);
 bool FCheckCameraPassesBoss::Update()
 {
@@ -1558,7 +1558,7 @@ bool FSmokeCameraPassesBoss::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- After the Step 6 play: "after doing an attack he goes static... a bit out of flow" ----
+// ---- Follow-through after attacks ----
 
 struct FSettleWatch
 {
@@ -1567,9 +1567,8 @@ struct FSettleWatch
 	int32 Phase = 0;
 };
 
-// Most of his attacks end far from idle (Light 1's sword tip 1.7 m off, the dodge slam's 6.5 m), and a 0.2 s blend
-// snapped him back. Now, once free, a light keeps playing its own follow-through (the settle); a new attack replaces
-// it at once, and moving ends it.
+// Most attacks end far from idle, so a quick blend snapped him back. Once free, a light keeps playing its own
+// follow-through (the settle); a new attack replaces it at once, and moving ends it.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FAttackSettles, FAutomationTestBase*, Test, TSharedRef<FSettleWatch>, Watch);
 bool FAttackSettles::Update()
 {
@@ -1656,7 +1655,7 @@ bool FSmokeAttackSettles::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- The council's run after Step 6: a guard broken on Double Execution's first hit stops him ----
+// ---- A guard broken on Double Execution's first hit stops him ----
 
 struct FBreakWatch
 {
@@ -1669,7 +1668,7 @@ struct FBreakWatch
 };
 
 // Guard held with almost no stamina against the fast Double Execution: hit 1 breaks the guard, no hit 2 follows (it
-// would land inside the 1.0 s break), and he plays the 0.90 s stop recovery instead.
+// would land inside the break), and he plays the stop recovery instead.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FGuardBreakStopsDouble, FAutomationTestBase*, Test, TSharedRef<FBreakWatch>, Watch);
 bool FGuardBreakStopsDouble::Update()
 {
@@ -1712,10 +1711,10 @@ bool FGuardBreakStopsDouble::Update()
 	case 1:
 		if (Now - W.Forced < 0.4)
 		{
-			return false; // the guard is up from 0.18 s
+			return false; // the guard is up after its raise time
 		}
-		// Enough to keep the guard up through hit 1's 0.95 s windup (holding drains 10/s; at 0 exhaustion drops it),
-		// too little for the block (1.5 x 35 = 52.5): it overdraws and breaks.
+		// Enough to keep the guard up through hit 1's windup (holding drains it; at 0 exhaustion drops it), too little for
+		// the block itself: it overdraws and breaks.
 		Player->SetStaminaForTesting(35.f);
 		{
 			const int32 Double = Boss->Actions.IndexOfByPredicate([](const FBossAction& A) { return A.Name == FName(TEXT("DoubleExecution")); });
@@ -1770,10 +1769,10 @@ struct FFinisherWatch
 	int32 Timeouts = 0;
 };
 
-// The finishing blow (the council's run, 2026-11-24): the player 1 m out at 55 deg off his front (a sideways dodge's
-// leftover) when he staggers. He turns toward you as he slumps, the cue glows only inside the window, a light press
-// snaps you in front of him and the crash lands 250 as its blade crosses his slumped chest, you're invulnerable
-// throughout, there's no second one, and he stands 2.40 s into the stagger (plus the strike's hit-stop) into the pause.
+// The finishing blow: the player close and well off his front (a sideways dodge's leftover) when he staggers. He
+// turns toward you as he slumps, the cue glows only inside the window, a light press snaps you in front of him and
+// the crash lands as its blade crosses his slumped chest. You're invulnerable throughout, there's no second one, and
+// he stands at the stretched stagger's end (plus the strike's hit-stop) into the pause.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FFinisherRun, FAutomationTestBase*, Test, TSharedRef<FFinisherWatch>, Watch);
 bool FFinisherRun::Update()
 {
@@ -1907,8 +1906,8 @@ struct FAfterimageWatch
 	bool bDodged = false;
 };
 
-// The evade's afterimages (the feel pass, 2026-11-24): a dodge leaves its fading copies of his pose, all of them at
-// once at their peak, and none are left by the time the evade has ended.
+// The evade's afterimages: a dodge leaves its fading copies of his pose, all of them at once at their peak, and none
+// are left by the time the evade has ended.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FAfterimageRun, FAutomationTestBase*, Test, TSharedRef<FAfterimageWatch>, Watch);
 bool FAfterimageRun::Update()
 {
@@ -1981,9 +1980,9 @@ struct FEvadeWatch
 	bool bSecondPressed = false;
 };
 
-// The evade fix (game feel and QA, 2026-11-25), at a fixed frame rate: hold W, dodge, press dodge again at 0.25 s. The second
-// burst starts at 0.40 s (plus or minus a frame), all five afterimages appear inside the 0.22 s of i-frames, his speed never
-// drops under 2 m/s through 1.2 s (a dead stop is what the old lag looked like), and nothing leads him while he dodges.
+// The evade at a fixed frame rate: hold W, dodge, press dodge again early. The second burst starts at the re-dodge
+// point, every afterimage appears inside the invulnerable window, his speed never drops to a dead stop, and nothing
+// leads him while he dodges.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FEvadeChain, FAutomationTestBase*, Test, TSharedRef<FEvadeWatch>, Watch);
 bool FEvadeChain::Update()
 {
@@ -2118,8 +2117,8 @@ struct FStrafeWatch
 	bool bRightClip = false;
 };
 
-// Strafing (the gap study, 2026-11-25): locked on and holding D, Feng Mao keeps facing Sevarog, moves sideways at the strafe
-// speed and shows the right-hand jog clip.
+// Strafing: locked on and holding D, Feng Mao keeps facing Sevarog, moves sideways at the strafe speed and shows the
+// right-hand jog clip.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FStrafeRun, FAutomationTestBase*, Test, TSharedRef<FStrafeWatch>, Watch);
 bool FStrafeRun::Update()
 {
@@ -2219,7 +2218,7 @@ struct FWarpWatch
 	float GuardMaxWarp = 0.f;
 	float WarpAfterRelease = 999.f;
 	float RootAfterRelease = 999.f;
-	float RootRest = 0.f;       // the root bone's yaw in the pose with no warp (Paragon's blueprint keeps it turned 90)
+	float RootRest = 0.f;       // the root bone's yaw in the pose with no warp (the blueprint keeps it turned 90)
 };
 
 namespace
@@ -2271,9 +2270,9 @@ namespace
 	}
 }
 
-// Orientation warping (after the 6d play, 2026-11-25): locked on and holding W+D, the forward jog's steps are turned to follow
-// his diagonal (the pose's root really turns, so the animation blueprint runs the warp), it lets go when he stops, and the
-// guard walk does the same.
+// Orientation warping: locked on and holding W+D, the forward jog's steps are turned to follow his diagonal (the
+// pose's root really turns, so the animation blueprint runs the warp), it lets go when he stops, and the guard walk
+// does the same.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FWarpRun, FAutomationTestBase*, Test, TSharedRef<FWarpWatch>, Watch);
 bool FWarpRun::Update()
 {
@@ -2367,8 +2366,8 @@ bool FWarpRun::Update()
 	Test->TestTrue(FString::Printf(TEXT("stopping let the warp go (%.1f deg, root %.1f)"), W.WarpAfterRelease, W.RootAfterRelease),
 		W.WarpAfterRelease <= 1.f && W.RootAfterRelease <= 1.f);
 	Test->TestTrue(FString::Printf(TEXT("sampled the guard walk (%d samples)"), W.GuardSamples), W.GuardSamples >= 10);
-	// The guard walk's angle depends on where Sevarog goes (circling him close, the velocity trails the stick by up to 30 degrees),
-	// so this checks the warp is on and follows the real movement, with a little more room for its start.
+	// The guard walk's angle depends on where Sevarog goes (circling him close, the velocity trails the stick), so this
+	// checks the warp is on and follows the real movement, with a little more room for its start.
 	Test->TestTrue(FString::Printf(TEXT("the guard walk warped (up to %.0f deg)"), W.GuardMaxWarp), W.GuardMaxWarp >= 10.f);
 	Test->TestTrue(FString::Printf(TEXT("and its steps followed him (worst %.1f deg off)"), W.GuardWorstStep), W.GuardWorstStep <= 12.f);
 	return true;
@@ -2396,8 +2395,8 @@ struct FArenaWatch
 	int32 Spots = 0;
 };
 
-// Step 6b, the arena: his centre comes from the level's ArenaBounds, a sprint and dodges straight at the wall stop at it, and no
-// decoration blocks a standing fighter anywhere inside it (they have no collision; only the floor and the wall do).
+// The arena: his centre comes from the level's ArenaBounds, a sprint and dodges straight at the wall stop at it, and
+// no decoration blocks a standing fighter anywhere inside it (only the floor and the wall have collision).
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FArenaRun, FAutomationTestBase*, Test, TSharedRef<FArenaWatch>, Watch);
 bool FArenaRun::Update()
 {
@@ -2437,7 +2436,8 @@ bool FArenaRun::Update()
 			return false;
 		}
 		Test->TestTrue(TEXT("his arena centre is the ArenaBounds'"), FVector::Dist2D(Boss->GetArenaCentre(), Centre) < 1.f);
-		// No decoration in the way: a standing capsule on a 1.5 m grid inside 13.5 m touches nothing that blocks (the fighters aside).
+		// No decoration in the way: a standing capsule on a grid across the arena touches nothing that blocks
+	// (the fighters aside).
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(ArenaClear), false);
 		Params.AddIgnoredActor(Player);
 		Params.AddIgnoredActor(Boss);
@@ -2514,8 +2514,8 @@ struct FPostureWatch
 	bool bCleanAfterAttack = false;
 };
 
-// The aura circle's exits (2026-11-25): walking into Close ends it at once; an attack started at Medium ends it 0.25 s later
-// (QA: a charged heavy from just outside Close mustn't land for free). Every exit leaves no effect or clip behind.
+// The aura circle's exits: walking into Close ends it at once; an attack started at Medium ends it a moment later,
+// so attacking mid-circle can't land for free. Every exit leaves no effect or clip behind.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FPostureRun, FAutomationTestBase*, Test, TSharedRef<FPostureWatch>, Watch);
 bool FPostureRun::Update()
 {
@@ -2617,7 +2617,7 @@ bool FSmokePosture::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- Step 7, played live: he reads your habits ----
+// ---- Played live: he reads your habits ----
 
 struct FHabitWatch
 {
@@ -2757,7 +2757,7 @@ bool FSmokeHabitsAreRead::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- The feel pass after Step 7, played live: your hits land with weight ----
+// ---- Played live: your hits land with weight ----
 
 struct FWeightWatch
 {

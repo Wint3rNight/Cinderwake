@@ -1,6 +1,5 @@
-// The single owner of the boss's state (spec section 12). Other code requests transitions with a
-// priority; the machine checks legality, priority and life, accepts or rejects, records every request,
-// and times every non-terminal state out so nothing can lock him. Plain C++, so it's unit tested.
+// The one place that owns the boss's state. Other code asks for a change with a priority; this checks whether it's
+// allowed, keeps a log of every request, and times out any state that runs too long so he can never get stuck.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -27,12 +26,11 @@ public:
 
 	// Timeout < 0 uses the state's default. Returns whether the request was accepted.
 	bool Request(EBossState To, EBossPriority Priority, const FString& Reason, float Timeout = -1.f);
-	// The current state's own natural end (attack over, stagger over, intro over): legality only, no
-	// priority check. Leaving an attack this way plays a pending safe-point request instead, if any.
+	// The current state ending on its own (attack over, stagger over). Only checks that the change is allowed, not priority.
+	// If an attack ends this way and a safe-point request is waiting, that plays instead.
 	bool Complete(EBossState To, const FString& Reason, float Timeout = -1.f);
-	// Waits for the next safe point if he's attacking (the attack's recovery, or its end), else
-	// requests now. The deferred stagger is the first user; the transformation will be the next.
-	// Timeout < 0 uses the state's default when it plays. A lower-priority request never replaces a pending one.
+	// Asks for a change at the next safe moment: when the attack recovers or ends if he's attacking, otherwise right now.
+	// A lower-priority request never replaces one that's already waiting.
 	void RequestAtSafePoint(EBossState To, EBossPriority Priority, const FString& Reason, float Timeout = -1.f);
 	bool HasPendingSafePoint() const { return bHasPending; }
 	// Called on every transition: accepted requests, completions, safe points and timeouts.
@@ -40,18 +38,18 @@ public:
 	// Called for every record: accepted, rejected, queued and timed out (the log).
 	TFunction<void(const FBossRequestRecord& Record, bool bTimeout)> OnRecord;
 	int32 GetTimeoutCount() const { return TimeoutCount; }
-	// A committed attack's recovery only holds recovery priority (a stagger can land, decisions still can't).
+	// While an attack recovers, a stagger can interrupt it but a new decision still can't.
 	void SetAttackRecovering(bool bRecovering);
-	// A sequence's next step (Step 5): the attack goes on as a fresh commitment (committed priority, its own state clock
-	// and timeout). If a safe-point request is pending, that plays instead and this returns false.
+	// Moves on to the next attack in a combo, as a fresh commitment. If a safe-point request is waiting, that plays
+	// instead and this returns false.
 	bool NextStep(const FString& Reason, float Timeout = -1.f);
 	// Advances the state's clock. Returns true when a timeout fired: it's recorded and he goes back to Evaluate.
 	bool Tick(float Dt);
-	void Reset(float IntroTimeout = -1.f);   // back to the intro (its clip length plus 1 s), no history
+	void Reset(float IntroTimeout = -1.f);   // back to the intro, with the log cleared
 
 	EBossState GetState() const { return State; }
 	float GetStateTime() const { return StateTime; }
-	// The running state's backstop, counted from its start (a stagger lengthened by the finishing blow).
+	// How long the current state may run before it times out, counted from its start.
 	void SetTimeout(float InTimeout) { Timeout = InTimeout; }
 	float GetTimeout() const { return Timeout; }
 	EBossPriority GetHeldPriority() const;

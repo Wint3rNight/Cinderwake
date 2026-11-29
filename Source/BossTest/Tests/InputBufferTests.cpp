@@ -1,4 +1,4 @@
-// Step 3, Task 2: the input buffer.
+// The input buffer.
 #include "Misc/AutomationTest.h"
 #include "Player/InputBuffer.h"
 

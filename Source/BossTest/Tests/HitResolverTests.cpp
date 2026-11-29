@@ -1,4 +1,4 @@
-// Step 1, Task 4: hit registration and damage resolution (spec section 12).
+// Hit registration and damage resolution.
 #include "Misc/AutomationTest.h"
 #include "Combat/HitResolver.h"
 
@@ -128,8 +128,8 @@ bool FResolveStaggerBeatsCastBreak::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FResolveDeferredStaggerBeatsCastBreak, "BossTest.Combat.Resolve.DeferredStaggerBeatsCastBreak", ResolveTestFlags)
 bool FResolveDeferredStaggerBeatsCastBreak::RunTest(const FString& Parameters)
 {
-	// Step 5 review: under armour the same hit gives a deferred stagger and a cast break. The stagger still wins
-	// (spec section 9), or entering the cast-broken state would drop the pending stagger.
+	// Under armour the same hit can give a deferred stagger and a cast break. The stagger still wins, or entering the
+	// cast-broken state would drop the waiting stagger.
 	FCombatantState Target;
 	FHitRegistry Registry;
 	Target.Poise.Apply(640.f, false, EArmor::None);
@@ -146,7 +146,7 @@ bool FResolveDeferredStaggerBeatsCastBreak::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FResolveSoulFragment, "BossTest.Combat.Resolve.SoulFragmentOnHitOnly", ResolveTestFlags)
 bool FResolveSoulFragment::RunTest(const FString& Parameters)
 {
-	// Step 5: a soul hit (Soul Mark) rips out a fragment of max HP, through the resolver, and only when it lands.
+	// A soul hit (Soul Mark) takes a piece of max health, through the resolver, and only when it lands.
 	FCombatHitContext Soul = MakeHit(1);
 	Soul.Damage = 30.f;
 	Soul.bSoulFragment = true;
@@ -247,7 +247,7 @@ bool FResolveChipCanKill::RunTest(const FString& Parameters)
 	return true;
 }
 
-// ---- Step 4c: the perfect guard ----
+// ---- The perfect guard ----
 
 namespace
 {

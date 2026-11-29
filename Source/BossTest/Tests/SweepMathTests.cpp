@@ -1,4 +1,4 @@
-// Step 2, Task 3: weapon sweep sampling.
+// Weapon sweep sampling.
 #include "Misc/AutomationTest.h"
 #include "Combat/SweepMath.h"
 

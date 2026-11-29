@@ -1,12 +1,12 @@
-// Attack timing in real seconds, mapped onto animation clip time (spec section 12, Step 2).
-// The gameplay clock is authoritative: the animation is posed to the clip time computed here.
+// Turns an attack's timing in real seconds into a time in its animation clip.
+// The game clock is in charge: the animation is posed to whatever clip time this works out.
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Combat/CombatTypes.h"
 
 enum class EAttackPhase : uint8 { Windup, Hold, Active, Recovery, Done };
-enum class EAttackSpan : uint8 { LeadIn, Main, Tail }; // which clip an attack is on (Step 5: up to three per attack)
+enum class EAttackSpan : uint8 { LeadIn, Main, Tail }; // which clip an attack is on: up to three per attack
 
 struct FAttackTiming
 {
@@ -18,10 +18,10 @@ struct FAttackTiming
 	float Recovery = 0.f;
 	float ChainFrom = -1.f;  // the next attack may start from here (-1 = never)
 
-	// Clip seconds (measured markers)
-	float ClipStartAt = 0.f; // the windup starts here (a borrowed clip trimmed at its start); 0 = the clip's start
+	// Clip seconds (times inside the animation)
+	float ClipStartAt = 0.f; // the windup starts here, to skip the start of a borrowed clip; 0 = the clip's start
 	float ClipHoldAt = 0.f;  // the pose held during the hold (<= ClipActiveStart)
-	float ClipHoldTo = 0.f;  // set past ClipHoldAt, the hold creeps steadily on to this pose instead of freezing (<= ClipActiveStart)
+	float ClipHoldTo = 0.f;  // set past ClipHoldAt, the hold slowly moves on to this pose instead of freezing (<= ClipActiveStart)
 	float ClipActiveStart = 0.f;
 	float ClipActiveEnd = 0.f;
 	float ClipEnd = 0.f;
@@ -31,8 +31,8 @@ struct FAttackTiming
 	float ClipRecoveryHoldAt = 0.f;
 	float ClipRecoveryHoldTo = 0.f;
 
-	// Other clips around the main one (Step 5), in their own clip seconds. The timeline runs on one extended clip
-	// coordinate: the lead-in just before ClipStartAt, the tail just after ClipEnd. Hold markers use that coordinate.
+	// Other clips around the main one, in their own clip seconds. The timeline treats them as one long clip: the
+	// lead-in just before ClipStartAt, the tail just after ClipEnd. Hold markers use that long clip's time.
 	float LeadInFrom = 0.f;  // a lead-in when LeadInTo > LeadInFrom
 	float LeadInTo = 0.f;
 	float TailFrom = 0.f;    // a tail when TailTo > TailFrom
@@ -62,15 +62,15 @@ struct FHoldWindow
 };
 FHoldWindow GetHoldWindow(const FAttackTiming& T);
 
-// Per-instance variation (Delayed Execution's +-0.10 s, the timing bands): a longer or shorter hold moves the strike
-// and everything after it. With no hold, the windup itself stretches instead.
+// Makes one play of an attack a bit longer or shorter: a longer hold moves the strike and everything after it.
+// With no hold, the windup itself stretches instead.
 void AddHoldTime(FAttackTiming& T, float Extra);
 
 // True if any part of [From, To] falls inside the active window, so a long frame never skips it.
 bool ActiveOverlap(const FAttackTiming& T, float From, float To);
 
-// The attacker's armour in each phase (spec section 9): windup and hold get the windup armour, the
-// active window gets the active armour, recovery has none.
+// The attacker's armour in each phase: windup and hold get the windup armour, the hit window gets the active
+// armour, recovery has none.
 EArmor ArmorAt(EAttackPhase Phase, EArmor WindupArmor, EArmor ActiveArmor);
 
 // When an attack's lunge runs, in real seconds from the start: from StartsBeforeActive before the
@@ -82,8 +82,7 @@ struct FLungeWindow
 };
 FLungeWindow LungeWindow(const FAttackTiming& T, float StartsBeforeActive, float EndsIntoActive);
 
-// The branch point (the charged heavy): an unresolved branch clamps the step so the attack stops exactly
-// at BranchAt and waits there; once resolved, or with no branch, the step is unchanged.
+// The branch point (the charged heavy): until the owner decides, the attack stops exactly at BranchAt and waits there.
 struct FBranchStep
 {
 	float Step = 0.f;
@@ -91,13 +90,13 @@ struct FBranchStep
 };
 FBranchStep StepToBranch(float Elapsed, float Step, float BranchAt, bool bResolved);
 
-// A branch must come before anything happens: at least 1/30 s before the attack's windup ends. On the same clip it
-// must also be seamless (the same pose at BranchAt in both timings); a variant on another clip restarts its own
-// timeline at the branch with a crossfade, so its pose is free. Messages start with "Error:".
+// A branch must come before anything happens, a little before the windup ends. On the same clip both timings must
+// be at the same pose at BranchAt; a version on another clip crossfades in, so its pose is free. Messages start
+// with "Error:".
 TArray<FString> ValidateBranch(const FAttackTiming& Mine, const FAttackTiming& Variant, bool bSameClip, float BranchAt);
 
-// Largest step an attack advances in one tick (1/30 s), so a hitch can never jump over an active window.
+// Largest step an attack moves forward in one frame, so a hitch can never skip over a hit window.
 float ClampAttackStep(float DeltaSeconds);
 
-// Messages starting "Error:" (unusable data) or "Warning:" (a segment stretched more than 2x, which reads as slow motion).
+// Messages starting "Error:" (unusable data) or "Warning:" (a part stretched so much it looks like slow motion).
 TArray<FString> ValidateTiming(const FAttackTiming& T);

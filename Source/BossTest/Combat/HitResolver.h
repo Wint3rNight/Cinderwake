@@ -1,4 +1,4 @@
-// Hit registration and the single damage-resolution path (spec section 12).
+// Remembers who each attack has hit, plus the one function every hit goes through to work out what happens.
 #pragma once
 
 #include "CoreMinimal.h"

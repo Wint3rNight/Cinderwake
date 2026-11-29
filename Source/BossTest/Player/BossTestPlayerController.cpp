@@ -17,7 +17,7 @@ void ABossTestPlayerController::BeginPlay()
 	SetInputMode(FInputModeGameOnly());
 	if (PlayerCameraManager)
 	{
-		// The normal combat camera profile (spec section 13).
+		// The normal combat camera.
 		PlayerCameraManager->ViewPitchMin = -40.f;
 		PlayerCameraManager->ViewPitchMax = 20.f;
 	}
@@ -64,7 +64,7 @@ void ABossTestPlayerController::HandleDebugKeys()
 	if (WasInputKeyJustPressed(EKeys::Three)) B->ForceSwing();
 	if (WasInputKeyJustPressed(EKeys::Four)) B->SelectNextAction();
 	if (WasInputKeyJustPressed(EKeys::Nine)) B->ForceStagger();
-	if (WasInputKeyJustPressed(EKeys::Eight)) B->ForcePosture(); // the aura circle, skipping its earned-and-rare gate (after the 6d play)
+	if (WasInputKeyJustPressed(EKeys::Eight)) B->ForcePosture(); // the aura circle, skipping its usual conditions
 }
 
 void ABossTestPlayerController::DrawDebugText() const

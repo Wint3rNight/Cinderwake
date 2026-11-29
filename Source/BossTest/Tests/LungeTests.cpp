@@ -1,4 +1,4 @@
-// Step 3, Task 1: how far a lunge carries.
+// How far a lunge carries.
 #include "Misc/AutomationTest.h"
 #include "Combat/Lunge.h"
 
@@ -24,7 +24,7 @@ bool FLungeDistance::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLungeIntercept, "BossTest.Combat.Lunge.InterceptPoint", LungeTestFlags)
 bool FLungeIntercept::RunTest(const FString& Parameters)
 {
-	// Step 5: Executioner's Advance dashes to where you'll be, not where you are, with the lead capped at 2 m.
+	// Executioner's Advance dashes to where you'll be, not where you are, with the lead capped.
 	const FVector You(1000.f, 0.f, 0.f);
 	TestTrue(TEXT("standing still: your position"), InterceptPoint(You, FVector::ZeroVector, 0.30f, 200.f).Equals(You, 0.1));
 	TestTrue(TEXT("running 4 m/s sideways for 0.3 s: 1.2 m ahead of you"), InterceptPoint(You, FVector(0.f, 400.f, 0.f), 0.30f, 200.f).Equals(FVector(1000.f, 120.f, 0.f), 0.1));

@@ -1,4 +1,4 @@
-// Proves the automation test harness runs and reports results (Step 1, Task 0).
+// Proves the automation test harness runs and reports results.
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS

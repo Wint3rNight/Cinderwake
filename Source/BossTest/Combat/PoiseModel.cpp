@@ -8,7 +8,7 @@ EPoiseOutcome FPoiseModel::Apply(float Amount, bool bHeavy, EArmor Armor)
 	}
 	if (bDeferred)
 	{
-		// The bar is already broken and waiting. A heavy hit still breaks windup armour (spec section 9).
+		// The bar is already broken and waiting. A heavy hit still breaks windup armour.
 		if (bHeavy && Armor == EArmor::Windup)
 		{
 			BeginStagger();

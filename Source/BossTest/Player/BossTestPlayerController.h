@@ -1,5 +1,4 @@
-// The player controller: game-only input mode, the camera's pitch range, and the debug keys and text.
-// The boss keys drive the spike boss until Step 4 replaces it.
+// The player controller: game-only input, the camera's pitch range, and the debug keys and text.
 #pragma once
 
 #include "CoreMinimal.h"

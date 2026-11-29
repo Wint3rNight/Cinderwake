@@ -15,14 +15,14 @@ void FPlayerAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float De
 
 bool FPlayerAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode)
 {
-	EvaluateAnimationNode_WithRoot(Output, InRootNode); // the blueprint's own graph, slots and all
+	EvaluateAnimationNode_WithRoot(Output, InRootNode); // run the blueprint's own graph first
 	// Only the main graph's pose: a linked layer evaluates its own root through here too, and must not be warped twice.
 	if (InRootNode != GetRootNode() || FMath::Abs(WarpAngle) < 0.01f)
 	{
 		return true;
 	}
 
-	// Root, pelvis, then the three spine bones: the chain from the origin to the chest (probed in Feng Mao's skeleton).
+	// Root, pelvis, then the three spine bones: the chain from the origin to the chest.
 	static const FName Names[] = { TEXT("root"), TEXT("pelvis"), TEXT("spine_01"), TEXT("spine_02"), TEXT("spine_03") };
 	constexpr int32 Count = UE_ARRAY_COUNT(Names);
 	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
@@ -39,7 +39,7 @@ bool FPlayerAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode
 		Index[i] = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshIndex));
 		if (Index[i] == INDEX_NONE)
 		{
-			return true; // not in this level of detail
+			return true; // this bone is missing at the current level of detail
 		}
 		Chain[i] = Output.Pose[Index[i]];
 	}

@@ -21,7 +21,7 @@ OrientationWarp::FPick OrientationWarp::Pick(float AngleDeg, TOptional<EDir> Cur
 	}
 	else
 	{
-		// The nearest, ties going forward, then right, then left (as the jog and the guard walk have always picked).
+		// The nearest, with ties going forward, then right, then left.
 		Out.Dir = Off(EDir::Forward) <= 45.f ? EDir::Forward : Off(EDir::Right) <= 45.f ? EDir::Right : Off(EDir::Left) <= 45.f ? EDir::Left : EDir::Back;
 	}
 	Out.Residual = FMath::FindDeltaAngleDegrees(Centre(Out.Dir), AngleDeg);

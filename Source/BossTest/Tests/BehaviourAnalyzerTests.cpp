@@ -1,4 +1,4 @@
-// Step 7: the behaviour analyzer (spec section 10's habit table and inputs).
+// The behaviour analyzer: each habit score and the perception delay.
 #include "Misc/AutomationTest.h"
 #include "Boss/BehaviourAnalyzer.h"
 
@@ -19,7 +19,7 @@ namespace
 		return A;
 	}
 
-	// The player standing 1.5 m from his edge, him in neutral, nothing happening.
+	// The player standing a little away from him, him idle, nothing happening.
 	FPlayerObservation QuietFrame()
 	{
 		FPlayerObservation O;
@@ -44,7 +44,7 @@ namespace
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnalyzerDodges, "BossTest.Boss.Analyzer.DodgesBuildSlowly", AnalyzerTestFlags)
 bool FAnalyzerDodges::RunTest(const FString& Parameters)
 {
-	// Dodges per 4 s, full at 3, averaged over about 6 s: two quick dodges don't make a habit; three every four seconds do.
+	// Dodge rate, averaged over a few seconds: two quick dodges don't make a habit; steady dodging does.
 	FBehaviourAnalyzer A = MakeAnalyzer();
 	FPlayerObservation Dodge = QuietFrame();
 	Dodge.bDodgeStarted = true;
@@ -69,7 +69,7 @@ bool FAnalyzerDodges::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnalyzerDelay, "BossTest.Boss.Analyzer.PerceptionDelay", AnalyzerTestFlags)
 bool FAnalyzerDelay::RunTest(const FString& Parameters)
 {
-	// He sees you a quarter second late: a dodge shows in the snapshot 0.25 s after it, not before.
+	// He sees you a moment late: a dodge shows in the snapshot only after the delay.
 	FBehaviourAnalyzer A = MakeAnalyzer(0.25f);
 	FPlayerObservation Dodge = QuietFrame();
 	Dodge.bDodgeStarted = true;
@@ -96,7 +96,7 @@ bool FAnalyzerDelay::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnalyzerAttacks, "BossTest.Boss.Analyzer.AttacksCountOnlyInNeutral", AnalyzerTestFlags)
 bool FAnalyzerAttacks::RunTest(const FString& Parameters)
 {
-	// Attacks started while he's in neutral, per 5 s, full at 4. Punishing his recovery is the game, not a habit.
+	// Attacks started while he's idle. Punishing his recovery is the game, not a habit.
 	FBehaviourAnalyzer A = MakeAnalyzer();
 	FPlayerObservation Punish = QuietFrame();
 	Punish.bBossNeutral = false;
@@ -122,7 +122,7 @@ bool FAnalyzerAttacks::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnalyzerDisengaged, "BossTest.Boss.Analyzer.DisengagedNeedsDistanceAndSpeed", AnalyzerTestFlags)
 bool FAnalyzerDisengaged::RunTest(const FString& Parameters)
 {
-	// The share of time in Far or beyond while moving faster than 3 m/s.
+	// Keeping away: the share of time far from him while running.
 	FPlayerObservation FarStill = QuietFrame();
 	FarStill.EdgeCm = 900.f;
 	FarStill.ToPlayer = FVector2D(1000.f, 0.f);
@@ -147,10 +147,10 @@ bool FAnalyzerDisengaged::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnalyzerCircling, "BossTest.Boss.Analyzer.CirclingUsesThePlayersOwnMotion", AnalyzerTestFlags)
 bool FAnalyzerCircling::RunTest(const FString& Parameters)
 {
-	// Your angle around him changing faster than 60 deg/s, from your own velocity (his circling doesn't make you a circler),
-	// within Medium.
+	// Circling: your angle around him changing fast enough, from your own velocity (his circling doesn't count as yours),
+	// while close enough.
 	FPlayerObservation Strafe = QuietFrame();
-	Strafe.PlayerVelocity = FVector2D(0.f, 300.f); // 3 m/s across, 2.5 m from his centre: about 69 deg/s
+	Strafe.PlayerVelocity = FVector2D(0.f, 300.f); // running across, close to him: fast enough
 	FPlayerObservation Radial = QuietFrame();
 	Radial.PlayerVelocity = FVector2D(300.f, 0.f);
 	FPlayerObservation FarStrafe = QuietFrame();
@@ -158,7 +158,7 @@ bool FAnalyzerCircling::RunTest(const FString& Parameters)
 	FarStrafe.ToPlayer = FVector2D(900.f, 0.f);
 	FarStrafe.PlayerVelocity = FVector2D(0.f, 1200.f);
 	FPlayerObservation SlowStrafe = QuietFrame();
-	SlowStrafe.PlayerVelocity = FVector2D(0.f, 200.f); // about 46 deg/s
+	SlowStrafe.PlayerVelocity = FVector2D(0.f, 200.f); // too slow to count
 
 	FBehaviourAnalyzer A = MakeAnalyzer();
 	RunFrames(A, Radial, 6.f);
@@ -173,7 +173,7 @@ bool FAnalyzerCircling::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnalyzerHeal, "BossTest.Boss.Analyzer.HealingAtRange", AnalyzerTestFlags)
 bool FAnalyzerHeal::RunTest(const FString& Parameters)
 {
-	// A heal started beyond 6 m is a full score, decaying; one up close isn't a heal at range. Each heal is counted once.
+	// A heal started far away is a full score, fading; one up close isn't a heal at range. Each heal counts once.
 	FBehaviourAnalyzer A = MakeAnalyzer();
 	FPlayerObservation Near = QuietFrame();
 	Near.bHealing = true;
@@ -199,7 +199,7 @@ bool FAnalyzerHeal::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnalyzerHitAndRun, "BossTest.Boss.Analyzer.HitAndRun", AnalyzerTestFlags)
 bool FAnalyzerHitAndRun::RunTest(const FString& Parameters)
 {
-	// Retreating more than 4 m within 1.5 s of landing a hit; full at three within the time constant.
+	// Hit and run: backing off far enough soon after landing a hit.
 	auto HitThenMove = [](FBehaviourAnalyzer& A, float Delay, float To)
 	{
 		FPlayerObservation Hit = QuietFrame();
@@ -230,7 +230,7 @@ bool FAnalyzerHitAndRun::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnalyzerScale, "BossTest.Boss.Analyzer.HabitScaleTakesTheLargest", AnalyzerTestFlags)
 bool FAnalyzerScale::RunTest(const FString& Parameters)
 {
-	// Each modifier is 1 + (cap - 1) x score, and when an action counters several habits only the largest counts.
+	// Each boost is 1 + (cap - 1) x score, and when an action answers several habits only the largest counts.
 	FHabitSnapshot S;
 	S.Set(EBossHabit::Dodging, 1.f);
 	S.Set(EBossHabit::HitAndRun, 1.f);

@@ -71,7 +71,7 @@ ABossCharacter::ABossCharacter(const FObjectInitializer& ObjectInitializer)
 	}
 	GetMesh()->SetRelativeLocation(FVector(0.f, 0.f, -BossCapsuleHalfHeight));
 	GetMesh()->SetRelativeRotation(FRotator(0.f, -90.f, 0.f)); // Paragon meshes face +Y
-	// Keep evaluating the pose off screen and headless, or the hammer's sockets go stale and his sweeps miss.
+	// Keep updating the pose even off screen, or the hammer's position goes stale and his attacks miss.
 	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 
 	UCharacterMovementComponent* Move = GetCharacterMovement();
@@ -83,15 +83,15 @@ ABossCharacter::ABossCharacter(const FObjectInitializer& ObjectInitializer)
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	AIControllerClass = AAIController::StaticClass();
 
-	Combatant = CreateDefaultSubobject<UCombatantComponent>(TEXT("Combatant")); // the arena saves data under this name
-	Combatant->MaxHealth = 4500.f; // 5,500 until the Step 7 play (2026-11-29: "hard", too long to wear down)
-	Combatant->StaggerDuration = 1.8f; // 2026-11-23 council: so the charged heavy has a window (was 1.25 s)
-	Combatant->PoiseThreshold = 1100.f; // 2026-11-24 council: a stagger every 60-90 s at 20 DPS (650 gave ~40 s); a starting value
+	Combatant = CreateDefaultSubobject<UCombatantComponent>(TEXT("Combatant")); // saved levels look this up by name, so don't rename it
+	Combatant->MaxHealth = 4500.f;
+	Combatant->StaggerDuration = 1.8f; // long enough to land a charged heavy
+	Combatant->PoiseThreshold = 1100.f;
 	Attacks = CreateDefaultSubobject<UAttackComponent>(TEXT("Attacks"));
 	Attacks->MontageSlot = MontageSlot;
 	Delivery = CreateDefaultSubobject<UDeliveryComponent>(TEXT("Delivery"));
-	// The finishing blow's in-range cue: a soft light just in front of his slumped chest, placed every tick (a light at
-	// the bone would sit inside his body and light nothing you can see).
+	// A soft light just in front of his chest while you can finish him. It sits in front because a light inside
+	// his body wouldn't light anything you can see.
 	FinisherGlow = CreateDefaultSubobject<UPointLightComponent>(TEXT("FinisherGlow"));
 	FinisherGlow->SetupAttachment(GetRootComponent());
 	FinisherGlow->SetUsingAbsoluteLocation(true);
@@ -106,9 +106,8 @@ ABossCharacter::ABossCharacter(const FObjectInitializer& ObjectInitializer)
 
 void ABossCharacter::IgnoreCamera()
 {
-	// After the Step 6 play: the camera arm's probe treated his 3.7 m body as a wall and shoved the camera into him when
-	// a dodge put him between it and the player. The camera passes through him instead, as in souls games. (The death
-	// ragdoll saves and restores his collision responses, so this survives it.)
+	// The camera passes through him instead of bumping into him, so a dodge that puts him between you and the camera
+	// doesn't shove the camera into his body.
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 	GetMesh()->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 }
@@ -130,7 +129,7 @@ void ABossCharacter::ApplyScale()
 
 float ABossCharacter::SwingRange() const
 {
-	// The attack's own range (data), so Step 6's brain reads every attack the same way.
+	// Uses the attack's own range.
 	return ExecutionersSwing && ExecutionersSwing->Range > 0.f ? ExecutionersSwing->Range : 430.f;
 }
 
@@ -139,7 +138,7 @@ void ABossCharacter::BeginPlay()
 	Super::BeginPlay();
 	HomeTransform = GetActorTransform();
 	Attacks->SetWeaponSounds(WeaponSounds);
-	// Step 6b: the arena's centre and radius come from the level's ArenaBounds; without one, his spawn point and 13 m.
+	// The arena's centre and size come from the level's ArenaBounds; without one, his spawn point and the default radius.
 	ArenaCentre = HomeTransform.GetLocation();
 	float WallRadius = ArenaRadius + 100.f;
 	if (const AArenaBounds* Arena = AArenaBounds::Find(GetWorld()))
@@ -151,10 +150,10 @@ void ABossCharacter::BeginPlay()
 	IgnoreCamera(); // again at play, in case the Blueprint carries an older collision setting
 	ApplyScale();
 	Attacks->MontageSlot = MontageSlot;
-	Attacks->SetArena(ArenaCentre, WallRadius - GetCapsuleComponent()->GetScaledCapsuleRadius()); // the Advance's dash stops short of the wall
+	Attacks->SetArena(ArenaCentre, WallRadius - GetCapsuleComponent()->GetScaledCapsuleRadius()); // so his dash stops short of the wall
 
-	// Tick order, as for the player: combatant (ends hit-stop, runs the stagger clock) -> attacks
-	// (advance the swing, track, lunge) -> this character (state and requests) -> movement -> mesh.
+	// Tick order, same as the player: combatant (ends hit-stop, runs the stagger clock), then attacks (swing, turning,
+	// lunge), then this character (state and requests), then movement, then the mesh.
 	Attacks->AddTickPrerequisiteComponent(Combatant);
 	AddTickPrerequisiteComponent(Attacks);
 	GetCharacterMovement()->PrimaryComponentTick.AddPrerequisite(this, PrimaryActorTick);
@@ -166,7 +165,7 @@ void ABossCharacter::BeginPlay()
 
 	Combatant->OnHitResolved.AddUObject(this, &ABossCharacter::OnHitResolved);
 
-	// Step 5: his actions. Sequences chain inside the attack component; a pending stagger stops the chain.
+	// His actions. A sequence chains its steps inside the attack component; a waiting stagger stops the chain.
 	Rng.Initialize(Seed != 0 ? Seed : FMath::Rand());
 	UE_LOG(LogBossTest, Log, TEXT("Sevarog: seed %d"), Rng.GetInitialSeed());
 	Delivery->AddTickPrerequisiteComponent(Attacks); // a ring sees this frame's sweep results before it checks
@@ -192,7 +191,7 @@ void ABossCharacter::BeginPlay()
 		}
 	}
 	States.OnTransition = [this](EBossState From, EBossState To) { OnStateChanged(From, To); };
-	// Every request, its outcome and every timeout go to the log (spec section 17); timeouts as warnings.
+	// Every request, its result and every timeout go to the log; timeouts as warnings.
 	States.OnRecord = [](const FBossRequestRecord& R, bool bTimeout)
 	{
 		const FString Line = FString::Printf(TEXT("Sevarog: %s %s -> %s (%s): %s"), R.bAccepted ? TEXT("[+]") : TEXT("[x]"),
@@ -213,7 +212,7 @@ void ABossCharacter::BeginPlay()
 
 void ABossCharacter::StartIntro()
 {
-	// Nobody can damage anyone during the intro (spec section 15).
+	// Nobody can be hurt during the intro.
 	Combatant->State.bImmune = true;
 	PlayClip(IntroClip, 1.f, 0.2f, 0.4f);
 	UE_LOG(LogBossTest, Log, TEXT("Sevarog: intro (%.2f s)"), IntroLength);
@@ -223,12 +222,12 @@ void ABossCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
-	// The state clock steps like the attack clock (dilated, at most 1/30 s per tick), so a slow frame
-	// rate stretches both together and an attack never outlives its own timeout.
+	// The state clock steps the same way as the attack clock, so on a slow frame rate both stretch together and an
+	// attack never outlives its own timeout.
 	States.Tick(ClampAttackStep(DeltaSeconds));
 
-	// His attack component ticks after the player's, so a light landing on a chain frame resolves the same way every
-	// time (QA, Step 6). The player can spawn after him, so this is set up once he's there.
+	// His attack component ticks after the player's, so hits landing on the same frame always resolve the same way.
+	// The player can spawn after him, so this is set up once the player exists.
 	if (!bTickOrdered)
 	{
 		if (const ACharacter* P = Player())
@@ -241,7 +240,7 @@ void ABossCharacter::Tick(float DeltaSeconds)
 		}
 	}
 
-	// The director watches every tick; a band change re-decides a movement (not an attack or the pause).
+	// The director watches every frame; a distance band change makes him rethink a movement (not an attack or a pause).
 	const EBossState Now = States.GetState();
 	const bool bMoving = Now == EBossState::Approach || Now == EBossState::Circle || Now == EBossState::Reposition || Now == EBossState::Turn;
 	if (const APlayerCharacter* Seen = Cast<APlayerCharacter>(Player()))
@@ -252,11 +251,11 @@ void ABossCharacter::Tick(float DeltaSeconds)
 		const bool bHealing = PS == EPlayerState::Healing;
 		if (bAttacking)
 		{
-			LastPlayerAttackTime = NowS; // the stalk
+			LastPlayerAttackTime = NowS; // for the stalk
 		}
 		if (bAttacking && !bPlayerWasAttacking)
 		{
-			LastPlayerAttackStart = NowS; // the aura's exits
+			LastPlayerAttackStart = NowS; // ends the aura circle
 		}
 		if (bHealing && !bPlayerWasHealing)
 		{
@@ -336,7 +335,7 @@ void ABossCharacter::Tick(float DeltaSeconds)
 		break;
 	}
 
-	// The curse's sign: your stolen soul swirls around him while you're missing fragments.
+	// Your stolen soul swirls around him while you're missing soul fragments.
 	const UCombatantComponent* PlayerCombat = Player() ? Player()->FindComponentByClass<UCombatantComponent>() : nullptr;
 	const bool bHoldsSoul = PlayerCombat && PlayerCombat->State.Health.Fragments > 0 && !Combatant->IsDead();
 	if (bHoldsSoul && StolenSoulEffect && !StolenSoulFX)
@@ -350,7 +349,7 @@ void ABossCharacter::Tick(float DeltaSeconds)
 		StolenSoulFX = nullptr;
 	}
 
-	// The in-range cue: on while a light or heavy pressed now would finish him, faded so it never pops.
+	// The finisher light: on while a light or heavy attack now would finish him, faded in and out so it never pops.
 	const APlayerCharacter* P = Cast<APlayerCharacter>(Player());
 	const bool bCue = P && CanBeFinishedBy(P) && P->GetActions().CouldRiposte();
 	GlowAlpha = FMath::FInterpConstantTo(GlowAlpha, bCue ? 1.f : 0.f, DeltaSeconds, 8.f);
@@ -362,10 +361,10 @@ void ABossCharacter::Tick(float DeltaSeconds)
 		FinisherGlow->SetWorldLocation(GetMesh()->GetBoneLocation(TEXT("spine_03")) + GetActorForwardVector() * 45.f);
 	}
 
-	// The flinch, on world time (his own clock nearly stops in a hit-stop, and the frozen frame should already show it).
+	// The flinch runs on world time: his own clock nearly stops during hit-stop, and the frozen frame should already show it.
 	FlinchAngleNow = HitFlinch::Envelope(static_cast<float>(GetWorld()->GetTimeSeconds() - FlinchStart), FlinchAmplitude, FlinchRise, FlinchFall);
-	// The strain while he holds a swing up: a lean back away from you and a small tremble, so a long hold reads as loading
-	// the blow. It fades out fast at the release; the downswing's own motion covers it.
+	// The strain while he holds a swing up: a lean back and a small tremble, so a long hold looks like loading the blow.
+	// It fades out fast at the release; the downswing covers it.
 	const bool bHolding = Attacks->IsAttacking() && Attacks->GetSample().Phase == EAttackPhase::Hold;
 	const double WorldNow = GetWorld()->GetTimeSeconds();
 	if (bHolding && HoldStart < 0.0)
@@ -397,18 +396,17 @@ void ABossCharacter::Tick(float DeltaSeconds)
 
 void ABossCharacter::TickStagger(float DeltaSeconds)
 {
-	// The poise model owns the stagger's length (and a finisher lengthens it); the state's timeout is only a backstop.
+	// The poise model owns how long the stagger lasts; the state's timeout is only a backup.
 	const FPoiseModel& Poise = Combatant->State.Poise;
 	if (!Poise.IsStaggered())
 	{
-		// Through the commitment pause, as after an attack: he never acts on the frame he stands (the council's run).
+		// Then the usual short pause, as after an attack: he never acts on the frame he stands up.
 		PauseLength = Actions.Num() > 0 ? CommitPause : NeutralBeat;
 		States.Complete(EBossState::Neutral, TEXT("stagger over"), PauseLength + 1.f);
 		return;
 	}
 	const float T = Poise.StaggerElapsed();
-	// While he slumps he turns toward the player, up to the limit from where the stagger caught him (QA: a sideways
-	// dodge leaves you 55-60 deg off, so a finisher stays possible).
+	// While he slumps he turns toward the player, up to a limit, so a sideways dodge doesn't put the finisher out of reach.
 	const ACharacter* P = Player();
 	if (P && !bFinisherTaken && T < StaggerTurnTime)
 	{
@@ -422,7 +420,7 @@ void ABossCharacter::TickStagger(float DeltaSeconds)
 	{
 		return;
 	}
-	// The slump (Stun_Start to its end pose), the loop, then the stand-up timed to end with the stagger.
+	// The slump, the loop, then the stand-up timed to end with the stagger.
 	if (StunPhase == 0 && T >= StunStartTo / FMath::Max(StunStartRate, 0.01f))
 	{
 		PlayClip(StunLoopClip, 1.f, 0.15f, 0.2f, 1000);
@@ -506,7 +504,7 @@ void ABossCharacter::TickPosture(float DeltaSeconds)
 	}
 	else if (LastPlayerAttackStart > PostureStartTime && bNearEnough && NowS - LastPlayerAttackStart >= 0.25)
 	{
-		End = TEXT("you attacked"); // QA: a charged heavy from just outside Close mustn't land for free; seen 0.25 s later
+		End = TEXT("you attacked"); // seen a moment late, so attacking him mid-circle can't land for free
 	}
 	else if (LastPlayerHealStart > PostureStartTime && NowS - LastPlayerHealStart >= 0.25)
 	{
@@ -526,7 +524,7 @@ void ABossCharacter::TickPosture(float DeltaSeconds)
 	}
 	if (!End)
 	{
-		// A slow circle round you, watching rather than tracking; at the arena's edge he turns back once, a second time ends it.
+		// A slow circle around you, watching rather than tracking. At the arena's edge he turns back once; a second time ends it.
 		const FVector Centre = GetArenaCentre();
 		FVector Dir = CircleDirection(GetActorLocation(), P->GetActorLocation(), PostureSign);
 		if (LeavesArena(GetActorLocation(), Dir, PostureSpeed, 0.5f, Centre, ArenaRadius))
@@ -554,7 +552,7 @@ void ABossCharacter::TickPosture(float DeltaSeconds)
 			return;
 		}
 	}
-	// The rouse: the commitment pause itself (he turns at his full rate in it), then a decision.
+	// Snapping out of it uses his normal pause (he turns at full speed during it), then he decides.
 	PauseLength = PostureRouse;
 	States.Complete(EBossState::Neutral, FString::Printf(TEXT("aura ended: %s"), End), PauseLength + 1.f);
 }
@@ -605,7 +603,7 @@ bool ABossCharacter::BeginFinisher(const AActor* Who)
 		return false;
 	}
 	bFinisherTaken = true;
-	// He stands at the same moment wherever in the window it came (QA: a late one bought extra stagger time).
+	// He stands up at the same moment wherever in the window the finisher started, so a late one can't buy extra time.
 	Combatant->State.Poise.SetStaggerLength(FinisherStaggerLength);
 	States.SetTimeout(FinisherStaggerLength + 1.f);
 	UE_LOG(LogBossTest, Log, TEXT("Sevarog: FINISHER at %.2f s into the stagger"), Combatant->State.Poise.StaggerElapsed());
@@ -627,7 +625,7 @@ float ABossCharacter::GetFinisherGlow() const
 
 void ABossCharacter::Evaluate()
 {
-	// Decides once, then the chosen state runs until it ends. The placeholder brain until Step 6.
+	// Decides once, then the chosen state runs until it ends.
 	if (!bAIEnabled)
 	{
 		States.Request(EBossState::Paused, EBossPriority::Decision, TEXT("AI off"));
@@ -642,8 +640,8 @@ void ABossCharacter::Evaluate()
 	{
 		const FBossDecision D = Director.Decide(Perception(), Rng);
 		LastWhy = D.Why;
-		// A circle re-picked after a band change keeps its way round and its remaining time (QA: no fresh rolls on an
-		// edge); any other pick starts fresh.
+		// A circle picked again after a band change keeps its direction and remaining time, so standing on an edge can't
+		// reroll it. Any other pick starts fresh.
 		if (bKeepCircle && D.Move == EBossMove::Circle && CircleLeft > 0.1f)
 		{
 			MoveLength = CircleLeft;
@@ -663,7 +661,7 @@ void ABossCharacter::Evaluate()
 		case EBossMove::Attack:
 			if (D.bReadingBeat && ReadingClip)
 			{
-				// A real habit drove this pick: he shows he noticed, then plays it (TickReading).
+				// A habit drove this pick: he shows he noticed, then plays it (TickReading).
 				ReadAction = D.Action;
 				ReadWhy = D.Why;
 				ReadLength = ReadingLength;
@@ -751,13 +749,13 @@ void ABossCharacter::TickApproach(float DeltaSeconds)
 		States.Complete(EBossState::Evaluate, TEXT("approach ran out"));
 		return;
 	}
-	// Toward where you'll be (section 11: 0.45 s ahead, at most 3 m), never past the arena's edge; no lead while you
-	// dodge, so a dodge can't drag him (the player reports what may be led).
+	// He heads to where you'll be a moment from now, never past the arena's edge. No leading while you dodge, so a dodge
+	// can't drag him around.
 	const FVector Centre = GetArenaCentre();
 	FVector Aim = ClampToArena(InterceptPoint(P->GetActorLocation(), UCombatantComponent::LeadVelocityOf(P), 0.45f, 300.f), Centre, ArenaRadius);
 	const FVector Dir = (Aim - GetActorLocation()).GetSafeNormal2D();
 	FaceTarget(DeltaSeconds);
-	// Chasing a runner at pursuit speed; at Medium, with you holding back, a slow stalk; otherwise his glide.
+	// Chasing a runner fast; a slow stalk at mid range while you hold back; otherwise his normal glide.
 	const bool bStalk = Director.GetBand() == EBossBand::Medium && GetWorld()->GetTimeSeconds() - LastPlayerAttackTime > 2.0;
 	SteerAndGlide(Dir, Director.PursuitActive() ? PursuitSpeed : bStalk ? StalkSpeed : GlideSpeed, DeltaSeconds);
 	CheckProgress(DeltaSeconds, EBossMove::Approach);
@@ -781,7 +779,7 @@ void ABossCharacter::TickMovement(float DeltaSeconds)
 	FaceTarget(DeltaSeconds);
 	if (States.GetState() == EBossState::Circle)
 	{
-		// Round you; at the edge he flips once, and a second time ends it (section 10).
+		// Around you. At the edge he turns back once; a second time ends it.
 		FVector Dir = CircleDirection(Self, P->GetActorLocation(), CircleSign);
 		if (LeavesArena(Self, Dir, CircleSpeed, 0.5f, Centre, ArenaRadius))
 		{
@@ -816,7 +814,7 @@ void ABossCharacter::SteerAndGlide(const FVector& Dir, float Speed, float DeltaS
 
 bool ABossCharacter::CheckProgress(float DeltaSeconds, EBossMove Move)
 {
-	// A movement that covers under 0.3 m in 0.4 s (pinned at the wall, blocked by you) ends and sits out the next roll.
+	// A movement that barely gets anywhere (pinned at the wall, blocked by you) ends and sits out the next pick.
 	ProgressTime += DeltaSeconds;
 	if (ProgressTime < 0.4f)
 	{
@@ -888,7 +886,8 @@ void ABossCharacter::FlushSwing()
 	{
 		return;
 	}
-	// A whiff with no dodge or guard and the hammer short of you is his miss; a gap that grew while you walked away is spacing.
+	// A whiff where you didn't dodge or guard and the hammer fell short is his miss; a gap that grew because you walked
+	// away is your spacing.
 	UE_LOG(LogBossTest, Log, TEXT("Sevarog SWING %s / %s: %.0f cm at windup (you %+.0f cm/s), %.0f at active, hammer closest %.0f cm, %s%s%s"),
 		*Swing.Action, *Swing.Step, Swing.EdgeAtWindup, Swing.RadialSpeed, Swing.EdgeAtActive, Swing.ClosestGap < 1e8f ? Swing.ClosestGap : -1.f,
 		Swing.Outcome.IsEmpty() ? TEXT("WHIFF") : *Swing.Outcome, Swing.bDodged ? TEXT(", you dodged") : TEXT(""), Swing.bGuarded ? TEXT(", you guarded") : TEXT(""));
@@ -900,7 +899,7 @@ void ABossCharacter::TickAttack()
 	SampleSwing();
 	if (!Attacks->IsAttacking())
 	{
-		// The commitment pause (0.25 s), or the breather after every second action (the punish windows, Step 6).
+		// The short pause, or the longer breather after every second action.
 		PauseLength = Actions.Num() > 0 ? Director.PauseAfterAttack() : NeutralBeat;
 		CurrentMove = EBossMove::Wait;
 		if (Actions.Num() > 0 && PauseLength >= 0.5f && TryPosture())
@@ -910,7 +909,7 @@ void ABossCharacter::TickAttack()
 		States.Complete(EBossState::Neutral, PauseLength < 0.5f ? TEXT("pause") : TEXT("breather"), PauseLength + 1.f);
 		return;
 	}
-	// A cast can be broken only during its windup (spec section 9).
+	// A cast can only be broken during its windup.
 	if (bCastOpen && Attacks->GetSample().Phase >= EAttackPhase::Active)
 	{
 		Combatant->State.Cast.Close();
@@ -940,8 +939,8 @@ void ABossCharacter::FaceTarget(float DeltaSeconds)
 
 void ABossCharacter::PlayGlideClip(const FVector& Dir)
 {
-	// He hovers, so his jog clips are glide poses: pick the one matching his movement relative to his facing, with 10 degrees
-	// of hysteresis at the diagonals so he doesn't pop between strafe and forward near 45 (the AI engineer, 2026-11-25).
+	// He hovers, so his jog clips are glide poses: pick the one matching his movement compared to his facing. The angle
+	// has some slack at the diagonals so he doesn't pop between strafe and forward.
 	const float Angle = FMath::RadiansToDegrees(FMath::Atan2(FVector::DotProduct(Dir, GetActorRightVector()), FVector::DotProduct(Dir, GetActorForwardVector())));
 	auto InBand = [Angle](float Centre, float Half) { return FMath::Abs(FMath::FindDeltaAngleDegrees(Centre, Angle)) <= Half; };
 	const bool bKeep = (GlideClip == GlideForward && InBand(0.f, 55.f)) || (GlideClip == GlideRight && InBand(90.f, 55.f))
@@ -1073,7 +1072,7 @@ void ABossCharacter::OnStateChanged(EBossState From, EBossState To)
 		StunPhase = 0;
 		StaggerYaw = GetActorRotation().Yaw;
 		const float Length = FMath::Max(Poise.StaggerDuration, 0.1f);
-		// The five-run stagger measurement (the punish windows, Step 6): how long since the last one.
+		// Logs how long since his last stagger.
 		const double NowS = GetWorld()->GetTimeSeconds();
 		UE_LOG(LogBossTest, Log, TEXT("Sevarog: STAGGER %.1f s into the fight (%s)"), NowS - FightStartTime,
 			LastStaggerTime >= 0.0 ? *FString::Printf(TEXT("%.1f s since the last"), NowS - LastStaggerTime) : TEXT("the first"));
@@ -1090,7 +1089,7 @@ void ABossCharacter::OnStateChanged(EBossState From, EBossState To)
 	}
 	case EBossState::Dead:
 		Attacks->StopAttack(0.1f);
-		ClearCombat(); // rings and projectiles in flight die with him (spec section 12)
+		ClearCombat(); // rings and projectiles in flight die with him
 		StopGlide();
 		if (PlayClip(DeathClip, 1.f, 0.1f, 0.f))
 		{
@@ -1147,8 +1146,8 @@ void ABossCharacter::OnHitResolved(const FHitOutcome& Outcome, AActor* Attacker)
 	{
 		const double Now = GetWorld()->GetTimeSeconds();
 		PlayerHitTimes.RemoveAll([this, Now](double T) { return Now - T > PunishWindow; });
-		PlayerHitTimes.Add(Now); // Punishment Sweep's stand-in trigger (not a perfect guard's poise)
-		bPlayerLandedHit = true; // the analyzer's hit and run
+		PlayerHitTimes.Add(Now); // counts toward Punishment Sweep's trigger
+		bPlayerLandedHit = true; // for the analyzer's hit-and-run check
 		const EBossState Was = States.GetState();
 		if (Was != EBossState::Stagger && Was != EBossState::Dead && !Outcome.bKilled)
 		{
@@ -1160,7 +1159,7 @@ void ABossCharacter::OnHitResolved(const FHitOutcome& Outcome, AActor* Attacker)
 			FlinchStart = Now - HitFlinch::RiseTimeFor(Current, FlinchAmplitude, FlinchRise);
 			FlinchAxis = HitFlinch::AxisFor(GetMesh()->GetComponentTransform().InverseTransformVectorNoScale(Away));
 		}
-		// A hit ends his pause (never below its 0.25 s floor) or any movement (the punish windows and QA, Step 6).
+		// A hit ends his pause (never below its minimum) or any movement.
 		const EBossState S = States.GetState();
 		if (Actions.Num() > 0 && !Outcome.bKilled && Outcome.Poise == EPoiseOutcome::None)
 		{
@@ -1192,7 +1191,7 @@ void ABossCharacter::OnHitResolved(const FHitOutcome& Outcome, AActor* Attacker)
 		States.Request(EBossState::Dead, EBossPriority::Death, TEXT("killed"));
 		return;
 	}
-	// The stagger's timeout follows its length (data), plus the usual 1 s.
+	// The stagger's timeout is its own length plus a second.
 	const float StaggerTimeout = Combatant->State.Poise.StaggerDuration + 1.f;
 	if (Outcome.Poise == EPoiseOutcome::Stagger)
 	{
@@ -1204,7 +1203,7 @@ void ABossCharacter::OnHitResolved(const FHitOutcome& Outcome, AActor* Attacker)
 	}
 	else if (Outcome.bCastBroken && Attacks->GetSample().Phase < EAttackPhase::Active)
 	{
-		// Only before the release: the attack ticks first, so a hit landing the frame the grasp leaves can't break it.
+		// Only before the release: the attack ticks first, so a hit landing on the frame he lets go can't break it.
 		bCastOpen = false;
 		States.Request(EBossState::CastBroken, EBossPriority::Stagger, TEXT("cast broken"), CastBrokenTime + 1.f);
 	}
@@ -1282,8 +1281,8 @@ FBossPerception ABossCharacter::Perception() const
 
 bool ABossCharacter::CanContinuePlan() const
 {
-	// The next planned step goes ahead unless a stagger waits for the safe point; a combo's follow-up also needs to fit
-	// right now (rule 4: range and 90 deg, the player not down), checked once at its chain point.
+	// The next planned step goes ahead unless a stagger is waiting for the safe point. A combo's follow-up must also fit
+	// right now (in range, roughly in front, the player not down), checked once when it would start.
 	if (States.GetState() != EBossState::Attack || States.HasPendingSafePoint())
 	{
 		return false;
@@ -1320,7 +1319,7 @@ bool ABossCharacter::PunishReady() const
 
 void ABossCharacter::ObservePlayer(float Dt)
 {
-	// What he can see of you, each frame. The analyzer applies it a quarter second late; it never sees a button.
+	// What he can see of you, each frame. The analyzer uses it a moment late; it never sees a button press.
 	const APlayerCharacter* P = Cast<APlayerCharacter>(Player());
 	if (!P)
 	{
@@ -1348,8 +1347,8 @@ void ABossCharacter::ObservePlayer(float Dt)
 	LastPlayerStateTime = StateTime;
 	Analyzer.Observe(Obs);
 
-	// The heal response (section 11): the moment he sees a heal, a movement ends and the next decision answers it. His pause
-	// and his attacks run on: healing in a real opening stays safe.
+	// The heal answer: the moment he sees a heal, any movement ends and his next decision answers it.
+	// His pause and his attacks carry on, so healing in a real opening stays safe.
 	const bool bHealSeen = Analyzer.IsHealingSeen();
 	if (bHealSeen && !bHealWasSeen && bAIEnabled && Actions.Num() > 0
 		&& (S == EBossState::Approach || S == EBossState::Circle || S == EBossState::Reposition || S == EBossState::Turn))
@@ -1382,8 +1381,8 @@ void ABossCharacter::OnOwnSweep(const FHitOutcome& Outcome, AActor* Victim, uint
 		Swing.Outcome = Outcome.Result == EHitResult::Hit ? TEXT("hit") : Outcome.Result == EHitResult::Blocked ? TEXT("blocked")
 			: Outcome.Result == EHitResult::PerfectGuard ? TEXT("perfect guard") : Outcome.Result == EHitResult::Dodged ? TEXT("through your i-frames") : TEXT("other");
 	}
-	// The player's guard broke on the action's first step (the block that emptied the bar resolves inside this sweep,
-	// before the attack's end): he stops there instead of going on (Double Execution's hit 2 would land inside the break).
+	// Your guard broke on the action's first hit: he stops there instead of going on, so the second hit can't land
+	// while you're stunned.
 	const APlayerCharacter* P = Cast<APlayerCharacter>(Victim);
 	if (Outcome.Result != EHitResult::Blocked || !P || P->GetActions().GetState() != EPlayerState::GuardBroken || StepIndex != 0 || Plan.Num() < 2
 		|| !Actions.IsValidIndex(CurrentAction) || !Actions[CurrentAction].GuardBreakRecovery)
@@ -1402,15 +1401,15 @@ bool ABossCharacter::StartAction(int32 Index, const FString& Reason, EBossPriori
 {
 	if (!Actions.IsValidIndex(Index) || Actions[Index].Variants.Num() == 0 || !FBossStateMachine::IsLegal(States.GetState(), EBossState::Attack))
 	{
-		return false; // checked before any roll, so a rejected request (key 3 mid-attack) can't disturb the running action
+		return false; // checked before any roll, so a rejected request can't disturb the running action
 	}
-	// Flatten the action and, for a combo, each follow-up: every action rolls its variant now (section 5: Double
-	// Execution's branch at commit), and its last step carries that variant's hold variation.
+	// Lay out the action and, for a combo, each follow-up. Every action picks its version now, and its last step gets
+	// that version's random hold.
 	TArray<FPlannedStep> NewPlan;
 	auto AddAction = [this, &NewPlan](int32 ActionIndex, float ChainIntoRecovery, int32 Forced, UAttackDefinition* Own = nullptr) -> int32
 	{
 		const FBossAction& A = Actions[ActionIndex];
-		// A branch that answers one of your habits is likelier (Double Execution's delayed branch against a dodger).
+		// A version that answers one of your habits is more likely.
 		auto Chance = [this](const FBossActionVariant& V) { return FMath::Max(0.f, V.Chance) * HabitScale(V.Counters.Mask(), Analyzer.GetSnapshot(), FHabitCaps()); };
 		float Total = 0.f;
 		for (const FBossActionVariant& V : A.Variants)
@@ -1430,13 +1429,13 @@ bool ABossCharacter::StartAction(int32 Index, const FString& Reason, EBossPriori
 		}
 		if (A.Variants.IsValidIndex(Forced))
 		{
-			Pick = Forced; // tests and debugging (the roll still advanced, so the seeded stream doesn't shift)
+			Pick = Forced; // tests and debugging (the roll still ran, so later rolls don't shift)
 		}
 		const FBossActionVariant& V = A.Variants[Pick];
 		const float Hold = V.HoldExtraMax > V.HoldExtraMin ? Rng.FRandRange(V.HoldExtraMin, V.HoldExtraMax) : V.HoldExtraMin;
 		if (Own)
 		{
-			// A combo's own version of the action replaces its variants (the rolls above still ran, so the stream doesn't shift).
+			// A combo's own version of the action replaces the usual pick (the rolls above still ran, so later rolls don't shift).
 			FPlannedStep& Step = NewPlan.AddDefaulted_GetRef();
 			Step.Attack = Own;
 			Step.Action = ActionIndex;
@@ -1458,7 +1457,7 @@ bool ABossCharacter::StartAction(int32 Index, const FString& Reason, EBossPriori
 	const int32 Picked = AddAction(Index, -1.f, ForcedVariant);
 	if (bRollCombo)
 	{
-		// After the variant: a branch that ends the action alone (Double Execution's stop) takes no combo.
+		// After picking the version: a version that ends the action alone gets no combo.
 		Combo = Actions[Index].Variants[Picked].bEndsAlone ? -1 : Director.RollCombo(Index, Rng);
 	}
 	if (Combos.IsValidIndex(Combo))
@@ -1569,7 +1568,7 @@ ACharacter* ABossCharacter::Player() const
 
 bool ABossCharacter::PlayerDown() const
 {
-	// He doesn't commit to an attack while you're knocked down or dead (spec section 10).
+	// He doesn't commit to an attack while you're knocked down or dead.
 	if (const APlayerCharacter* P = Cast<APlayerCharacter>(Player()))
 	{
 		const EPlayerState S = P->GetActions().GetState();

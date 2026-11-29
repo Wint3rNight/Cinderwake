@@ -30,9 +30,8 @@ namespace
 		return T.HoldEase > 0.f ? FMath::Min(T.HoldEase, T.Hold) : T.Hold;
 	}
 
-	// With an eased hold, the pose keeps drifting into the hold, slowing to a stop at ClipHoldAt
-	// (an ease-out: speed falls linearly to 0). The drift is sized so the pose enters the hold at the
-	// raise's own speed, so there's no visible stop: Drift = Rate * Ease / 2, Rate = (ActiveStart - Drift) / Moving.
+	// With an eased hold, the pose keeps drifting into the hold and slows to a stop at ClipHoldAt. The drift is sized
+	// so the pose enters the hold at the raise's own speed, so there's no visible stop.
 	// Markers here are already relative to the windup's start.
 	float HoldDrift(const FAttackTiming& T)
 	{
@@ -81,8 +80,8 @@ namespace
 	// Markers relative to the windup's start (FromExtendedStart).
 	FWindupShape WindupShape(const FAttackTiming& T)
 	{
-		// The windup moves through clip 0 -> ClipActiveStart at one constant rate over (Windup - Hold),
-		// pausing at ClipHoldAt for Hold seconds along the way (or creeping on to ClipHoldTo).
+		// The windup moves from clip 0 to ClipActiveStart at one steady rate, pausing at ClipHoldAt for the hold (or
+		// slowly moving on to ClipHoldTo).
 		FWindupShape W;
 		W.Moving = FMath::Max(0.f, T.Windup - T.Hold);
 		W.Drift = HoldDrift(T);
@@ -208,8 +207,7 @@ void AddHoldTime(FAttackTiming& T, float Extra)
 {
 	if (T.Hold <= 0.f)
 	{
-		// No hold to lengthen: the whole windup stretches a little (Double Execution's fast band, 0.55-0.60 s), never a
-		// freeze mid-motion.
+		// No hold to lengthen: the whole windup stretches a little instead, so nothing freezes mid-motion.
 		const float Stretched = FMath::Max(Extra, -0.5f * T.Windup);
 		T.Windup += Stretched;
 		if (T.ChainFrom >= 0.f)
@@ -277,8 +275,8 @@ FBranchStep StepToBranch(float Elapsed, float Step, float BranchAt, bool bResolv
 TArray<FString> ValidateBranch(const FAttackTiming& Mine, const FAttackTiming& Variant, bool bSameClip, float BranchAt)
 {
 	TArray<FString> Out;
-	// A variant on another clip restarts its own timeline at the branch with a crossfade (Step 4d), so no pose has
-	// to match. On the same clip it carries on seamlessly, so the poses must agree.
+	// A version on another clip starts its own timeline at the branch with a crossfade, so no pose has to match.
+	// On the same clip it carries straight on, so the poses must agree.
 	if (bSameClip && FMath::Abs(EvaluateAttack(Mine, BranchAt).ClipTime - EvaluateAttack(Variant, BranchAt).ClipTime) > 0.005f)
 	{
 		Out.Add(TEXT("Error: the pose at the branch differs between the attack and its variant."));

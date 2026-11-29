@@ -1,4 +1,4 @@
-// The feel pass after Step 7: the flinch on Sevarog when your hit lands.
+// The flinch on Sevarog when your hit lands.
 #include "Misc/AutomationTest.h"
 #include "Boss/HitFlinch.h"
 

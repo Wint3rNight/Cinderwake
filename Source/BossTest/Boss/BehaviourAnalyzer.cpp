@@ -65,7 +65,7 @@ void FBehaviourAnalyzer::Apply(const FPlayerObservation& Obs)
 	const float Tau = FMath::Max(Tuning.TimeConstant, 0.1f);
 	const float Keep = FMath::Exp(-FMath::Max(Obs.Dt, 0.f) / Tau);
 
-	// Events become rates that decay with the time constant: each adds 1/tau, so a rate is "events per second lately".
+	// Each event bumps its rate up and every rate fades over time, so a rate means "how often lately".
 	DodgeRate *= Keep;
 	AttackRate *= Keep;
 	HealRate *= Keep;
@@ -79,7 +79,7 @@ void FBehaviourAnalyzer::Apply(const FPlayerObservation& Obs)
 	}
 	bHealSeen = Obs.bHealing;
 
-	// Hit and run: the latest landed hit arms it; a big enough retreat soon after counts once.
+	// Hit and run: after you land a hit, backing off far enough soon after counts once.
 	if (Obs.bLandedHit)
 	{
 		bHitRunArmed = true;
@@ -100,7 +100,7 @@ void FBehaviourAnalyzer::Apply(const FPlayerObservation& Obs)
 		}
 	}
 
-	// Shares of time: the same average applied to "is it happening right now".
+	// How much of the time something is happening, averaged the same way.
 	const float Speed = Obs.PlayerVelocity.Size();
 	const bool bAway = Obs.EdgeCm > Tuning.FarFrom && Speed > Tuning.RunSpeed;
 	const float Distance = Obs.ToPlayer.Size();

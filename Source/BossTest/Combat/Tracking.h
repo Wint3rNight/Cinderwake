@@ -1,5 +1,5 @@
-// Attack tracking (spec section 5): the attacker turns toward the target at the attack's rate until a
-// set time before the active window, then commits.
+// Attack tracking: the attacker turns toward the target at the attack's rate until a set time before the hit
+// window, then commits.
 #pragma once
 
 #include "CoreMinimal.h"

@@ -1,5 +1,5 @@
-// Lock-on (spec section 13): which target can be locked, when the lock breaks, and a smoothed aim
-// point for the camera. The rules are plain functions so they're unit tested.
+// Lock-on: which target can be locked, when the lock breaks, and a smoothed aim point for the camera.
+// The rules are plain functions so they're unit tested.
 #pragma once
 
 #include "CoreMinimal.h"

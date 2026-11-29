@@ -1,5 +1,4 @@
-// Step 4's placeholder brain, kept only as the fallback when he has no actions (Executioner's Swing alone). His real
-// decisions come from FBossDirector (Step 6). Plain C++, so it's unit tested.
+// A very simple fallback brain, only used when the boss has no moves set up. His real decisions come from FBossDirector.
 #pragma once
 
 #include "CoreMinimal.h"

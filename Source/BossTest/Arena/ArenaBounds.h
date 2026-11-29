@@ -1,7 +1,6 @@
-// Step 6b: the arena as gameplay sees it (spec section 14). A ring of invisible boxes at WallRadius stops both fighters and a
-// ragdoll, never the camera or a line of sight, and its centre and AIRadius are where the boss's movement stays (the wall at
-// 14 m, movement targets clamped to 13 m). The look is separate: Docs/tools/build_arena.py places Paragon pieces around it,
-// all without collision, so only our floor and this wall can catch anyone.
+// The arena's invisible wall: a ring of boxes that stops both fighters and ragdolls, but not the camera or attacks.
+// It also marks where the boss is allowed to move. The visible arena pieces have no collision, so only the floor
+// and this wall stop anyone.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -19,8 +18,7 @@ namespace ArenaRing
 		FVector Extent = FVector::ZeroVector; // half sizes: X across the wall, Y along it, Z up
 	};
 
-	// The Index-th of Count flat boxes making a closed ring: inner faces at InnerRadius, each long enough that neighbours meet
-	// even at the outer face, plus Overlap cm at both ends so no capsule finds a seam.
+	// One box of the ring. Neighbouring boxes overlap a little at the ends so there's no gap to slip through.
 	BOSSTEST_API FSegment Segment(int32 Index, int32 Count, float InnerRadius, float Thickness, float Height, float Overlap = 10.f);
 }
 
@@ -34,21 +32,21 @@ public:
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
 
-	UPROPERTY(EditAnywhere, Category = "Arena", meta = (ToolTip = "cm from the centre to the wall's inner face (section 14: 14 m)"))
+	UPROPERTY(EditAnywhere, Category = "Arena", meta = (ToolTip = "How far the wall is from the centre (cm)"))
 	float WallRadius = 1400.f;
 
-	UPROPERTY(EditAnywhere, Category = "Arena", meta = (ToolTip = "cm from the centre: the boss's movement targets stay inside (section 14: 13 m)"))
+	UPROPERTY(EditAnywhere, Category = "Arena", meta = (ToolTip = "How far from the centre the boss is allowed to move (cm)"))
 	float AIRadius = 1300.f;
 
-	UPROPERTY(EditAnywhere, Category = "Arena", meta = (ToolTip = "cm; tall enough that no leap or knock clears it"))
+	UPROPERTY(EditAnywhere, Category = "Arena", meta = (ToolTip = "Tall enough that no jump or knockback gets over it (cm)"))
 	float WallHeight = 1200.f;
 
-	UPROPERTY(EditAnywhere, Category = "Arena", meta = (ToolTip = "cm"))
+	UPROPERTY(EditAnywhere, Category = "Arena", meta = (ToolTip = "How thick each wall box is (cm)"))
 	float WallThickness = 100.f;
 
 	static constexpr int32 SegmentCount = 48;
 
-	// The floor-level centre of the arena (the actor sits on the floor).
+	// The centre of the arena, on the floor.
 	FVector GetCentre() const { return GetActorLocation(); }
 
 	// The arena in this world, if one is placed.

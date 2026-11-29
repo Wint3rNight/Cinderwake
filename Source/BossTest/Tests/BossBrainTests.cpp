@@ -1,4 +1,4 @@
-// Step 4's placeholder brain, still his fallback when he has no actions (the director's tests: BossDirectorTests.cpp).
+// The simple fallback brain, used when he has no actions (the director's tests are in BossDirectorTests.cpp).
 #include "Misc/AutomationTest.h"
 #include "Boss/BossBrain.h"
 

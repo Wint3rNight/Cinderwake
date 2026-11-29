@@ -1,5 +1,5 @@
-// Anything that can be hit: owns its combat state, ticks it on the actor's own clock,
-// resolves incoming hits through the single pipeline and announces the outcome (Step 2).
+// Anything that can be hit: owns its combat state, ticks it on the owner's clock, sends incoming hits through the
+// one shared hit pipeline and announces the result.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -39,23 +39,21 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Combatant|Poise")
 	float StaggerImmunity = 8.f;
 
-	UPROPERTY(EditAnywhere, Category = "Combatant|Death", meta = (ToolTip = "Swapped in for the death ragdoll when the mesh's own physics asset isn't a full ragdoll (Sevarog's Paragon one is four bounds bodies). Empty: use the mesh's"))
+	UPROPERTY(EditAnywhere, Category = "Combatant|Death", meta = (ToolTip = "Used for the death ragdoll when the mesh's own physics asset isn't a full ragdoll. Empty: use the mesh's"))
 	TObjectPtr<class UPhysicsAsset> RagdollPhysicsAsset;
 
 	// Fills in the target key, resolves the hit and broadcasts the outcome.
 	FHitOutcome ReceiveHit(FCombatHitContext Hit, FHitRegistry& Registry, AActor* Attacker);
 
-	// Where attackers may aim ahead of this fighter (the Advance's dash, Soul Mark, his approach): the owner reports its
-	// velocity only while it moves freely, zero while dodging, attacking or reacting. Owners that don't report it fall
-	// back to the velocity, zero under root motion.
+	// How fast attackers may aim ahead of this fighter. The owner sets it only while moving freely, and to zero while
+	// dodging, attacking or reacting. Owners that don't set it use their velocity, zero under root motion.
 	FVector LeadVelocity = FVector::ZeroVector;
 	bool bReportsLeadVelocity = false;
 	static FVector LeadVelocityOf(const AActor* Target);
-	// Freezes the owner for Duration (real time). With a tremble, its mesh shakes TrembleCm along TrembleDir (world space), decaying.
+	// Freezes the owner for Duration (real time). With a tremble, the mesh shakes TrembleCm along TrembleDir, fading out.
 	void StartHitStop(float Duration, const FVector& TrembleDir = FVector::ZeroVector, float TrembleCm = 0.f);
 	void ResetCombatant();       // also undoes a ragdoll (the mesh goes back on the capsule)
-	// The death clips end mid-fall (the original game handed over to physics), so after Seconds the mesh
-	// becomes a ragdoll and drops the rest of the way.
+	// The death clips end mid-fall, so after Seconds the mesh turns into a ragdoll and drops the rest of the way.
 	void RagdollAfter(float Seconds);
 	bool IsRagdoll() const { return bRagdoll; }
 

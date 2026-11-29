@@ -1,5 +1,5 @@
-// Step 4d: Feng Mao's attack assets as built. The rule tests fake the chain flag, so this checks the real
-// chain points: each comes after its own hit window, and chaining never frees you earlier than finishing.
+// Feng Mao's attack assets as built. The rule tests fake the chain flag, so this checks the real chain points:
+// each comes after its own hit window, and chaining never frees you earlier than finishing.
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
@@ -26,8 +26,8 @@ namespace
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataChainPoints, "BossTest.Data.ChainPoints", AttackDataTestFlags)
 bool FAttackDataChainPoints::RunTest(const FString& Parameters)
 {
-	// Each attack, the light that follows it in its line, its chain point, and the heavy that follows it (Step 4e:
-	// heavy 2 after heavy 1, the charged heavy and the slam; heavy 1 after everything else).
+	// Each attack, the light that follows it in its line, its chain point, and the heavy that follows it (heavy 2 after
+	// heavy 1, the charged heavy and the slam; heavy 1 after everything else).
 	struct FEdge { const TCHAR* Attack; const TCHAR* NextLight; const TCHAR* ChainFrom; const TCHAR* NextHeavy = TEXT("DA_Heavy"); };
 	const FEdge Edges[] = {
 		{ TEXT("DA_Light1"), TEXT("DA_Light2"), TEXT("0.38") },
@@ -66,8 +66,8 @@ bool FAttackDataChainPoints::RunTest(const FString& Parameters)
 	}
 
 	// Every player attack has its clip, on Feng Mao's skeleton, and its markers fit the clip. Borrowed clips live in the
-	// git-ignored /Game/Retargeted (Scripts/build_borrowed_clips.py); without them this fails by name. (A blend-in
-	// longer than the windup is allowed: Light 2 has always started mid-blend, and the sweep follows the real pose.)
+	// git-ignored /Game/Retargeted (Scripts/build_borrowed_clips.py); without them this fails by name. (A blend-in longer
+	// than the windup is allowed: the sweep follows the real pose.)
 	const UAttackDefinition* Reference = LoadAttack(TEXT("DA_Light1"));
 	const USkeleton* Skeleton = Reference && Reference->Clip ? Reference->Clip->GetSkeleton() : nullptr;
 	for (const TCHAR* Name : { TEXT("DA_Light1"), TEXT("DA_Light2"), TEXT("DA_Light3"), TEXT("DA_Light4"), TEXT("DA_Heavy"), TEXT("DA_Heavy2"),
@@ -84,9 +84,8 @@ bool FAttackDataChainPoints::RunTest(const FString& Parameters)
 	}
 	const UAttackDefinition* Heavy2 = LoadAttack(TEXT("DA_Heavy2"));
 	TestTrue(TEXT("DA_Heavy2 has no branch (it never charges)"), Heavy2 && Heavy2->BranchAt < 0.f && !Heavy2->BranchVariant);
-	// The finishing blow (the council's run, 2026-11-24): Kwang's crash from its crouch, strike 0.40 s, free 1.40; 250 damage,
-	// no poise, no stamina, a 0.20 s hit-stop; a guaranteed hit on him with no lunge, no chain point. It keeps Kwang's clip
-	// (its blade is tuned to cross his slumped chest) now that the charged heavy is Aurora's slice (feel round 1).
+	// The finishing blow: Kwang's crash from its crouch, a guaranteed hit on him with no lunge, no chain point, no poise
+	// and no stamina. Its blade is tuned to cross his slumped chest.
 	const UAttackDefinition* Riposte = LoadAttack(TEXT("DA_Riposte"));
 	const UAttackDefinition* ChargedClip = LoadAttack(TEXT("DA_ChargedHeavy"));
 	if (TestNotNull(TEXT("DA_Riposte exists"), Riposte) && ChargedClip)
@@ -115,8 +114,8 @@ bool FAttackDataChainPoints::RunTest(const FString& Parameters)
 		TestEqual(TEXT("charged heavy: free 1.90 s after the press"), At + C.Total(), 1.90f, 0.005f);
 		TestTrue(TEXT("charged heavy: the chain point after its hit and before free"), C.ChainFrom > C.Windup + C.Active && C.ChainFrom < C.Total());
 		TestTrue(TEXT("charged heavy: chaining into Light 1 never frees you earlier"), C.ChainFrom + Light1->GetTiming().Total() > C.Total());
-		// After the 4e play: the switch and the gather looked weird. The heavy barely moves before the decision, so a
-		// charge has no thrust to switch away from, and the gather creeps instead of freezing on a pose.
+		// The heavy barely moves before the charge decision, so a charge has no thrust to switch away from, and the gather
+		// creeps instead of freezing on a pose.
 		const FAttackTiming H = Heavy->GetTiming();
 		TestTrue(TEXT("heavy: still creeping in its hold at the branch"), EvaluateAttack(H, At - 0.01f).Phase == EAttackPhase::Hold);
 		TestTrue(FString::Printf(TEXT("heavy: at most 0.05 s into its clip at the branch (%.3f)"), EvaluateAttack(H, At).ClipTime), EvaluateAttack(H, At).ClipTime <= 0.05f);
@@ -129,9 +128,9 @@ bool FAttackDataChainPoints::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataBossAttacks, "BossTest.Data.BossAttacks", AttackDataTestFlags)
 bool FAttackDataBossAttacks::RunTest(const FString& Parameters)
 {
-	// Step 5: his attacks as built. Clips on his skeleton with markers inside them, timings valid with no slow-motion
-	// warnings, sockets that exist (a misspelt one sweeps his feet), full armour while every blockable swing is active
-	// (so a perfect guard's poise can't flinch him out of it), and section 5's numbers.
+	// His attacks as built: clips on his skeleton with markers inside them, valid timings with no slow-motion warnings,
+	// sockets that exist (a misspelt one sweeps his feet), full armour while every blockable swing is active (so a perfect
+	// guard's poise can't flinch him out of it), and the designed numbers.
 	auto Load = [](const TCHAR* Name)
 	{
 		return LoadObject<UAttackDefinition>(nullptr, *FString::Printf(TEXT("/Game/BossTest/Attacks/Boss/%s.%s"), Name, Name));
@@ -197,14 +196,14 @@ bool FAttackDataBossAttacks::RunTest(const FString& Parameters)
 	const UAttackDefinition* Mark = Load(TEXT("DA_SoulMark"));
 	TestTrue(TEXT("Soul Mark: a 30-damage soul projectile at 14 m/s, no sweep"), Mark && Mark->Delivery == EAttackDelivery::Projectile
 		&& Mark->DeliveryDamage == 30.f && Mark->DeliverySpeed == 1400.f && Mark->bDeliverySoulFragment && Mark->SocketStart.IsNone());
-	// QA (2026-11-25): from 12 m a grasp chasing a sprinter meets them about 23 m out, and a sideways sprinter needs up to 6 m of lead.
+	// A grasp chasing a sprinter from far away meets them much further out, and a sideways sprinter needs a big lead.
 	TestTrue(TEXT("Soul Mark: 12 m, reaching 23 m or more, leading up to 6 m"), Mark && Mark->Range == 1200.f && Mark->DeliveryReach >= 2300.f
 		&& Mark->DeliveryLeadMax == 600.f);
 	const UAttackDefinition* Dash = Load(TEXT("DA_AdvanceDash"));
 	TestTrue(TEXT("the Advance's dash: no sweep, aims at an interception point"), Dash && Dash->SocketStart.IsNone() && Dash->LungeAim == ELungeAim::Intercept);
 
-	// The 0.70 s rule (spec section 5): Double Execution's second active window starts at least 0.70 s after the first,
-	// at both ends of both bands.
+	// Double Execution's second hit window starts long enough after the first to dodge both, at both ends of both
+	// timing bands.
 	const UAttackDefinition* Hit1 = Load(TEXT("DA_DoubleExecution1"));
 	const UAttackDefinition* Fast = Load(TEXT("DA_DoubleExecution2Fast"));
 	const UAttackDefinition* Late = Load(TEXT("DA_DoubleExecution2Delayed"));
@@ -217,16 +216,16 @@ bool FAttackDataBossAttacks::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("delayed band, earliest: %.2f s apart"), Gap(Late, 0.f)), Gap(Late, 0.f) >= 0.70f);
 		TestTrue(TEXT("delayed band: 0.95-1.15 s windup"), FMath::IsNearlyEqual(Late->GetTiming().Windup, 0.95f, 0.001f));
 	}
-	// Double Execution plays the mirror image of his own clips (the council's run, 2026-11-24): a silhouette no other
-	// attack of his shares. Every clip of all five steps is a mirrored one, and the guard-break recovery keeps hit 1's
-	// clip and timing so he can swap to it mid-swing.
+	// Double Execution plays the mirror image of his own clips, a silhouette no other attack of his shares. Every clip of
+	// all five steps is a mirrored one, and the guard-break recovery keeps hit 1's clip and timing so he can swap to it
+	// mid-swing.
 	const UAttackDefinition* Stop = Load(TEXT("DA_DoubleExecutionStop"));
 	const UAttackDefinition* Break = Load(TEXT("DA_DoubleExecutionBreak"));
 	const UAttackDefinition* Hit1Late = Load(TEXT("DA_DoubleExecution1Delayed"));
 	if (Hit1 && Fast && Late && Stop && Break && Hit1Late)
 	{
-		// The delayed branch's tell (2026-11-25): its first hit is hit 1 with embers from the raise, so the guard-break swap
-		// (same clip and timing) still works on either branch.
+		// The delayed branch's tell: its first hit is hit 1 with embers from the raise, so the guard-break swap (same clip
+		// and timing) still works on either branch.
 		TestTrue(TEXT("the delayed branch's hit 1: hit 1's clip and timing, plus embers"), Hit1Late->Clip == Hit1->Clip
 			&& FMath::IsNearlyEqual(Hit1Late->GetTiming().Windup, Hit1->GetTiming().Windup) && Hit1Late->Cues.Num() > 0 && Hit1->Cues.Num() == 0);
 		auto Mirrored = [](const UAnimSequenceBase* C) { return C == nullptr || C->GetPathName().StartsWith(TEXT("/Game/Retargeted/Sevarog/")); };
@@ -275,9 +274,9 @@ namespace
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataBossCombos, "BossTest.Data.BossCombos", AttackDataTestFlags)
 bool FAttackDataBossCombos::RunTest(const FString& Parameters)
 {
-	// Step 6: section 5's combos as built, and the punish-window rules (DECISIONS.md): every follow-up active at least
-	// 1.40 s after the opener's active start (one dodge light is always safe), Combo F's swing 0.70 s after the grasp
-	// arrives at its range, chain points inside the recovery, and every follow-up able to track 90 deg (validated there).
+	// His combos as built, and the punish-window rules (DECISIONS.md): every follow-up hits late enough after the opener
+	// that one dodge light is always safe, Combo F's swing leaves time after the grasp, chain points sit inside the
+	// recovery, and every follow-up can turn far enough to reach you.
 	const ABossCharacter* Boss = BossDefaults();
 	if (!TestNotNull(TEXT("BP_Sevarog"), Boss))
 	{
@@ -333,7 +332,7 @@ bool FAttackDataBossCombos::RunTest(const FString& Parameters)
 			PrevOwn = Own;
 		}
 	}
-	// Combo E's own sweep starts at the exact clip join: the swing's recovery at Swing 1's 1.50, Swing 2 from its start, no blend.
+	// Combo E's own sweep starts at the exact clip join, with no blend.
 	const FBossCombo* ComboE = Boss->Combos.FindByPredicate([](const FBossCombo& X) { return X.Name == FName(TEXT("E")); });
 	const FBossAction* Swing = FindAction(Boss, TEXT("ExecutionersSwing"));
 	if (ComboE && Swing && ComboE->FollowUps.Num() > 0 && TestNotNull(TEXT("E: its own sweep"), ComboE->FollowUps[0].Attack.Get()))
@@ -347,8 +346,8 @@ bool FAttackDataBossCombos::RunTest(const FString& Parameters)
 		TestTrue(TEXT("E: Reverse Sweep's own clip and damage, from its start, no blend"), Sweep->Clip == Plain->Clip && Sweep->Damage == Plain->Damage
 			&& Sweep->ClipStartAt == 0.f && Sweep->BlendIn == 0.f && S1->Clip && S1->Clip->GetName() == TEXT("Swing1_Slow"));
 	}
-	// Combo F: the Advance's swing at least 0.70 s after the grasp lands from its farthest (the dodge lock plus a reaction): its
-	// 12 m range edge to edge plus your capsule (QA, 2026-11-25: the 12 m grasp moved F's chain point from 0.52 to 0.54).
+	// Combo F: the Advance's swing comes long enough after the grasp lands from its farthest (the dodge lock plus a
+	// reaction), measured at its full range plus your capsule.
 	const FBossAction* Mark = FindAction(Boss, TEXT("SoulMark"));
 	const FBossAction* Advance = FindAction(Boss, TEXT("ExecutionersAdvance"));
 	const FBossCombo* F = Boss->Combos.FindByPredicate([](const FBossCombo& X) { return X.Name == FName(TEXT("F")); });
@@ -360,7 +359,7 @@ bool FAttackDataBossCombos::RunTest(const FString& Parameters)
 		const float Strike = T.Windup + T.Active + F->FollowUps[0].ChainIntoRecovery + ActiveStartOf(*Advance, 0.f);
 		TestTrue(FString::Printf(TEXT("F: the swing %.2f s after the grasp arrives (at least 0.70)"), Strike - Arrival), Strike - Arrival >= 0.70f - 0.001f);
 	}
-	// Delayed Execution keeps its +-0.10 s as a follow-up (B and D), carried per step.
+	// Delayed Execution keeps its timing variation as a follow-up (B and D), carried per step.
 	const FBossAction* Delayed = FindAction(Boss, TEXT("DelayedExecution"));
 	TestTrue(TEXT("Delayed Execution varies +-0.10 s"), Delayed && FMath::IsNearlyEqual(Delayed->Variants[0].HoldExtraMin, -0.10f) && FMath::IsNearlyEqual(Delayed->Variants[0].HoldExtraMax, 0.10f));
 	return true;
@@ -369,17 +368,16 @@ bool FAttackDataBossCombos::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataPunishLadder, "BossTest.Data.PunishLadder", AttackDataTestFlags)
 bool FAttackDataPunishLadder::RunTest(const FString& Parameters)
 {
-	// The council's ladder (DECISIONS.md, the punish windows): after a clean dodge (t = 0 at his active start), each
-	// opening's listed answer frees you at least 0.20 s before his fastest next attack can land: his active window and
-	// recovery, the 0.25 s pause floor (a hit can't cut it shorter), then Reverse Sweep's 0.72 s windup. The answers'
-	// free times are the council's, composed from the player's attacks.
+	// The punish ladder (DECISIONS.md): after a clean dodge (t = 0 at his active start), each opening's listed answer
+	// frees you a little before his fastest next attack can land: his hit window and recovery, the shortest pause, then
+	// Reverse Sweep's windup.
 	const ABossCharacter* Boss = BossDefaults();
 	if (!TestNotNull(TEXT("BP_Sevarog"), Boss))
 	{
 		return false;
 	}
-	// The answers' free times, composed from the player's attack data (QA, 2026-11-25: typed-in times couldn't notice a change
-	// like Light 2's draw). A dodge attack comes out at the dodge-attack point; each chain starts the next at its chain point.
+	// The answers' free times, built from the player's attack data so a change to an attack shows up here.
+	// A dodge attack comes out at the dodge-attack point; each chain starts the next at its chain point.
 	const float DodgeAttack = FPlayerTuning().DodgeAttackFrom;
 	auto Def = [](const TCHAR* Name) { return LoadAttack(Name); };
 	const UAttackDefinition* DL1 = Def(TEXT("DA_DodgeLight1"));

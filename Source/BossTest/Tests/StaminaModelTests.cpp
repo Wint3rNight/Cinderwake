@@ -1,4 +1,4 @@
-// Step 1, Task 1: stamina rules (spec section 4).
+// Stamina rules.
 #include "Misc/AutomationTest.h"
 #include "Combat/StaminaModel.h"
 
@@ -170,7 +170,7 @@ bool FStaminaDrainBlocksRegen::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaminaRestartRegenDelay, "BossTest.Combat.Stamina.RestartRegenDelay", StaminaTestFlags)
 bool FStaminaRestartRegenDelay::RunTest(const FString& Parameters)
 {
-	// Step 4c: a perfect guard that overdraws restarts the wait at its own length (0.75 s), not the exhausted 1.2 s.
+	// A perfect guard that overdraws restarts the wait at its own length, not the longer exhausted one.
 	FStaminaModel S;
 	S.Spend(200.f);
 	S.RestartRegenDelay(0.75f);

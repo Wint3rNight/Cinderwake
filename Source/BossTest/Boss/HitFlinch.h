@@ -1,27 +1,25 @@
-// The flinch on Sevarog when your hit lands (the feel pass after Step 7, 2026-11-29: "landing hits on him feels like hitting
-// air"). His armour means he keeps swinging, so the reaction is procedural: his upper spine tilts away from the hit and
-// springs back, on top of whatever clip is playing. Plain maths, so it's unit tested; UBossAnimInstance applies it.
+// The small flinch Sevarog makes when your hit lands. His armour means he doesn't stop swinging, so instead his
+// upper body tilts away from the hit and springs back, on top of whatever animation is playing.
 #pragma once
 
 #include "CoreMinimal.h"
 
 namespace HitFlinch
 {
-	// The tilt in degrees T seconds after a hit of Amplitude: up over Rise (eased out), back down over Fall (eased), then 0.
+	// How far he's tilted T seconds after a hit: up quickly over Rise, back down over Fall, then nothing.
 	BOSSTEST_API float Envelope(float T, float Amplitude, float Rise, float Fall);
 
-	// How far into the rise a flinch already at Current degrees is, for a new one of Amplitude to carry on from without a pop.
+	// Lets a new hit carry on from the current tilt instead of snapping back to zero.
 	BOSSTEST_API float RiseTimeFor(float Current, float Amplitude, float Rise);
 
-	// The axis (component space) that tilts the top of the spine along HitDir: Up x HitDir. Zero for a vertical hit.
+	// The axis to tilt around so the chest leans the way the hit was going. Zero for a hit straight up or down.
 	BOSSTEST_API FVector AxisFor(const FVector& HitDirComponent);
 
-	// Tilts the chain root, pelvis, spine_01, spine_02, spine_03 (local transforms) by AngleDeg about Axis (component space):
-	// LowerShare of it at spine_02, the rest at spine_03, so the bend spreads over the chest. Lower bones are untouched.
+	// Tilts the upper spine by AngleDeg around Axis. Chain is root, pelvis, spine_01, spine_02, spine_03.
+	// LowerShare of the tilt goes to spine_02 and the rest to spine_03, so the bend spreads over the chest.
 	BOSSTEST_API void Apply(FTransform (&Chain)[5], const FVector& AxisComponent, float AngleDeg, float LowerShare = 0.4f);
 
-	// The strain while he holds a swing up (2026-11-29: "for a very brief moment looks like he has frozen"): a lean back that
-	// builds to LeanMax over LeanTime, plus a small tremble of +-Tremble degrees, faded in over the first 0.15 s. T is seconds
-	// into the hold. Visual only: the hold's timing and the swing's hit window don't change.
+	// The strain while he holds a swing up: he leans back a little over LeanTime and trembles slightly.
+	// T is seconds into the hold. It's only visual; the swing's timing doesn't change.
 	BOSSTEST_API float HoldStrain(float T, float LeanMax, float LeanTime, float Tremble);
 }
