@@ -1,4 +1,4 @@
-// Runs an attacker's rings and projectiles on his own clock, so hit-stop pauses them too. Each hit goes through the
+// Runs an attacker's rings, projectiles and souls on his own clock, so hit-stop pauses them too. Each hit goes through the
 // victim's combatant like a sweep; a guard can't stop them but a timed dodge can. ClearAll removes everything it spawned.
 #pragma once
 
@@ -28,12 +28,29 @@ public:
 	void LaunchRing(const UAttackDefinition& Definition, uint32 AttackInstance, const FVector& Center);
 	void LaunchProjectile(const UAttackDefinition& Definition, const FVector& Start, const FVector& Direction);
 
+	// Soul Siphon's tether, from his delivery socket to Target, through the windup; it snaps for good if the target gets
+	// too far. Drain resolves it once (true if it landed) and ends it.
+	void StartTether(const UAttackDefinition& Definition, uint32 AttackInstance, AActor* Target);
+	bool Drain(uint32 AttackInstance);
+	void EndTether();
+	bool IsTethered() const { return bTether && !Tether.Rule.bBroken; }
+	bool HasTether() const { return bTether; }
+	int32 GetDrainsLanded() const { return DrainsLanded; }
+
+	// Harvested Souls: the attack's souls appear circling his delivery socket and fly at Target one at a time, the first
+	// FirstFlightIn seconds from now, then one every Soul Interval. Each brightens Soul Tell seconds before it flies.
+	void SummonSouls(const UAttackDefinition& Definition, uint32 AttackInstance, AActor* Target, float FirstFlightIn);
+	// The attack that summoned them ended early (a stagger, a reset): souls still circling fade away without flying.
+	void DismissSouls(uint32 AttackInstance);
+	int32 GetCirclingSouls() const;
+	int32 GetSoulsReleased() const { return SoulsReleased; }
+
 	// The attack's sweep met this target (hit, dodged, blocked or deflected): its ring will skip them.
 	void NoteDirectResult(uint32 AttackInstance, int32 TargetKey);
 	void ForgetInstance(uint32 AttackInstance);
 
 	void ClearAll();
-	int32 GetLiveCount() const { return Rings.Num() + Projectiles.Num(); }
+	int32 GetLiveCount() const { return Rings.Num() + Projectiles.Num() + Souls.Num(); }
 	int32 GetEffectCount() const; // live particle and ring-edge components
 
 private:
@@ -65,13 +82,74 @@ private:
 		TWeakObjectPtr<UParticleSystem> Impact;
 	};
 
+	struct FLiveSoul
+	{
+		uint32 AttackInstance = 0;
+		uint32 Id = 0;
+		int32 Index = 0;            // 0 flies at you, 1 where you're heading, the rest curve in from the side
+		int32 Count = 3;
+		bool bFlying = false;
+		bool bTold = false;
+		float FlyIn = 0.f;          // seconds until it flies
+		float Angle = 0.f;          // degrees round the circle, shared by the whole group
+		FSoulFlight Flight;
+		TWeakObjectPtr<AActor> Target;
+		FName Socket;
+		float OrbitRadius = 90.f;
+		float OrbitHeight = 60.f;
+		float OrbitSpeed = 200.f;
+		float Tell = 0.25f;
+		float TellScale = 1.6f;
+		float ArcDegrees = 50.f;
+		float Speed = 1400.f;
+		float Reach = 1600.f;
+		float LeadMax = 0.f;
+		float Radius = 30.f;
+		float Damage = 0.f;
+		float HitStop = 0.f;
+		float EffectScale = 1.f;
+		bool bSoulFragment = false;
+		FHitRegistry Registry;
+		TWeakObjectPtr<UParticleSystemComponent> Effect;
+		TWeakObjectPtr<UParticleSystem> Impact;
+		TWeakObjectPtr<UParticleSystem> TellEffect;
+	};
+
 	TArray<UCombatantComponent*> Targets() const;
 	FHitOutcome Resolve(UCombatantComponent* Victim, uint32 Id, float Damage, bool bSoulFragment, float Age, FHitRegistry& Registry, float HitStop);
+	// One step of a flying shot from From to To: a wall stops it (To moves back to the wall) and anyone it passes through
+	// is resolved. True if it's done: it hit someone or a wall.
+	bool StepShot(const FVector& From, FVector& To, float Radius, uint32 Id, float Damage, bool bSoulFragment, float Age, FHitRegistry& Registry,
+		float HitStop, const TArray<UCombatantComponent*>& Victims);
+	void TickSouls(float DeltaTime, const TArray<UCombatantComponent*>& Victims, bool bDraw);
+	FVector SoulPosition(const FLiveSoul& Soul) const; // where a circling soul is now
+	void ReleaseSoul(FLiveSoul& Soul);
 	void DestroyEffect(TWeakObjectPtr<UParticleSystemComponent>& Effect);
 
 	TArray<FLiveRing> Rings;
 	TArray<FLiveProjectile> Projectiles;
-	TMap<uint32, TSet<int32>> DirectResults; // per attack instance, until the attack ends
+	TArray<FLiveSoul> Souls;
+	int32 SoulsReleased = 0;
+	TMap<uint32, TSet<int32>> DirectResults;
+
+	struct FLiveTether
+	{
+		FTether Rule;
+		uint32 AttackInstance = 0;
+		TWeakObjectPtr<AActor> Target;
+		FName Socket;
+		float Reach = 800.f;
+		float HalfAngle = 60.f;
+		float Damage = 0.f;
+		bool bSoulFragment = false;
+		float HitStop = 0.f;
+		TWeakObjectPtr<UParticleSystemComponent> Effect;
+		TWeakObjectPtr<UParticleSystem> ImpactEffect;
+	};
+	bool bTether = false;
+	FLiveTether Tether;
+	int32 DrainsLanded = 0;
+	void TickTether(); // per attack instance, until the attack ends
 
 	// Every effect this component spawned and hasn't destroyed yet, so none outlives a reset.
 	UPROPERTY()

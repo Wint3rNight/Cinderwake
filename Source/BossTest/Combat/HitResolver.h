@@ -14,12 +14,13 @@ struct FCombatantState
 	EArmor Armor = EArmor::None;
 	bool bInvulnerable = false;   // dodge invulnerability, knockdown
 	bool bImmune = false;         // transformation, intro
+	float PoiseDamageScale = 1.f; // poise damage taken is multiplied by this (his Soul Exposure: 1.5)
 	bool bGuarding = false;       // a raised guard (the player); see GuardReduction and GuardArc
 	float GuardReduction = 0.7f;  // share of a blocked hit's damage stopped; the rest is chip
 	float GuardArc = 60.f;        // degrees from the front a guard covers
 	double GuardPressTime = -1.0; // world time of the press that raised the guard with a perfect window, or -1
 	float PerfectGuardFrom = 0.04f;  // a blockable hit this long after that press, up to PerfectGuardUntil, is a perfect guard
-	float PerfectGuardUntil = 0.18f;
+	float PerfectGuardUntil = 0.24f;
 	float GuardRaiseTime = 0.18f;    // a press this long before the hit means the guard is up, even before the defender's own tick says so
 	float PerfectGuardTrembleCm = 1.5f;     // the attacker shudders this far along the hit during a perfect guard's freeze
 	float PerfectGuardHitStop = 0.10f;      // both fighters freeze this long on a perfect guard

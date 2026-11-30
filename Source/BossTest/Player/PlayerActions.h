@@ -47,14 +47,17 @@ struct FPlayerTuning
 	UPROPERTY(EditAnywhere, Category = "Dodge")
 	float DodgeDuration = 0.72f;
 
-	UPROPERTY(EditAnywhere, Category = "Dodge")
-	float DodgeIFrames = 0.22f;
+	UPROPERTY(EditAnywhere, Category = "Dodge", meta = (ToolTip = "Invulnerable for this long from the dodge's start. Keep it well under Re Dodge At, or mashing dodge stays invulnerable"))
+	float DodgeIFrames = 0.30f;
 
 	UPROPERTY(EditAnywhere, Category = "Dodge", meta = (ToolTip = "A dodge attack from here; a held guard, sprint or heal also ends the dodge from here"))
 	float DodgeLock = 0.50f;
 
-	UPROPERTY(EditAnywhere, Category = "Dodge", meta = (ToolTip = "Another dodge, and steering, from here: the push hands its speed over to running"))
-	float ReDodgeAt = 0.40f;
+	UPROPERTY(EditAnywhere, Category = "Dodge", meta = (ToolTip = "Another dodge from here"))
+	float ReDodgeAt = 0.50f;
+
+	UPROPERTY(EditAnywhere, Category = "Dodge", meta = (ToolTip = "Steering from here: the push hands its speed over to running"))
+	float DodgeSteerAt = 0.40f;
 
 	UPROPERTY(EditAnywhere, Category = "Dodge", meta = (ToolTip = "A dodge pressed this long into a dodge is held for Re Dodge At; earlier presses are dropped"))
 	float DodgeHoldFrom = 0.15f;
@@ -74,7 +77,7 @@ struct FPlayerTuning
 	UPROPERTY(EditAnywhere, Category = "Reactions", meta = (ToolTip = "A dodge pressed this long into a knockdown is held and comes out as it ends; earlier ones are dropped"))
 	float KnockdownDodgeHoldFrom = 0.80f;
 
-	UPROPERTY(EditAnywhere, Category = "Heal", meta = (ToolTip = "The whole heal: the health lands at Heal Land At, then a tail that a dodge or the guard ends; attacks wait for its end"))
+	UPROPERTY(EditAnywhere, Category = "Heal", meta = (ToolTip = "The whole heal, which you can walk through slowly: the health lands at Heal Land At, then a tail that a dodge or the guard ends; attacks wait for its end"))
 	float HealCast = 1.70f;
 
 	UPROPERTY(EditAnywhere, Category = "Heal", meta = (ToolTip = "The health lands here; no dodging out before it"))
@@ -90,7 +93,7 @@ struct FPlayerTuning
 	float HealAmount = 120.f;
 
 	UPROPERTY(EditAnywhere, Category = "Heal")
-	int32 HealCharges = 2;
+	int32 HealCharges = 3;
 
 	UPROPERTY(EditAnywhere, Category = "Charged heavy", meta = (ToolTip = "Stamina on top of the heavy's own cost"))
 	float ChargeExtraCost = 12.f;
@@ -126,7 +129,7 @@ struct FPlayerTuning
 	float PerfectGuardFrom = 0.04f;
 
 	UPROPERTY(EditAnywhere, Category = "Perfect guard", meta = (ToolTip = "Later than this after the press is a normal block"))
-	float PerfectGuardUntil = 0.18f;
+	float PerfectGuardUntil = 0.24f;
 
 	UPROPERTY(EditAnywhere, Category = "Perfect guard", meta = (ToolTip = "After a whiffed window (no hit, or released early), presses open no window for this long from the window's end; any hit on you clears it"))
 	float PerfectGuardLockout = 0.80f;
@@ -255,7 +258,8 @@ public:
 	bool IsGuardActive() const;               // raised (Guard from GuardRaiseTime) or in block-stun
 	bool HasPerfectWindow() const;            // a fresh press raised the guard and its window hasn't passed
 	bool IsSprinting() const { return bSprinting; }
-	bool CanSteer() const { return State == EPlayerState::Free || (State == EPlayerState::Dodging && bDodgeReleased); }
+	// Free, a dodge handed over to the stick, or healing (at a walk).
+	bool CanSteer() const { return State == EPlayerState::Free || State == EPlayerState::Healing || (State == EPlayerState::Dodging && bDodgeReleased); }
 	bool IsHealLanded() const { return State == EPlayerState::Healing && bHealLanded; }
 	bool IsRiposting() const { return State == EPlayerState::Attacking && bRiposte; }
 	// True if a light or heavy pressed now would become the finishing blow (this lights the in-range cue).
@@ -287,7 +291,7 @@ private:
 	bool bRefused = false;        // a press was dropped; shown on the next tick
 	bool bLastPastActive = false; // the running attack's last sample, for classifying presses between ticks
 	float LastTimeToFree = 100.f;
-	int32 HealCharges = 2;
+	int32 HealCharges = 3;
 	float HealRetryLeft = 0.f;
 	bool bDodgeHeld = false;      // a dodge pressed during a hit reaction, released when it ends
 	bool bSprinting = false;

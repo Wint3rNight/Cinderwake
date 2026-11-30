@@ -427,4 +427,28 @@ bool FTimelineRecoveryHold::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTimelineRiseOffset, "BossTest.Combat.Timeline.RiseOffset", TimelineTestFlags)
+bool FTimelineRiseOffset::RunTest(const FString& Parameters)
+{
+	// The Finale's rise: nothing at the start, 3 m at the top by 0.60 s, held there, falling in the last 0.21 s, and back
+	// on the floor exactly as the hit window opens.
+	const float W = 1.55f;
+	TestEqual(TEXT("on the floor at the start"), RiseOffsetAt(0.f, W, 300.f, 0.6f, 0.21f), 0.f);
+	TestTrue(TEXT("fast at first"), RiseOffsetAt(0.15f, W, 300.f, 0.6f, 0.21f) > 100.f);
+	TestEqual(TEXT("at the top by 0.60 s"), RiseOffsetAt(0.6f, W, 300.f, 0.6f, 0.21f), 300.f, 0.5f);
+	TestEqual(TEXT("held at the top"), RiseOffsetAt(1.2f, W, 300.f, 0.6f, 0.21f), 300.f, 0.5f);
+	TestTrue(TEXT("still high just as the drop starts"), RiseOffsetAt(W - 0.2f, W, 300.f, 0.6f, 0.21f) > 280.f);
+	TestTrue(TEXT("most of the fall comes at the end"), RiseOffsetAt(W - 0.05f, W, 300.f, 0.6f, 0.21f) < 150.f);
+	TestEqual(TEXT("on the floor at the hit"), RiseOffsetAt(W, W, 300.f, 0.6f, 0.21f), 0.f);
+	TestEqual(TEXT("and after"), RiseOffsetAt(W + 0.5f, W, 300.f, 0.6f, 0.21f), 0.f);
+	float Most = 0.f;
+	for (float T = 0.f; T <= W; T += 0.01f)
+	{
+		Most = FMath::Max(Most, RiseOffsetAt(T, W, 300.f, 0.6f, 0.21f));
+	}
+	TestTrue(TEXT("never above 3 m"), Most <= 300.f + 0.01f);
+	TestEqual(TEXT("no height, no rise"), RiseOffsetAt(0.8f, W, 0.f, 0.6f, 0.21f), 0.f);
+	return true;
+}
+
 #endif

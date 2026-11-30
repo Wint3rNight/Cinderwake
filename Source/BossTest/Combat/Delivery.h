@@ -58,5 +58,49 @@ struct FProjectileFlight
 	bool IsSpent() const { return Travelled >= MaxRange - KINDA_SMALL_NUMBER; }
 };
 
+// Soul Siphon's link: it snaps for good once the target has been further than BreakDistance, and the drain only catches
+// a target within Reach of him and HalfAngle degrees of his facing.
+struct FTether
+{
+	float BreakDistance = 1000.f;
+	bool bBroken = false;
+
+	void Track(float Distance) { bBroken |= Distance > BreakDistance; }
+	static bool Catches(const FVector& From, const FVector& Facing, const FVector& Target, float Reach, float HalfAngleDeg)
+	{
+		const FVector To = (Target - From) * FVector(1.f, 1.f, 0.f);
+		if (To.Size() > Reach)
+		{
+			return false;
+		}
+		const FVector Ahead = Facing.GetSafeNormal2D();
+		return To.IsNearlyZero() || FVector::DotProduct(Ahead, To.GetSafeNormal()) >= FMath::Cos(FMath::DegreesToRadians(HalfAngleDeg)) - KINDA_SMALL_NUMBER;
+	}
+};
+
+// A Harvested Soul once it flies: aimed at one point when it's released, then never steered. With an arc it leaves at an
+// angle to one side and curves along a circle that ends exactly at that point (the third soul's wide arc). On the way it
+// rises or drops to the point's height, then flies on level and straight until its range runs out.
+struct FSoulFlight
+{
+	FVector Position = FVector::ZeroVector;
+	FVector2D Heading = FVector2D(1.f, 0.f); // the direction it flies in, seen from above (unit length)
+	float Speed = 1400.f;                    // cm/s
+	float TurnRate = 0.f;                    // radians per second it turns while curving; the sign says which way
+	float ClimbRate = 0.f;                   // cm/s up (negative: down) until it reaches the aim point
+	float ArriveAfter = 0.f;                 // seconds from release to the aim point
+	float Age = 0.f;
+	float Travelled = 0.f;
+	float MaxRange = 1600.f;
+
+	// ArcDegrees 0 flies straight at Aim. Otherwise it leaves that many degrees off the straight line (positive turns
+	// its start direction counter-clockwise seen from above) and curves back onto Aim. Capped at 80 degrees.
+	static FSoulFlight Aimed(const FVector& Start, const FVector& Aim, float Speed, float MaxRange, float ArcDegrees);
+
+	// Moves it Dt seconds along its path, never past its range. Returns the new position (the step ran from the old one).
+	FVector Advance(float Dt);
+	bool IsSpent() const { return Travelled >= MaxRange - KINDA_SMALL_NUMBER; }
+};
+
 // True if a sphere of Radius moving from A to B touches an upright capsule (centre, radius, half height).
 bool SegmentHitsCapsule(const FVector& A, const FVector& B, float Radius, const FVector& CapsuleCentre, float CapsuleRadius, float CapsuleHalfHeight);

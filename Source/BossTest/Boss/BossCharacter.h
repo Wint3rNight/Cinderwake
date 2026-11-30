@@ -194,6 +194,12 @@ struct FBossAction
 	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "A cast: this much poise damage during the windup breaks it. 0 = not a cast"))
 	float CastBreakThreshold = 0.f;
 
+	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "A cast can only be broken this many seconds into its windup. 0 = the whole windup"))
+	float CastBreakUntil = 0.f;
+
+	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "Seconds he stays exposed after a broken cast's recoil (his poise takes extra damage)"))
+	float BrokenExposure = 0.f;
+
 	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "If your guard breaks on the first hit, he switches to this and stops, so the second hit can't land while you're stunned"))
 	TObjectPtr<UAttackDefinition> GuardBreakRecovery;
 };
@@ -287,7 +293,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Finisher", meta = (ToolTip = "Seconds into his stagger the finisher window opens"))
 	float FinisherFrom = 0.35f;
 
-	UPROPERTY(EditAnywhere, Category = "Boss|Finisher", meta = (ToolTip = "...and closes, as he starts to stand back up"))
+	UPROPERTY(EditAnywhere, Category = "Boss|Finisher", meta = (ToolTip = "...and closes, or sooner if a shorter stagger starts his stand-up earlier"))
 	float FinisherUntil = 1.25f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Finisher", meta = (ToolTip = "How many degrees from his front you can be"))
@@ -529,6 +535,27 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "cm/s, when chasing you down"))
 	float PhaseTwoPursuitSpeed = 600.f;
 
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "cm/s while circling you"))
+	float PhaseTwoCircleSpeed = 260.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Poise damage that staggers him in phase two"))
+	float PhaseTwoPoiseThreshold = 1350.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Seconds a phase-two stagger lasts (phase one's is the Combatant's Stagger Duration). Keep it long enough for the finishing blow's window"))
+	float PhaseTwoStaggerDuration = 1.4f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Phase two", meta = (ToolTip = "Everything he can pick in phase two (replaces Actions at the transformation)"))
+	TArray<FBossAction> PhaseTwoActions;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Phase two", meta = (ToolTip = "Phase two's combos (replace Combos at the transformation)"))
+	TArray<FBossCombo> PhaseTwoCombos;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "While exposed, his poise takes this many times the usual damage"))
+	float ExposurePoiseScale = 1.5f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Phase two", meta = (ToolTip = "On his chest while he's exposed"))
+	TObjectPtr<class UParticleSystem> ExposureEffect;
+
 	// ---- Read by the HUD and the debug controller ----
 	const UCombatantComponent* GetCombatant() const { return Combatant; }
 	const UAttackComponent* GetAttacks() const { return Attacks; }
@@ -560,6 +587,7 @@ public:
 	void ForceTransformation(); // debugging: drops him to 60% so the transformation starts at its next safe moment
 	void KillForDebug();        // debugging: a lethal hit now, skipping the 60% floor
 	float GetLiveGlideSpeed() const { return LiveGlideSpeed; }  // this phase's glide (phase two swaps in its own)
+	bool IsExposed() const { return bExposed; }
 	bool IsPostureFXActive() const { return PostureFX.Num() > 0; }
 	void SetHealthForTesting(float Value);
 	void RemoveHealthFloorForTesting();
@@ -580,6 +608,8 @@ public:
 	// ---- The finishing blow ----
 	// True if his stagger's finisher window is open and Who is in front of him and close enough.
 	bool CanBeFinishedBy(const AActor* Who) const;
+	// Seconds into his stagger the finisher window closes: as he starts to stand up, and never after Finisher Until.
+	float FinisherWindowEnd() const;
 	// The player started the finisher: the window closes and the stagger is stretched to fit it. False if it can't start.
 	bool BeginFinisher(const AActor* Who);
 	// Where the player stands for the finisher: in front of him, facing him.
@@ -718,6 +748,19 @@ private:
 	float LiveGlideAcceleration = 0.f;
 	float LiveTurnRate = 0.f;
 	float LivePursuitSpeed = 0.f;
+	float LiveCircleSpeed = 0.f;
+	float BrokenExposureNow = 0.f;      // the exposure that follows the cast broken right now
+	bool bExposed = false;
+	void SetExposed(bool bOn);
+
+	UPROPERTY()
+	TArray<FBossAction> PhaseOneActions;  // Actions as set on him, kept for a reset after phase two swapped its own in
+
+	UPROPERTY()
+	TArray<FBossCombo> PhaseOneCombos;
+
+	UPROPERTY()
+	TObjectPtr<class UParticleSystemComponent> ExposureFX;
 
 	UPROPERTY()
 	TObjectPtr<class UPostProcessComponent> Darkening;

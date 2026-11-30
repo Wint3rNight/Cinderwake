@@ -135,7 +135,7 @@ FHitOutcome ResolveCombatHit(const FCombatHitContext& Hit, FCombatantState& Targ
 
 	// The cast counter runs even while poise is immune; then poise itself.
 	Out.bCastBroken = Target.Cast.Apply(Hit.PoiseDamage);
-	Out.Poise = Target.Poise.Apply(Hit.PoiseDamage, Hit.bHeavy, Target.Armor);
+	Out.Poise = Target.Poise.Apply(Hit.PoiseDamage * Target.PoiseDamageScale, Hit.bHeavy, Target.Armor);
 
 	if (Out.Poise != EPoiseOutcome::None)
 	{

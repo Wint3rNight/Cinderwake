@@ -22,6 +22,7 @@
 #include "Particles/ParticleSystem.h"
 #include "Particles/ParticleSystemComponent.h"
 #include "Misc/App.h"
+#include "Player/HealPose.h"
 #include "Player/KnockdownPlan.h"
 #include "Player/LockOnComponent.h"
 #include "Player/OrientationWarp.h"
@@ -236,6 +237,7 @@ void APlayerCharacter::Tick(float DeltaSeconds)
 	TickGuardVisuals();
 	TickWarp(DeltaSeconds);
 	TickChargeEffect();
+	TickHealVisuals();
 	TickCamera();
 
 }
@@ -335,19 +337,33 @@ void APlayerCharacter::Execute(const FPlayerCommands& Commands)
 			break;
 		case EPlayerCommand::StartHeal:
 			FaceForAction();
-			// The heal clip is sped up so its landing moment matches the rules' Heal Land At.
-			PlayClip(HealClip, HealClipLandAt / FMath::Max(Actions.Tuning.HealLandAt, 0.1f), 0.15f, 0.25f);
+			// The heal clip follows the heal's own clock (TickHealVisuals), like the evade: paused, and posed every tick.
+			HealMontage = PlayClip(HealClip, 1.f, 0.15f, 0.25f);
+			if (HealMontage)
+			{
+				GetMesh()->GetAnimInstance()->Montage_Pause(HealMontage);
+				GetMesh()->GetAnimInstance()->Montage_SetPosition(HealMontage, 0.f);
+			}
+			StopHealEffect();
+			if (HealEffect)
+			{
+				HealFX = UGameplayStatics::SpawnEmitterAttached(HealEffect, GetMesh(), HealEffectSocket, FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::SnapToTarget, true);
+			}
 			break;
 		case EPlayerCommand::CancelHeal:
 			StopClip(0.15f);
+			HealMontage = nullptr;
+			StopHealEffect();
 			SetEvent(TEXT("heal interrupted"), 1.f);
 			break;
 		case EPlayerCommand::FinishHeal:
 			Combatant->State.Health.Heal(Actions.Tuning.HealAmount); // the clip plays on through the tail
+			StopHealEffect();
 			SetEvent(FString::Printf(TEXT("healed +%.0f"), Actions.Tuning.HealAmount), 1.2f);
 			break;
 		case EPlayerCommand::EndHeal:
 			StopClip(0.25f);
+			HealMontage = nullptr;
 			break;
 		case EPlayerCommand::StartSprint:
 			SetSprinting(true);
@@ -673,11 +689,11 @@ void APlayerCharacter::TickEvadeVisuals(float DeltaSeconds)
 			Anim->Montage_SetPosition(EvadeMontage, FMath::Lerp(EvadeClipStart, EvadeClipEnd, Alpha));
 			return;
 		}
-		const float ReDodge = FMath::Max(Actions.Tuning.ReDodgeAt, KINDA_SMALL_NUMBER);
-		if (EvadePhase == 0 && T < ReDodge)
+		const float SteerAt = FMath::Max(Actions.Tuning.DodgeSteerAt, KINDA_SMALL_NUMBER);
+		if (EvadePhase == 0 && T < SteerAt)
 		{
 			// Faster than a run: the deepest lean, creeping, so the pose never shows strides at walking speed.
-			Anim->Montage_SetPosition(EvadeMontage, FMath::Lerp(DodgeLeanFrom, DodgeLeanTo, T / ReDodge));
+			Anim->Montage_SetPosition(EvadeMontage, FMath::Lerp(DodgeLeanFrom, DodgeLeanTo, T / SteerAt));
 		}
 		else if (EvadePhase == 0 && Actions.CanSteer())
 		{
@@ -951,6 +967,20 @@ void APlayerCharacter::TickMovement()
 		StopStrafe(); // let go of the stick, unlocked, sprinting or an action: the strafe clip blends out
 	}
 
+	if (Actions.GetState() == EPlayerState::Healing)
+	{
+		// Walking while healing: slow, facing where he walks (his animation blueprint plays the walk, and the heal clip
+		// over its upper body because it sees him accelerate). Standing still, he faces the target when locked on.
+		MoveComp->MaxWalkSpeed = HealWalkSpeed;
+		MoveComp->bOrientRotationToMovement = bMoving;
+		MoveComp->bUseControllerDesiredRotation = !bMoving && LockOn->IsLocked();
+		if (bMoving)
+		{
+			AddMovementInput(Dir, 1.f);
+		}
+		return;
+	}
+
 	if (Actions.GetState() == EPlayerState::Dodging)
 	{
 		// Steering in the dodge's tail: he keeps facing the dodge's way until it ends, so he doesn't whip round mid-clip.
@@ -971,7 +1001,7 @@ void APlayerCharacter::TickMovement()
 	{
 		return;
 	}
-	// Moving off blends out what's left of a reaction, dodge or heal clip, which would otherwise play
+	// Moving off blends out what's left of a reaction or dodge clip, which would otherwise play
 	// over the jog's upper body.
 	if (!Actions.IsSprinting() && ClipMontage)
 	{
@@ -1166,6 +1196,38 @@ void APlayerCharacter::PushBack(float Distance, float Duration)
 		GetCharacterMovement()->RemoveRootMotionSourceByID(PushId);
 	}
 	PushId = GetCharacterMovement()->ApplyRootMotionSource(Push);
+}
+
+void APlayerCharacter::TickHealVisuals()
+{
+	if (Actions.GetState() != EPlayerState::Healing)
+	{
+		StopHealEffect(); // death, or anything else that ends a heal without its own command
+		HealMontage = nullptr;
+		return;
+	}
+	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+	if (!Anim || !HealMontage || HealMontage != ClipMontage || !Anim->Montage_IsActive(HealMontage))
+	{
+		return;
+	}
+	FHealPose Pose;
+	Pose.RiseTime = HealRiseTime;
+	Pose.LandAt = Actions.Tuning.HealLandAt;
+	Pose.Cast = Actions.Tuning.HealCast;
+	Pose.ClipHoldFrom = HealClipHoldFrom;
+	Pose.ClipHoldTo = HealClipHoldTo;
+	Pose.ClipEnd = HealClip ? HealClip->GetPlayLength() : HealClipHoldTo;
+	Anim->Montage_SetPosition(HealMontage, Pose.ClipTime(Actions.GetStateTime()));
+}
+
+void APlayerCharacter::StopHealEffect()
+{
+	if (HealFX)
+	{
+		HealFX->Deactivate(); // it fades and removes itself
+		HealFX = nullptr;
+	}
 }
 
 void APlayerCharacter::TickChargeEffect()
@@ -1459,6 +1521,8 @@ void APlayerCharacter::ResetPlayer()
 		ChargeFX->Deactivate();
 		ChargeFX = nullptr;
 	}
+	StopHealEffect();
+	HealMontage = nullptr;
 	GuardClipShown = nullptr;
 	if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
 	{

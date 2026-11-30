@@ -275,8 +275,60 @@ bool UAttackComponent::StartAttack(UAttackDefinition* Definition, AActor* InTarg
 	}
 	Anim->Montage_SetPosition(Montage, First.SpanTime);
 
+	// A rising attack moves the mesh up and down on its capsule; remember where it sits.
+	if (Definition->RiseHeight > 0.f && Mesh)
+	{
+		RiseBase = Mesh->GetRelativeLocation();
+		bRising = true;
+	}
+	if (Definition->Delivery == EAttackDelivery::Drain)
+	{
+		if (UDeliveryComponent* Delivery = GetOwner()->FindComponentByClass<UDeliveryComponent>())
+		{
+			Delivery->StartTether(*Definition, InstanceId, Target.Get());
+		}
+	}
+
 	UE_LOG(LogTemp, Log, TEXT("BossTest: %s starts %s (instance %u)"), *GetOwner()->GetName(), *Definition->GetName(), InstanceId);
 	return true;
+}
+
+bool UAttackComponent::IsExposed() const
+{
+	const UAttackDefinition* Def = CurrentDefinition;
+	if (!Def || Def->ExposedFor <= 0.f)
+	{
+		return false;
+	}
+	const float From = Timing.Windup + Timing.Active + Def->ExposedFrom;
+	return Elapsed >= From && Elapsed < From + Def->ExposedFor;
+}
+
+void UAttackComponent::ApplyRise()
+{
+	USkeletalMeshComponent* Mesh = GetOwnerMesh();
+	if (!bRising || !Mesh || !CurrentDefinition)
+	{
+		return;
+	}
+	const UAttackDefinition* Def = CurrentDefinition;
+	RiseOffset = RiseOffsetAt(Elapsed, Timing.Windup, Def->RiseHeight, Def->RiseUntil, Def->DropTime);
+	// The mesh sits on the capsule, which is scaled with him, so divide to rise the real distance.
+	const float Scale = FMath::Max(GetOwner()->GetActorScale3D().Z, 0.01f);
+	Mesh->SetRelativeLocation(RiseBase + FVector(0.f, 0.f, RiseOffset / Scale));
+}
+
+void UAttackComponent::EndRise()
+{
+	if (bRising)
+	{
+		if (USkeletalMeshComponent* Mesh = GetOwnerMesh())
+		{
+			Mesh->SetRelativeLocation(RiseBase);
+		}
+	}
+	bRising = false;
+	RiseOffset = 0.f;
 }
 
 void UAttackComponent::StopAttack(float BlendOut, bool bEased)
@@ -355,7 +407,13 @@ void UAttackComponent::EndAttack()
 	if (UDeliveryComponent* Delivery = GetOwner()->FindComponentByClass<UDeliveryComponent>())
 	{
 		Delivery->ForgetInstance(InstanceId); // rings already launched keep their own skip sets
+		if (Delivery->HasTether())
+		{
+			Delivery->EndTether(); // an interrupted drain lets go
+		}
+		Delivery->DismissSouls(InstanceId); // souls still circling when the attack is cut short never fly
 	}
+	EndRise();
 	bDeliveryDone = false;
 	CurrentSpan = EAttackSpan::Main;
 	CueFired.Reset();
@@ -543,10 +601,13 @@ void UAttackComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 		return; // a queued step that couldn't start (a missing clip) already ended this attack
 	}
 	Pose(Sample);
+	ApplyRise();
 	SetOwnerArmor(ArmorAt(Sample.Phase, CurrentDefinition->GetWindupArmor(), CurrentDefinition->GetActiveArmor()));
 	UpdateCues(Sample.ClipTime);
 	UpdateTrails(Sample.Phase == EAttackPhase::Active);
-	if (!bDeliveryDone && CurrentDefinition->Delivery != EAttackDelivery::None && Sample.Phase >= EAttackPhase::Active
+	// Deliveries launch in the hit window; souls appear earlier, during the windup, and fly on their own clock.
+	if (!bDeliveryDone && CurrentDefinition->Delivery != EAttackDelivery::None
+		&& (Sample.Phase >= EAttackPhase::Active || CurrentDefinition->Delivery == EAttackDelivery::Souls)
 		&& Sample.ClipTime >= CurrentDefinition->DeliveryClipAt - KINDA_SMALL_NUMBER)
 	{
 		Deliver();
@@ -738,6 +799,15 @@ void UAttackComponent::Deliver()
 	if (Def->Delivery == EAttackDelivery::Ring)
 	{
 		Delivery->LaunchRing(*Def, InstanceId, From);
+	}
+	else if (Def->Delivery == EAttackDelivery::Drain)
+	{
+		Delivery->Drain(InstanceId);
+	}
+	else if (Def->Delivery == EAttackDelivery::Souls)
+	{
+		// The first flies as the hit window opens, so it keeps time with the attack even when a hold was added.
+		Delivery->SummonSouls(*Def, InstanceId, Target.Get(), FMath::Max(0.f, Timing.Windup - Elapsed));
 	}
 	else if (Def->Delivery == EAttackDelivery::Projectile)
 	{

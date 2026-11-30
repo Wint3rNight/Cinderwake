@@ -285,8 +285,8 @@ bool FResolvePerfectGuardEdges::RunTest(const FString& Parameters)
 	const FCase Cases[] = {
 		{ 0.039, false, EHitResult::Hit, TEXT("0.039 s after the press: too late, a hit") },
 		{ 0.040, false, EHitResult::PerfectGuard, TEXT("0.04 s: perfect") },
-		{ 0.180, true, EHitResult::PerfectGuard, TEXT("0.18 s: perfect (it wins over the block)") },
-		{ 0.181, false, EHitResult::Blocked, TEXT("0.181 s: too early, a normal block (even before the defender's own tick has raised bGuarding)") },
+		{ 0.240, true, EHitResult::PerfectGuard, TEXT("0.24 s: perfect (it wins over the block)") },
+		{ 0.241, false, EHitResult::Blocked, TEXT("0.241 s: too early, a normal block (even before the defender's own tick has raised bGuarding)") },
 	};
 	for (const FCase& Case : Cases)
 	{
@@ -340,6 +340,25 @@ bool FResolveReflectedPoise::RunTest(const FString& Parameters)
 	TestTrue(TEXT("it resolves as a Hit"), Out.Result == EHitResult::Hit);
 	TestEqual(TEXT("with no damage"), Out.DamageDealt, 0.f, ResolveTol);
 	TestTrue(TEXT("and his armour defers the break"), Out.Poise == EPoiseOutcome::DeferredStagger);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FResolveExposureScalesPoise, "BossTest.Combat.Resolve.ExposureScalesPoise", ResolveTestFlags)
+bool FResolveExposureScalesPoise::RunTest(const FString& Parameters)
+{
+	// While he's exposed, a hit's poise damage counts 1.5x; its health damage doesn't change.
+	FCombatantState Boss;
+	Boss.Health.BaseMax = Boss.Health.Current = 1000.f;
+	Boss.Poise.Threshold = 1000.f;
+	Boss.PoiseDamageScale = 1.5f;
+	FHitRegistry Registry;
+	FCombatHitContext Hit;
+	Hit.AttackInstanceId = 21;
+	Hit.Damage = 50.f;
+	Hit.PoiseDamage = 100.f;
+	const FHitOutcome Out = ResolveCombatHit(Hit, Boss, Registry);
+	TestEqual(TEXT("health damage as usual"), Out.DamageDealt, 50.f, ResolveTol);
+	TestEqual(TEXT("poise damage 1.5x"), Boss.Poise.Current(), 150.f, ResolveTol);
 	return true;
 }
 

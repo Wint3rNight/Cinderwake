@@ -176,7 +176,10 @@ void ABossCharacter::BeginPlay()
 	Rng.Initialize(Seed != 0 ? Seed : FMath::Rand());
 	UE_LOG(LogBossTest, Log, TEXT("Sevarog: seed %d"), Rng.GetInitialSeed());
 	Delivery->AddTickPrerequisiteComponent(Attacks); // a ring sees this frame's sweep results before it checks
+	PhaseOneActions = Actions;
+	PhaseOneCombos = Combos;
 	InitDirector();
+	Analyzer.Init(FAnalyzerTuning());
 	Attacks->CanContinue = [this]() { return CanContinuePlan(); };
 	Attacks->OnStepStarted.AddUObject(this, &ABossCharacter::OnStepStarted);
 	Attacks->OnSweepResolved.AddUObject(this, &ABossCharacter::OnOwnSweep);
@@ -335,7 +338,7 @@ void ABossCharacter::Tick(float DeltaSeconds)
 		TickAttack();
 		break;
 	case EBossState::CastBroken:
-		if (States.GetStateTime() >= CastBrokenTime)
+		if (States.GetStateTime() >= CastBrokenTime + BrokenExposureNow)
 		{
 			if (bTransformPending)
 			{
@@ -361,6 +364,13 @@ void ABossCharacter::Tick(float DeltaSeconds)
 		break;
 	default:
 		break;
+	}
+
+	// Soul Exposure: part of some attacks' recovery, and the time after a broken cast's recoil.
+	{
+		const EBossState S = States.GetState();
+		SetExposed((S == EBossState::Attack && Attacks->IsExposed())
+			|| (S == EBossState::CastBroken && BrokenExposureNow > 0.f && States.GetStateTime() >= CastBrokenTime));
 	}
 
 	// The arena darkens toward its target over DarkenTime.
@@ -614,6 +624,19 @@ void ABossCharacter::EndPostureEffects()
 	ClipMontage = nullptr;
 }
 
+float ABossCharacter::FinisherWindowEnd() const
+{
+	if (!HasStunClips())
+	{
+		return FinisherUntil;
+	}
+	// The stand-up is timed to end with the stagger (TickStagger), so it starts this long before the end.
+	const FPoiseModel& Poise = Combatant->State.Poise;
+	const float Length = Poise.IsStaggered() ? Poise.StaggerElapsed() + Poise.StaggerRemaining() : Poise.StaggerDuration;
+	const float StandUp = StunEndClip->GetPlayLength() / FMath::Max(StunEndRate, 0.01f);
+	return FMath::Min(FinisherUntil, Length - StandUp);
+}
+
 bool ABossCharacter::CanBeFinishedBy(const AActor* Who) const
 {
 	const ACharacter* C = Cast<ACharacter>(Who);
@@ -622,7 +645,7 @@ bool ABossCharacter::CanBeFinishedBy(const AActor* Who) const
 		return false; // one per stagger; a cast-broken flinch is not a stagger
 	}
 	const float T = Combatant->State.Poise.StaggerElapsed();
-	if (T < FinisherFrom || T > FinisherUntil)
+	if (T < FinisherFrom || T > FinisherWindowEnd())
 	{
 		return false;
 	}
@@ -820,7 +843,7 @@ void ABossCharacter::TickMovement(float DeltaSeconds)
 	{
 		// Around you. At the edge he turns back once; a second time ends it.
 		FVector Dir = CircleDirection(Self, P->GetActorLocation(), CircleSign);
-		if (LeavesArena(Self, Dir, CircleSpeed, 0.5f, Centre, ArenaRadius))
+		if (LeavesArena(Self, Dir, LiveCircleSpeed, 0.5f, Centre, ArenaRadius))
 		{
 			if (bCircleFlipped)
 			{
@@ -832,7 +855,7 @@ void ABossCharacter::TickMovement(float DeltaSeconds)
 			CircleSign = -CircleSign;
 			Dir = -Dir;
 		}
-		SteerAndGlide(Dir, CircleSpeed, DeltaSeconds);
+		SteerAndGlide(Dir, LiveCircleSpeed, DeltaSeconds);
 		CheckProgress(DeltaSeconds, EBossMove::Circle);
 	}
 	else
@@ -948,8 +971,9 @@ void ABossCharacter::TickAttack()
 		States.Complete(EBossState::Neutral, PauseLength < 0.5f ? TEXT("pause") : TEXT("breather"), PauseLength + 1.f);
 		return;
 	}
-	// A cast can only be broken during its windup.
-	if (bCastOpen && Attacks->GetSample().Phase >= EAttackPhase::Active)
+	// A cast can only be broken during its windup, or the first part of it.
+	const float CastUntil = Actions.IsValidIndex(CurrentAction) ? Actions[CurrentAction].CastBreakUntil : 0.f;
+	if (bCastOpen && (Attacks->GetSample().Phase >= EAttackPhase::Active || (CastUntil > 0.f && Attacks->GetElapsed() >= CastUntil)))
 	{
 		Combatant->State.Cast.Close();
 		bCastOpen = false;
@@ -1265,7 +1289,8 @@ void ABossCharacter::OnHitResolved(const FHitOutcome& Outcome, AActor* Attacker)
 	{
 		// Only before the release: the attack ticks first, so a hit landing on the frame he lets go can't break it.
 		bCastOpen = false;
-		States.Request(EBossState::CastBroken, EBossPriority::Stagger, TEXT("cast broken"), CastBrokenTime + 1.f);
+		BrokenExposureNow = Actions.IsValidIndex(CurrentAction) ? Actions[CurrentAction].BrokenExposure : 0.f;
+		States.Request(EBossState::CastBroken, EBossPriority::Stagger, TEXT("cast broken"), CastBrokenTime + BrokenExposureNow + 1.f);
 	}
 	CheckTransformationTrigger();
 }
@@ -1324,8 +1349,11 @@ void ABossCharacter::InitDirector()
 	Tuning.CommitPause = CommitPause;
 	Tuning.Breather = Breather;
 	Tuning.StopShare = ComboStopShare;
+	if (Phase == 2)
+	{
+		Tuning.ApproachWeights = { 0.f, 0.6f, 0.8f, 1.0f }; // section 10's phase-two approach row
+	}
 	Director.Init(MoveTemp(Options), MoveTemp(ComboOptions), Tuning);
-	Analyzer.Init(FAnalyzerTuning());
 }
 
 FBossPerception ABossCharacter::Perception() const
@@ -1690,8 +1718,8 @@ TArray<FString> ABossCharacter::DebugLines() const
 	TArray<FString> Lines;
 	const FCombatantState& C = Combatant->State;
 	const FPoiseModel& Poise = C.Poise;
-	Lines.Add(FString::Printf(TEXT("SEVAROG  HP %.0f/%.0f  poise %.0f/%.0f%s%s  armour %s  state %s %.1f/%.1f s  AI %s"),
-		C.Health.Current, C.Health.Max(), Poise.Current(), Poise.Threshold,
+	Lines.Add(FString::Printf(TEXT("SEVAROG (phase %d%s)  HP %.0f/%.0f  poise %.0f/%.0f%s%s  armour %s  state %s %.1f/%.1f s  AI %s"),
+		Phase, bExposed ? TEXT(", EXPOSED") : TEXT(""), C.Health.Current, C.Health.Max(), Poise.Current(), Poise.Threshold,
 		Poise.IsImmune() ? TEXT(" (immune)") : TEXT(""), Poise.HasDeferredStagger() ? TEXT(" (stagger deferred)") : TEXT(""),
 		ArmorName(C.Armor), FBossStateMachine::StateName(States.GetState()), States.GetStateTime(), States.GetTimeout(),
 		bAIEnabled ? TEXT("on") : TEXT("off")));
@@ -1856,9 +1884,15 @@ void ABossCharacter::ResetBoss(bool bDormant)
 	UE_LOG(LogBossTest, Log, TEXT("Sevarog: seed %d"), Rng.GetInitialSeed());
 	bRecoveringSent = false;
 	Combatant->ResetCombatant();
-	// Phase one again: the floor back at 60%, his own movement, no darkening, no transformation effects.
+	// Phase one again: his own moves, the floor back at 60%, his own movement and poise, no darkening, no effects.
 	ClearTransformationEffects(true);
+	SetExposed(false);
 	Phase = 1;
+	Actions = PhaseOneActions;
+	Combos = PhaseOneCombos;
+	SelectedAction = 0;
+	InitDirector();
+	Combatant->ApplyTuning();
 	bTransformPending = false;
 	TransformTime = 0.f;
 	LastBeatTime = -1.f;
@@ -2079,7 +2113,14 @@ void ABossCharacter::BeginPhaseTwo()
 	bTransformPending = false;
 	Combatant->State.Health.Floor = 0.f;
 	ApplyPhaseValues(2);
-	Director.Reset(); // his cooldowns and history start over; the analyzer keeps your habits
+	// Phase two's own moves and combos; his cooldowns and history start over, the analyzer keeps your habits.
+	if (PhaseTwoActions.Num() > 0)
+	{
+		Actions = PhaseTwoActions;
+		Combos = PhaseTwoCombos;
+		SelectedAction = 0;
+	}
+	InitDirector();
 	Combatant->State.Poise.ResetRuntime();
 	Combatant->State.bImmune = false;
 	DarkenTarget = 1.f;
@@ -2114,6 +2155,10 @@ void ABossCharacter::ApplyPhaseValues(int32 InPhase)
 	LiveGlideAcceleration = bTwo ? PhaseTwoGlideAcceleration : GlideAcceleration;
 	LiveTurnRate = bTwo ? PhaseTwoTurnRate : TurnRate;
 	LivePursuitSpeed = bTwo ? PhaseTwoPursuitSpeed : PursuitSpeed;
+	LiveCircleSpeed = bTwo ? PhaseTwoCircleSpeed : CircleSpeed;
+	// His poise: phase two needs more to stagger him and shakes a stagger off sooner.
+	Combatant->State.Poise.Threshold = bTwo ? PhaseTwoPoiseThreshold : Combatant->PoiseThreshold;
+	Combatant->State.Poise.StaggerDuration = bTwo ? PhaseTwoStaggerDuration : Combatant->StaggerDuration;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	Move->MaxWalkSpeed = LiveGlideSpeed;
 	Move->MaxAcceleration = LiveGlideAcceleration;
@@ -2183,4 +2228,24 @@ void ABossCharacter::KillForDebug()
 	Lethal.AttackInstanceId = UAttackComponent::AllocateInstanceId();
 	FHitRegistry Registry;
 	Combatant->ReceiveHit(Lethal, Registry, Player());
+}
+
+void ABossCharacter::SetExposed(bool bOn)
+{
+	if (bOn == bExposed)
+	{
+		return;
+	}
+	bExposed = bOn;
+	Combatant->State.PoiseDamageScale = bOn ? ExposurePoiseScale : 1.f;
+	if (bOn && ExposureEffect)
+	{
+		ExposureFX = SpawnAttached(ExposureEffect, TEXT("spine_03"));
+	}
+	else if (!bOn && IsValid(ExposureFX))
+	{
+		ExposureFX->Deactivate(); // it fades and removes itself
+		ExposureFX = nullptr;
+	}
+	UE_LOG(LogBossTest, Log, TEXT("Sevarog: %s"), bOn ? TEXT("exposed") : TEXT("no longer exposed"));
 }

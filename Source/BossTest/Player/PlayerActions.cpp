@@ -567,11 +567,11 @@ FPlayerCommands FPlayerActions::Tick(const FPlayerFrame& Frame)
 						Out.Add(EPlayerCommand::RefuseInput); // a held press meeting exhaustion: shown
 					}
 				}
-				if (!bDodgeReleased && Frame.bMoveHeld)
-				{
-					bDodgeReleased = true; // the stick takes over; attacks still wait for the lock
-					Out.Add(EPlayerCommand::ReleaseDodge);
-				}
+			}
+			if (Reached(StateTime, Tuning.DodgeSteerAt) && !bDodgeReleased && Frame.bMoveHeld)
+			{
+				bDodgeReleased = true; // the stick takes over; another dodge and attacks still wait for their points
+				Out.Add(EPlayerCommand::ReleaseDodge);
 			}
 			if (Reached(StateTime, Tuning.DodgeLock))
 			{

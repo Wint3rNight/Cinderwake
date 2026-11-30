@@ -95,6 +95,10 @@ FBranchStep StepToBranch(float Elapsed, float Step, float BranchAt, bool bResolv
 // with "Error:".
 TArray<FString> ValidateBranch(const FAttackTiming& Mine, const FAttackTiming& Variant, bool bSameClip, float BranchAt);
 
+// How high an attack lifts its owner T seconds in: up to Height by RiseUntil (fast at first), held, then down over the
+// last DropTime of the windup (gathering speed), and 0 from the hit window on. 0 everywhere when Height is 0.
+float RiseOffsetAt(float T, float Windup, float Height, float RiseUntil, float DropTime);
+
 // Largest step an attack moves forward in one frame, so a hitch can never skip over a hit window.
 float ClampAttackStep(float DeltaSeconds);
 

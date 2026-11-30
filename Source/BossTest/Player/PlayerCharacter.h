@@ -66,8 +66,20 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Player|Attacks", meta = (ToolTip = "The finishing blow on his slumped stagger: a guaranteed hit"))
 	TObjectPtr<UAttackDefinition> RiposteAttack;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Player|Clips", meta = (ToolTip = "Heal clip seconds where the health lands; the clip plays faster so this lands at the rules' Heal Land At"))
-	float HealClipLandAt = 2.0f;
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Heal", meta = (ToolTip = "Heal clip second where his raised hand is held: the clip plays up to here as the heal starts"))
+	float HealClipHoldFrom = 0.20f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Heal", meta = (ToolTip = "Heal clip second the held pose creeps to by the time the health lands; the rest of the clip plays in the heal's tail"))
+	float HealClipHoldTo = 0.40f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Heal", meta = (ToolTip = "Seconds from the heal's start to the held pose"))
+	float HealRiseTime = 0.25f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Heal", meta = (ToolTip = "Glow on his raised hand while the heal channels; it fades when the health lands or the heal is interrupted"))
+	TObjectPtr<UParticleSystem> HealEffect;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Heal", meta = (ToolTip = "Bone or socket the heal's glow follows"))
+	FName HealEffectSocket = TEXT("hand_l");
 
 	UPROPERTY(EditDefaultsOnly, Category = "Player|Attacks", meta = (ToolTip = "Seconds the finishing blow's snap to its spot in front of him takes"))
 	float RiposteSnapTime = 0.15f;
@@ -126,6 +138,9 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Player|Guard", meta = (ToolTip = "cm/s walking with the guard up"))
 	float GuardWalkSpeed = 270.f;
+
+	UPROPERTY(EditAnywhere, Category = "Player|Heal", meta = (ToolTip = "cm/s walking while healing. 150 is where his locomotion blend space plays the pure walk"))
+	float HealWalkSpeed = 150.f;
 
 	// ---- The evade (dodge and backstep) ----
 	// Each plays part of its clip, posed from the dodge's own clock (so it pauses in hit-stop), and leaves fading
@@ -224,7 +239,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Player|Clips", meta = (ToolTip = "Clip second the knockdown's fall starts from (skips a standing stagger: the hit is the impact)"))
 	float KnockdownFallFrom = 0.35f;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Player|Clips", meta = (ToolTip = "Its first HealCast seconds play during the heal"))
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Heal", meta = (ToolTip = "Posed from the heal's own clock: up to Heal Clip Hold From, a creep to Heal Clip Hold To while it channels, then the rest in the tail. Moving, it plays over the walk's upper body"))
 	TObjectPtr<UAnimSequenceBase> HealClip;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Player|Clips", meta = (ToolTip = "Looped while sprinting"))
@@ -310,7 +325,7 @@ public:
 	FString DebugLine() const;
 	FString LastEventText() const { return LastEventTime > 0.f ? LastEvent : FString(); }
 
-	// Puts everything back for a retry: full health, both heal charges, full stamina, no fragments, back at the start.
+	// Puts everything back for a retry: full health, every heal charge, full stamina, no fragments, back at the start.
 	void ResetPlayer();
 
 	// Shakes the camera, as on a heavy hit.
@@ -370,6 +385,8 @@ private:
 	void TickGuardVisuals();
 	void PushBack(float Distance, float Duration);
 	void TickChargeEffect();
+	void TickHealVisuals();
+	void StopHealEffect();
 	void TickMovement();
 	void SyncCombatant();
 	void ApplyGuardTuning();
@@ -411,6 +428,12 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UParticleSystemComponent> ChargeFX;
+
+	UPROPERTY()
+	TObjectPtr<UParticleSystemComponent> HealFX;
+
+	UPROPERTY()
+	TObjectPtr<UAnimMontage> HealMontage; // the heal clip on the slot, posed every tick while healing
 
 	UPROPERTY()
 	TArray<TObjectPtr<UParticleSystemComponent>> EvadeTrails;

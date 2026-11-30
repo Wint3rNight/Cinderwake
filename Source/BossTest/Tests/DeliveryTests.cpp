@@ -99,4 +99,74 @@ bool FDeliveryProjectileRange::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeliveryTetherDrain, "BossTest.Combat.Delivery.TetherDrain", DeliveryTestFlags)
+bool FDeliveryTetherDrain::RunTest(const FString& Parameters)
+{
+	// Soul Siphon: the tether snaps once you've been past its break distance, even if you come back; the drain catches
+	// you only within its reach and in front of him.
+	FTether T;
+	T.BreakDistance = 1000.f;
+	T.Track(900.f);
+	TestFalse(TEXT("inside 10 m it holds"), T.bBroken);
+	T.Track(1010.f);
+	T.Track(300.f);
+	TestTrue(TEXT("past 10 m it snaps, for good"), T.bBroken);
+	const FVector Him = FVector::ZeroVector;
+	const FVector Facing(1.f, 0.f, 0.f);
+	TestTrue(TEXT("5 m straight ahead: caught"), FTether::Catches(Him, Facing, FVector(500.f, 0.f, 0.f), 800.f, 60.f));
+	TestTrue(TEXT("55 deg off his front: caught"), FTether::Catches(Him, Facing, FVector(500.f, 0.f, 0.f).RotateAngleAxis(55.f, FVector::UpVector), 800.f, 60.f));
+	TestFalse(TEXT("65 deg off: missed"), FTether::Catches(Him, Facing, FVector(500.f, 0.f, 0.f).RotateAngleAxis(65.f, FVector::UpVector), 800.f, 60.f));
+	TestFalse(TEXT("9 m away: out of reach"), FTether::Catches(Him, Facing, FVector(900.f, 0.f, 0.f), 800.f, 60.f));
+	TestFalse(TEXT("behind him: missed"), FTether::Catches(Him, Facing, FVector(-300.f, 0.f, 0.f), 800.f, 60.f));
+	TestTrue(TEXT("height doesn't count"), FTether::Catches(Him, Facing, FVector(500.f, 0.f, 300.f), 800.f, 60.f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeliverySoulFlight, "BossTest.Combat.Delivery.SoulFlight", DeliveryTestFlags)
+bool FDeliverySoulFlight::RunTest(const FString& Parameters)
+{
+	// Harvested Souls: aimed once at release and never steered. A straight soul flies at its point; the arcing one leaves
+	// to one side and curves onto the same point, a little later; both drop from his head to your chest on the way, then
+	// fly on level.
+	const FVector Head(0.f, 0.f, 400.f);
+	const FVector Chest(1000.f, 0.f, 100.f);
+	FSoulFlight Straight = FSoulFlight::Aimed(Head, Chest, 1400.f, 1800.f, 0.f);
+	TestEqual(TEXT("straight: there after 10 m / 14 m/s"), Straight.ArriveAfter, 1000.f / 1400.f, 0.001f);
+	for (int32 i = 0; i < 60 && Straight.Age < Straight.ArriveAfter - 1e-4f; ++i)
+	{
+		Straight.Advance(FMath::Min(1.f / 60.f, Straight.ArriveAfter - Straight.Age));
+	}
+	TestTrue(FString::Printf(TEXT("straight: reaches the point (%.1f cm off)"), FVector::Dist(Straight.Position, Chest)), FVector::Dist(Straight.Position, Chest) < 2.f);
+
+	FSoulFlight Arc = FSoulFlight::Aimed(Head, Chest, 1400.f, 1800.f, 50.f);
+	const float Off = FMath::RadiansToDegrees(FMath::Atan2(Arc.Heading.Y, Arc.Heading.X));
+	TestEqual(TEXT("arc: leaves 50 deg off the line"), Off, 50.f, 0.1f);
+	TestTrue(FString::Printf(TEXT("arc: takes longer (%.2f s against %.2f)"), Arc.ArriveAfter, Straight.ArriveAfter), Arc.ArriveAfter > Straight.ArriveAfter + 0.05f);
+	float Widest = 0.f;
+	while (Arc.Age < Arc.ArriveAfter - 1e-4f)
+	{
+		Arc.Advance(FMath::Min(1.f / 60.f, Arc.ArriveAfter - Arc.Age));
+		Widest = FMath::Max(Widest, Arc.Position.Y);
+	}
+	TestTrue(FString::Printf(TEXT("arc: lands on the same point (%.1f cm off)"), FVector::Dist(Arc.Position, Chest)), FVector::Dist(Arc.Position, Chest) < 5.f);
+	TestTrue(FString::Printf(TEXT("arc: swings wide on the way (%.0f cm to the side)"), Widest), Widest > 200.f);
+	const double HeightThere = Arc.Position.Z;
+	Arc.Advance(0.2f);
+	TestEqual(TEXT("after the point it flies level"), Arc.Position.Z, HeightThere, 0.5);
+
+	FSoulFlight Ranged = FSoulFlight::Aimed(Head, Chest, 1400.f, 1800.f, -50.f);
+	int32 Steps = 0;
+	while (!Ranged.IsSpent() && Steps < 1000)
+	{
+		Ranged.Advance(1.f / 60.f);
+		++Steps;
+	}
+	TestTrue(TEXT("the other side's arc curves the other way"), FSoulFlight::Aimed(Head, Chest, 1400.f, 1800.f, -50.f).Heading.Y < 0.f);
+	TestEqual(TEXT("never past its range"), Ranged.Travelled, 1800.f, 0.1f);
+	FSoulFlight Here = FSoulFlight::Aimed(Head, Head, 1400.f, 1800.f, 50.f);
+	Here.Advance(0.1f);
+	TestTrue(TEXT("aimed at its own spot: still flies, no NaN"), !Here.Position.ContainsNaN() && Here.Travelled > 0.f);
+	return true;
+}
+
 #endif

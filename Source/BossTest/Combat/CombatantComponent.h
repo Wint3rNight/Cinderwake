@@ -17,6 +17,7 @@ class BOSSTEST_API UCombatantComponent : public UActorComponent
 	GENERATED_BODY()
 
 public:
+	void ApplyTuning(); // copies the editable numbers (max health, poise, stagger) into the combat state
 	UCombatantComponent();
 	virtual void BeginPlay() override;
 #if WITH_EDITOR
@@ -68,7 +69,6 @@ public:
 	FOnCombatHitResolved OnHitResolved;
 
 private:
-	void ApplyTuning();
 
 	class USkeletalMeshComponent* OwnerMesh() const;
 	void StartRagdoll();

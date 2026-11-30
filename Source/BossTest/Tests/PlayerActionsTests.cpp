@@ -1,6 +1,7 @@
 // The player's action rules.
 #include "Misc/AutomationTest.h"
 #include "Player/PlayerActions.h"
+#include "Player/HealPose.h"
 #include "Player/KnockdownPlan.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -151,13 +152,12 @@ bool FActionsDodgeTimings::RunTest(const FString& Parameters)
 	FPlayerActions A = MakeActions();
 	TestTrue(TEXT("a dodge toward the held direction"), Same(PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move()), { C::StartDodge }));
 	TestEqual(TEXT("28 spent"), A.Stamina.Current, 92.f, ActionsTol);
-	A.Tick(Frame(0.21f).Move());
-	TestTrue(TEXT("invulnerable at 0.21 s"), A.IsInvulnerable());
+	A.Tick(Frame(0.29f).Move());
+	TestTrue(TEXT("invulnerable at 0.29 s"), A.IsInvulnerable());
 	A.Tick(Frame(0.02f).Move());
-	TestFalse(TEXT("not at 0.23 s"), A.IsInvulnerable());
-	A.Tick(Frame(0.07f).Move());
-	TestTrue(TEXT("a second dodge at 0.30 s is held"), PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move()).IsEmpty());
-	TestTrue(TEXT("and comes out at 0.40 s (the feel pass, 2026-11-25)"), Same(A.Tick(Frame(0.10f).Move()), { C::EndDodge, C::StartDodge }));
+	TestFalse(TEXT("not at 0.31 s"), A.IsInvulnerable());
+	TestTrue(TEXT("a second dodge at 0.31 s is held"), PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move()).IsEmpty());
+	TestTrue(TEXT("and comes out at 0.50 s"), Same(A.Tick(Frame(0.19f).Move()), { C::EndDodge, C::StartDodge }));
 	TestEqual(TEXT("another 28"), A.Stamina.Current, 64.f, ActionsTol);
 	return true;
 }
@@ -197,7 +197,7 @@ bool FActionsDodgePressSweep::RunTest(const FString& Parameters)
 		}
 		else
 		{
-			const float Want = FMath::Max(PressAt, 0.40f);
+			const float Want = FMath::Max(PressAt, 0.50f);
 			TestTrue(FString::Printf(TEXT("pressed at %.2f s: out at %.2f (got %.2f)"), PressAt, Want, FiredAt), FMath::Abs(FiredAt - Want) <= 0.011f);
 		}
 		TestFalse(FString::Printf(TEXT("pressed at %.2f s: never a refusal flash"), PressAt), bRefused);
@@ -230,7 +230,7 @@ bool FActionsHeldDodgeExhausted::RunTest(const FString& Parameters)
 	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
 	A.Tick(Frame(0.20f).Move());
 	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
-	const FPlayerCommands Out = A.Tick(Frame(0.20f).Move());
+	const FPlayerCommands Out = A.Tick(Frame(0.30f).Move());
 	TestTrue(TEXT("refused and shown"), Out.Contains(C::RefuseInput) && !Out.Contains(C::StartDodge));
 	return true;
 }
@@ -249,8 +249,8 @@ bool FActionsBackstepWithoutDirection::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsSteerFromReDodge, "BossTest.Player.Actions.SteerFromReDodge", ActionsTestFlags)
 bool FActionsSteerFromReDodge::RunTest(const FString& Parameters)
 {
-	// From the re-dodge point the stick takes over (the push hands its speed to the run) while the state stays Dodging,
-	// so attacks still wait for the lock. With no stick it settles as before.
+	// From the steering point (0.40 s) the stick takes over (the push hands its speed to the run) while the state stays
+	// Dodging, so another dodge and attacks still wait for 0.50 s. With no stick it settles as before.
 	FPlayerActions A = MakeActions();
 	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
 	TestTrue(TEXT("nothing before 0.40"), A.Tick(Frame(0.39f).Move()).IsEmpty());
@@ -258,8 +258,15 @@ bool FActionsSteerFromReDodge::RunTest(const FString& Parameters)
 	TestTrue(TEXT("at 0.40 the push hands over"), Same(A.Tick(Frame(0.01f).Move()), { C::ReleaseDodge }));
 	TestTrue(TEXT("he steers, still dodging"), A.CanSteer() && A.GetState() == EPlayerState::Dodging);
 	TestTrue(TEXT("only once"), A.Tick(Frame(0.05f).Move()).IsEmpty());
-	A.Tick(Frame(0.27f).Move());
-	TestTrue(TEXT("free at 0.72"), A.GetState() == EPlayerState::Free);
+	TestTrue(TEXT("a dodge pressed while steering at 0.45 s is held"), PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move()).IsEmpty());
+	TestFalse(TEXT("not out at 0.49 s"), A.Tick(Frame(0.04f).Move()).Contains(C::StartDodge));
+	TestTrue(TEXT("out at 0.50 s"), A.Tick(Frame(0.01f).Move()).Contains(C::StartDodge));
+
+	FPlayerActions S = MakeActions();
+	PressNow(S, EPlayerInput::Dodge, Frame(0.f).Move());
+	S.Tick(Frame(0.40f).Move());
+	S.Tick(Frame(0.32f).Move());
+	TestTrue(TEXT("free at 0.72"), S.GetState() == EPlayerState::Free);
 
 	FPlayerActions B = MakeActions();
 	PressNow(B, EPlayerInput::Dodge, Frame(0.f).Move());
@@ -429,10 +436,13 @@ bool FActionsHealFlow::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the heal starts"), Same(PressNow(A, EPlayerInput::Heal), { C::StartHeal }));
 	TestTrue(TEXT("nothing at 1.29 s"), A.Tick(Frame(1.29f)).IsEmpty());
 	TestTrue(TEXT("lands at 1.30 s"), Same(A.Tick(Frame(0.01f)), { C::FinishHeal }));
-	TestEqual(TEXT("one charge left"), A.GetHealCharges(), 1);
+	TestEqual(TEXT("two charges left"), A.GetHealCharges(), 2);
 	TestTrue(TEXT("still in its tail"), A.GetState() == EPlayerState::Healing);
 	A.Tick(Frame(0.40f));
 	TestTrue(TEXT("free at 1.70"), A.GetState() == EPlayerState::Free);
+	PressNow(A, EPlayerInput::Heal);
+	A.Tick(Frame(1.7f));
+	TestEqual(TEXT("one left"), A.GetHealCharges(), 1);
 	PressNow(A, EPlayerInput::Heal);
 	A.Tick(Frame(1.7f));
 	TestEqual(TEXT("none left"), A.GetHealCharges(), 0);
@@ -447,7 +457,7 @@ bool FActionsHealInterruptedKeepsCharge::RunTest(const FString& Parameters)
 	PressNow(A, EPlayerInput::Heal);
 	A.Tick(Frame(1.0f));
 	TestTrue(TEXT("a hit interrupts it"), Same(A.OnHit(false), { C::CancelHeal, C::PlayHitReact }));
-	TestEqual(TEXT("the charge is kept"), A.GetHealCharges(), 2);
+	TestEqual(TEXT("the charge is kept"), A.GetHealCharges(), 3);
 	A.Tick(Frame(0.35f));
 	A.Tick(Frame(0.15f));
 	TestTrue(TEXT("refused 0.5 s after the interruption"), PressNow(A, EPlayerInput::Heal).IsEmpty());
@@ -471,7 +481,7 @@ bool FActionsHealIsCommitted::RunTest(const FString& Parameters)
 	TestTrue(TEXT("pressed at 1.10: held"), PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move()).IsEmpty());
 	A.Tick(Frame(0.19f).Move());
 	TestTrue(TEXT("at 1.30: the health, then the dodge"), Same(A.Tick(Frame(0.01f).Move()), { C::FinishHeal, C::StartDodge }));
-	TestEqual(TEXT("one charge used"), A.GetHealCharges(), 1);
+	TestEqual(TEXT("one charge used"), A.GetHealCharges(), 2);
 	return true;
 }
 
@@ -495,7 +505,7 @@ bool FActionsHealTail::RunTest(const FString& Parameters)
 	PressNow(H, EPlayerInput::Heal);
 	H.Tick(Frame(1.50f));
 	TestTrue(TEXT("a hit in the tail is a plain hit reaction"), Same(H.OnHit(false), { C::PlayHitReact }));
-	TestEqual(TEXT("the charge was used"), H.GetHealCharges(), 1);
+	TestEqual(TEXT("the charge was used"), H.GetHealCharges(), 2);
 	return true;
 }
 
@@ -551,7 +561,7 @@ bool FActionsResetRestores::RunTest(const FString& Parameters)
 	A.Reset();
 	TestEqual(TEXT("full stamina"), A.Stamina.Current, 120.f, ActionsTol);
 	TestFalse(TEXT("not exhausted"), A.Stamina.bExhausted);
-	TestEqual(TEXT("both charges"), A.GetHealCharges(), 2);
+	TestEqual(TEXT("every charge"), A.GetHealCharges(), 3);
 	TestTrue(TEXT("free"), A.GetState() == EPlayerState::Free);
 	TestTrue(TEXT("empty buffer"), A.Buffer.Peek() == EPlayerInput::None);
 	return true;
@@ -622,11 +632,76 @@ bool FActionsDefaultsMatchSpec::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the sprint attack after 0.25 s of sprint"), T.SprintAttackAfter, 0.25f);
 	TestTrue(TEXT("guard: up in 0.18 s, 10/s held, 1.5 per point blocked"), T.GuardRaiseTime == 0.18f && T.GuardDrain == 10.f && T.BlockCostPerDamage == 1.5f);
 	TestTrue(TEXT("block-stun 0.32 s, 0.70 s heavy, a 1.0 s break"), T.BlockStun == 0.32f && T.HeavyBlockStun == 0.70f && T.GuardBreakStun == 1.0f);
-	TestTrue(TEXT("perfect guard: 0.04-0.18 s after the press, a 0.80 s lockout, 0.6 per point"), T.PerfectGuardFrom == 0.04f && T.PerfectGuardUntil == 0.18f && T.PerfectGuardLockout == 0.80f && T.PerfectGuardCostPerDamage == 0.6f);
+	TestTrue(TEXT("perfect guard: 0.04-0.24 s after the press, a 0.80 s lockout, 0.6 per point"), T.PerfectGuardFrom == 0.04f && T.PerfectGuardUntil == 0.24f && T.PerfectGuardLockout == 0.80f && T.PerfectGuardCostPerDamage == 0.6f);
+	TestTrue(TEXT("dodge: invulnerable 0.30 s, steering from 0.40, another dodge from 0.50"), T.DodgeIFrames == 0.30f && T.DodgeSteerAt == 0.40f && T.ReDodgeAt == 0.50f);
+	TestTrue(TEXT("three heals of 120"), T.HealCharges == 3 && T.HealAmount == 120.f);
 	TestTrue(TEXT("deflect-stun 0.15 s, 0.30 s heavy"), T.DeflectStun == 0.15f && T.HeavyDeflectStun == 0.30f);
 	FPlayerActions A;
 	A.Reset();
 	TestEqual(TEXT("Reset applies them"), A.Stamina.Current, 150.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsDodgeMashingHasGaps, "BossTest.Player.Actions.DodgeMashingHasGaps", ActionsTestFlags)
+bool FActionsDodgeMashingHasGaps::RunTest(const FString& Parameters)
+{
+	// Mashing dodge must leave you hittable between dodges: each dodge's invulnerability ends well before the next can
+	// start. Measured: mash for two seconds and count the time spent invulnerable.
+	FPlayerActions A = MakeActions();
+	A.Tuning.StaminaMax = 1000.f;
+	A.Reset();
+	float Invulnerable = 0.f;
+	float Longest = 0.f;
+	float Run = 0.f;
+	for (int32 i = 0; i < 200; ++i)
+	{
+		PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
+		A.Tick(Frame(0.01f).Move());
+		if (A.IsInvulnerable())
+		{
+			Invulnerable += 0.01f;
+			Run += 0.01f;
+			Longest = FMath::Max(Longest, Run);
+		}
+		else
+		{
+			Run = 0.f;
+		}
+	}
+	TestTrue(FString::Printf(TEXT("invulnerable %.0f%% of the time (under 65%%)"), Invulnerable / 2.f * 100.f), Invulnerable / 2.f < 0.65f);
+	TestTrue(FString::Printf(TEXT("never more than one dodge's worth in a row (%.2f s)"), Longest), Longest <= A.Tuning.DodgeIFrames + 0.011f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsHealWalks, "BossTest.Player.Actions.HealWalks", ActionsTestFlags)
+bool FActionsHealWalks::RunTest(const FString& Parameters)
+{
+	// You can walk while healing; it's still committed (no dodge before the health) and a hit still interrupts it.
+	FPlayerActions A = MakeActions();
+	PressNow(A, EPlayerInput::Heal);
+	A.Tick(Frame(0.50f).Move());
+	TestTrue(TEXT("healing, and you can steer"), A.GetState() == EPlayerState::Healing && A.CanSteer());
+	TestFalse(TEXT("moving doesn't cancel it"), A.Tick(Frame(0.50f).Move()).Contains(C::CancelHeal));
+	TestTrue(TEXT("the health still lands at 1.30 s"), Same(A.Tick(Frame(0.30f).Move()), { C::FinishHeal }));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsHealPose, "BossTest.Player.Actions.HealPose", ActionsTestFlags)
+bool FActionsHealPose::RunTest(const FString& Parameters)
+{
+	// The heal clip: up to the raised hand, a slow creep while it channels, the rest after the health lands.
+	FHealPose P;
+	TestEqual(TEXT("starts at the clip's start"), P.ClipTime(0.f), 0.f, 0.001f);
+	TestEqual(TEXT("the raised hand by 0.25 s"), P.ClipTime(0.25f), 0.20f, 0.001f);
+	TestEqual(TEXT("still near it as the health lands"), P.ClipTime(1.30f), 0.40f, 0.001f);
+	TestEqual(TEXT("the clip's end as the heal ends"), P.ClipTime(1.70f), 0.97f, 0.001f);
+	TestEqual(TEXT("and holds there after"), P.ClipTime(5.f), 0.97f, 0.001f);
+	bool bForward = true;
+	for (float T = 0.01f; T <= 1.70f; T += 0.01f)
+	{
+		bForward &= P.ClipTime(T) >= P.ClipTime(T - 0.01f);
+	}
+	TestTrue(TEXT("never plays backwards"), bForward);
 	return true;
 }
 
@@ -944,10 +1019,10 @@ bool FActionsFreshPressWindow::RunTest(const FString& Parameters)
 	FPlayerActions A = MakeActions();
 	TestTrue(TEXT("a press from free raises the guard"), Same(A.Tick(Frame(0.f).GuardPressed()), { C::StartGuard }));
 	TestTrue(TEXT("and opens a window"), A.HasPerfectWindow());
-	A.Tick(Frame(0.18f).Guard());
-	TestTrue(TEXT("still open at 0.18 s"), A.HasPerfectWindow());
+	A.Tick(Frame(0.24f).Guard());
+	TestTrue(TEXT("still open at 0.24 s"), A.HasPerfectWindow());
 	A.Tick(Frame(0.01f).Guard());
-	TestFalse(TEXT("closed after 0.18 s"), A.HasPerfectWindow());
+	TestFalse(TEXT("closed after 0.24 s"), A.HasPerfectWindow());
 	return true;
 }
 
@@ -977,13 +1052,13 @@ bool FActionsWhiffLocksOut::RunTest(const FString& Parameters)
 {
 	FPlayerActions A = MakeActions();
 	A.Tick(Frame(0.f).GuardPressed());
-	A.Tick(Frame(0.19f).Guard()); // the window ended at 0.18 s with no hit: locked out until 0.98 s
+	A.Tick(Frame(0.25f).Guard()); // the window ended at 0.24 s with no hit: locked out until 1.04 s
 	A.Tick(Frame(0.f));            // released
-	A.Tick(Frame(0.78f));          // 0.97 s
+	A.Tick(Frame(0.78f));          // 1.03 s
 	A.Tick(Frame(0.f).GuardPressed());
 	TestTrue(TEXT("0.79 s after the window's end: a normal guard"), A.GetState() == EPlayerState::Guard && !A.HasPerfectWindow());
 	A.Tick(Frame(0.f));            // released (no window, so not a whiff)
-	A.Tick(Frame(0.02f));          // 0.99 s
+	A.Tick(Frame(0.02f));          // 1.05 s
 	A.Tick(Frame(0.f).GuardPressed());
 	TestTrue(TEXT("0.81 s after: a window again"), A.HasPerfectWindow());
 	return true;
@@ -992,18 +1067,18 @@ bool FActionsWhiffLocksOut::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsEarlyReleaseWhiff, "BossTest.Player.Actions.EarlyReleaseIsAWhiff", ActionsTestFlags)
 bool FActionsEarlyReleaseWhiff::RunTest(const FString& Parameters)
 {
-	// Tapping can't dodge the lockout: releasing at 0.05 s counts from where the window would have ended (0.18 s).
+	// Tapping can't dodge the lockout: releasing at 0.05 s counts from where the window would have ended (0.24 s).
 	FPlayerActions A = MakeActions();
 	A.Tick(Frame(0.f).GuardPressed());
 	A.Tick(Frame(0.05f).Guard());
-	A.Tick(Frame(0.f));            // released at 0.05 s: locked out until 0.98 s
-	A.Tick(Frame(0.92f));          // 0.97 s
+	A.Tick(Frame(0.f));            // released at 0.05 s: locked out until 1.04 s
+	A.Tick(Frame(0.98f));          // 1.03 s
 	A.Tick(Frame(0.f).GuardPressed());
-	TestFalse(TEXT("no window at 0.97 s"), A.HasPerfectWindow());
+	TestFalse(TEXT("no window at 1.03 s"), A.HasPerfectWindow());
 	A.Tick(Frame(0.f));
-	A.Tick(Frame(0.02f));          // 0.99 s
+	A.Tick(Frame(0.02f));          // 1.05 s
 	A.Tick(Frame(0.f).GuardPressed());
-	TestTrue(TEXT("a window at 0.99 s"), A.HasPerfectWindow());
+	TestTrue(TEXT("a window at 1.05 s"), A.HasPerfectWindow());
 	return true;
 }
 
@@ -1013,7 +1088,7 @@ bool FActionsAnyHitClearsLockout::RunTest(const FString& Parameters)
 	// An early press on hit one becomes a block; that block clears the lockout, so hit two can be perfected.
 	FPlayerActions A = MakeActions();
 	A.Tick(Frame(0.f).GuardPressed());
-	A.Tick(Frame(0.2f).Guard());   // whiffed
+	A.Tick(Frame(0.25f).Guard());  // whiffed
 	A.OnBlock(35.f, false);
 	A.Tick(Frame(0.32f));          // released during the stun: free when it ends
 	A.Tick(Frame(0.f).GuardPressed());

@@ -44,7 +44,9 @@ enum class EAttackDelivery : uint8
 {
 	None,
 	Ring,        // a shockwave from the floor under the socket (Judgment Slam)
-	Projectile   // a straight shot from the socket at the target (Soul Mark)
+	Projectile,  // a straight shot from the socket at the target (Soul Mark)
+	Drain,       // a tether from the socket to the target through the windup, then one drain (Soul Siphon)
+	Souls        // souls appear circling the socket during the windup, then fly at the target one at a time (Harvested Souls)
 };
 
 // An effect tied to a moment in the attack's clip, like the hammer's glow during a hold or dust on impact.
@@ -259,16 +261,16 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Delivery")
 	EAttackDelivery Delivery = EAttackDelivery::None;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Clip second it launches at, like the moment the hammer hits the floor"))
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Clip second it launches at, like the moment the hammer hits the floor. Souls: when they appear (it can be in the windup)"))
 	float DeliveryClipAt = 0.f;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Where it starts: the ring under this socket, the projectile at it"))
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Where it starts: the ring under this socket, the projectile at it. Empty: a ring centred on him, starting at his body's edge"))
 	FName DeliverySocket;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "cm/s: the ring's growth or the projectile's speed"))
 	float DeliverySpeed = 1000.f;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "cm: the ring's largest radius, or the projectile's range"))
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "cm: how far the ring spreads (from the impact, or from his body's edge when it's centred on him), or the projectile's range"))
 	float DeliveryReach = 500.f;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "cm: the projectile's radius"))
@@ -300,6 +302,64 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Where the projectile ends: on a hit or a wall"))
 	TObjectPtr<UParticleSystem> DeliveryImpactEffect;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Drain: the tether snaps for good once the target is further than this (cm)"))
+	float TetherBreakDistance = 1000.f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Drain: it only catches a target within this many degrees of his facing (Delivery Reach is how far)"))
+	float DrainHalfAngle = 60.f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Drain: the tether's look, from the delivery socket to the target"))
+	TObjectPtr<UParticleSystem> TetherEffect;
+
+	// ---- Souls: Harvested Souls. They appear at Delivery Clip At, circling the delivery socket; the first flies as the hit
+	// window opens, the rest one by one after it. Delivery Speed, Reach, Radius, Damage, Lead Max and the effects apply to each.
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "How many souls circle him"))
+	int32 SoulCount = 3;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Real seconds between one soul flying and the next"))
+	float SoulInterval = 0.75f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Real seconds a soul brightens before it flies: its tell"))
+	float SoulTell = 0.25f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "How far from the socket they circle (cm)"))
+	float SoulOrbitRadius = 90.f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "How far above the socket they circle (cm)"))
+	float SoulOrbitHeight = 60.f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Degrees per second they go round"))
+	float SoulOrbitSpeed = 200.f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "The last soul curves in from the side: how many degrees off the straight line it leaves. The first flies at you, the second where you're heading"))
+	float SoulArcDegrees = 50.f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Played on a soul as it starts to brighten"))
+	TObjectPtr<UParticleSystem> SoulTellEffect;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "How much bigger a soul grows while it brightens"))
+	float SoulTellScale = 1.6f;
+
+	// Real seconds from the attack's start to when soul Index flies.
+	float SoulReleaseTime(int32 Index) const { return Windup + SoulInterval * Index; }
+
+	// ---- Rise: lifting the attacker during the windup (the Finale) ----
+	UPROPERTY(EditAnywhere, Category = "Rise", meta = (ToolTip = "How high he lifts during the windup (cm); only his mesh moves, his capsule stays on the floor. 0 = none"))
+	float RiseHeight = 0.f;
+
+	UPROPERTY(EditAnywhere, Category = "Rise", meta = (ToolTip = "Real second he reaches the top"))
+	float RiseUntil = 0.6f;
+
+	UPROPERTY(EditAnywhere, Category = "Rise", meta = (ToolTip = "Real seconds he takes to drop back down, ending as the hit window opens"))
+	float DropTime = 0.2f;
+
+	// ---- Soul Exposure: part of the recovery where his poise takes extra damage ----
+	UPROPERTY(EditAnywhere, Category = "Exposure", meta = (ToolTip = "Real seconds into the recovery the exposure starts"))
+	float ExposedFrom = 0.f;
+
+	UPROPERTY(EditAnywhere, Category = "Exposure", meta = (ToolTip = "Real seconds he stays exposed. 0 = never"))
+	float ExposedFor = 0.f;
 
 	// ---- Effects ----
 	UPROPERTY(EditAnywhere, Category = "Effects")

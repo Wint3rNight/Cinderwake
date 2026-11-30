@@ -3,6 +3,7 @@
 #include "Combat/AttackComponent.h"
 #include "Combat/AttackDefinition.h"
 #include "Combat/CombatantComponent.h"
+#include "Combat/Lunge.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -72,7 +73,10 @@ void UDeliveryComponent::ClearAll()
 	OwnedEdges.Reset();
 	Rings.Reset();
 	Projectiles.Reset();
+	Souls.Reset();
 	DirectResults.Reset();
+	bTether = false;
+	Tether = FLiveTether();
 }
 
 void UDeliveryComponent::NoteDirectResult(uint32 AttackInstance, int32 TargetKey)
@@ -96,7 +100,12 @@ void UDeliveryComponent::LaunchRing(const UAttackDefinition& Definition, uint32 
 {
 	FLiveRing& R = Rings.AddDefaulted_GetRef();
 	R.Ring.Speed = Definition.DeliverySpeed;
-	R.Ring.MaxRadius = Definition.DeliveryReach;
+	// A burst centred on him (no socket) starts at his body's edge, so its reach counts from his body, like every other
+	// distance in the fight.
+	const ACharacter* Body = Cast<ACharacter>(GetOwner());
+	const float Start = Definition.DeliverySocket.IsNone() && Body ? Body->GetCapsuleComponent()->GetScaledCapsuleRadius() : 0.f;
+	R.Ring.Radius = Start;
+	R.Ring.MaxRadius = Start + Definition.DeliveryReach;
 	R.Ring.Skip = DirectResults.FindRef(AttackInstance); // a copy: it survives the slam being interrupted
 	R.AttackInstance = AttackInstance;
 	R.Id = UAttackComponent::AllocateInstanceId();
@@ -207,7 +216,8 @@ FHitOutcome UDeliveryComponent::Resolve(UCombatantComponent* Victim, uint32 Id, 
 void UDeliveryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
-	if (Rings.Num() == 0 && Projectiles.Num() == 0)
+	TickTether();
+	if (Rings.Num() == 0 && Projectiles.Num() == 0 && Souls.Num() == 0)
 	{
 		return;
 	}
@@ -261,32 +271,10 @@ void UDeliveryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 		const FVector From = P.Flight.Position;
 		FVector To = P.Flight.Advance(DeltaTime);
 		bool bEnded = P.Flight.IsSpent();
-		// Walls stop it.
-		FHitResult Wall;
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(DeliveryProjectile), false, GetOwner());
-		// Static geometry only: a channel trace would also stop at the player's capsule, and a dodged shot must fly on.
-		if (GetWorld()->SweepSingleByObjectType(Wall, From, To, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(P.Radius), Params))
+		if (StepShot(From, To, P.Radius, P.Id, P.Damage, P.bSoulFragment, P.Age, P.Registry, P.HitStop, Victims))
 		{
-			To = Wall.Location;
 			P.Flight.Position = To;
 			bEnded = true;
-		}
-		for (UCombatantComponent* Victim : Victims)
-		{
-			const ACharacter* Body = Cast<ACharacter>(Victim->GetOwner());
-			if (!Body)
-			{
-				continue;
-			}
-			const UCapsuleComponent* Capsule = Body->GetCapsuleComponent();
-			if (SegmentHitsCapsule(From, To, P.Radius, Capsule->GetComponentLocation(), Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight()))
-			{
-				const FHitOutcome Out = Resolve(Victim, P.Id, P.Damage, P.bSoulFragment, P.Age, P.Registry, P.HitStop);
-				if (Out.Result == EHitResult::Hit)
-				{
-					bEnded = true; // resolved on contact; a dodged one flies on
-				}
-			}
 		}
 		if (UParticleSystemComponent* Look = P.Effect.Get())
 		{
@@ -306,4 +294,310 @@ void UDeliveryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 			Projectiles.RemoveAtSwap(i);
 		}
 	}
+	TickSouls(DeltaTime, Victims, bDraw);
+}
+
+bool UDeliveryComponent::StepShot(const FVector& From, FVector& To, float Radius, uint32 Id, float Damage, bool bSoulFragment, float Age,
+	FHitRegistry& Registry, float HitStop, const TArray<UCombatantComponent*>& Victims)
+{
+	bool bEnded = false;
+	// Walls stop it. Static geometry only: a channel trace would also stop at the player's capsule, and a dodged shot must
+	// fly on.
+	FHitResult Wall;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(DeliveryProjectile), false, GetOwner());
+	if (GetWorld()->SweepSingleByObjectType(Wall, From, To, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(Radius), Params))
+	{
+		To = Wall.Location;
+		bEnded = true;
+	}
+	for (UCombatantComponent* Victim : Victims)
+	{
+		const ACharacter* Body = Cast<ACharacter>(Victim->GetOwner());
+		if (!Body)
+		{
+			continue;
+		}
+		const UCapsuleComponent* Capsule = Body->GetCapsuleComponent();
+		if (SegmentHitsCapsule(From, To, Radius, Capsule->GetComponentLocation(), Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight()))
+		{
+			if (Resolve(Victim, Id, Damage, bSoulFragment, Age, Registry, HitStop).Result == EHitResult::Hit)
+			{
+				bEnded = true; // resolved on contact; a dodged one flies on
+			}
+		}
+	}
+	return bEnded;
+}
+
+void UDeliveryComponent::SummonSouls(const UAttackDefinition& Definition, uint32 AttackInstance, AActor* Target, float FirstFlightIn)
+{
+	const int32 Count = FMath::Max(1, Definition.SoulCount);
+	for (int32 i = 0; i < Count; ++i)
+	{
+		FLiveSoul& S = Souls.AddDefaulted_GetRef();
+		S.AttackInstance = AttackInstance;
+		S.Id = UAttackComponent::AllocateInstanceId();
+		S.Index = i;
+		S.Count = Count;
+		S.FlyIn = FMath::Max(0.f, FirstFlightIn) + Definition.SoulInterval * i;
+		S.Target = Target;
+		S.Socket = Definition.DeliverySocket;
+		S.OrbitRadius = Definition.SoulOrbitRadius;
+		S.OrbitHeight = Definition.SoulOrbitHeight;
+		S.OrbitSpeed = Definition.SoulOrbitSpeed;
+		S.Tell = Definition.SoulTell;
+		S.TellScale = Definition.SoulTellScale;
+		S.ArcDegrees = Definition.SoulArcDegrees;
+		S.Speed = Definition.DeliverySpeed;
+		S.Reach = Definition.DeliveryReach;
+		S.LeadMax = Definition.DeliveryLeadMax;
+		S.Radius = Definition.DeliveryRadius;
+		S.Damage = Definition.DeliveryDamage;
+		S.HitStop = Definition.DeliveryHitStop;
+		S.EffectScale = Definition.DeliveryEffectScale;
+		S.bSoulFragment = Definition.bDeliverySoulFragment;
+		S.Impact = Definition.DeliveryImpactEffect;
+		S.TellEffect = Definition.SoulTellEffect;
+		if (Definition.DeliveryEffect)
+		{
+			if (UParticleSystemComponent* Look = UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Definition.DeliveryEffect, SoulPosition(S),
+				FRotator::ZeroRotator, FVector(S.EffectScale), false))
+			{
+				Owned.Add(Look);
+				S.Effect = Look;
+			}
+		}
+	}
+	UE_LOG(LogTemp, Log, TEXT("BossTest: %s summons %d souls (first flies in %.2f s)"), *GetOwner()->GetName(), Count, FirstFlightIn);
+}
+
+void UDeliveryComponent::DismissSouls(uint32 AttackInstance)
+{
+	for (int32 i = Souls.Num() - 1; i >= 0; --i)
+	{
+		if (Souls[i].AttackInstance == AttackInstance && !Souls[i].bFlying)
+		{
+			DestroyEffect(Souls[i].Effect);
+			Souls.RemoveAt(i);
+		}
+	}
+}
+
+int32 UDeliveryComponent::GetCirclingSouls() const
+{
+	int32 Count = 0;
+	for (const FLiveSoul& S : Souls)
+	{
+		Count += S.bFlying ? 0 : 1;
+	}
+	return Count;
+}
+
+FVector UDeliveryComponent::SoulPosition(const FLiveSoul& Soul) const
+{
+	// Evenly spaced round a circle above the socket (his head), all turning together.
+	const ACharacter* Owner = Cast<ACharacter>(GetOwner());
+	const FVector Base = Owner && !Soul.Socket.IsNone() ? Owner->GetMesh()->GetSocketLocation(Soul.Socket) : GetOwner()->GetActorLocation();
+	const float Angle = FMath::DegreesToRadians(Soul.Angle + 360.f * Soul.Index / FMath::Max(1, Soul.Count));
+	return Base + FVector(FMath::Cos(Angle) * Soul.OrbitRadius, FMath::Sin(Angle) * Soul.OrbitRadius, Soul.OrbitHeight);
+}
+
+void UDeliveryComponent::ReleaseSoul(FLiveSoul& Soul)
+{
+	const FVector Here = SoulPosition(Soul);
+	const AActor* Target = Soul.Target.Get();
+	FVector Aim = Target ? Target->GetActorLocation() : Here + GetOwner()->GetActorForwardVector() * 1000.f;
+	float Arc = 0.f;
+	if (Target && Soul.Index == 1 && Soul.LeadMax > 0.f)
+	{
+		// The second soul flies where you're heading (never ahead of a dodge); the flight time depends on the aim, so refine once.
+		const FVector Lead = UCombatantComponent::LeadVelocityOf(Target);
+		for (int32 Pass = 0; Pass < 2; ++Pass)
+		{
+			Aim = InterceptPoint(Target->GetActorLocation(), Lead, FVector::Dist(Here, Aim) / FMath::Max(1.f, Soul.Speed), Soul.LeadMax);
+		}
+	}
+	else if (Soul.Index >= 2)
+	{
+		// The last ones swing out on the side of the circle they're on, then curve in: the arc turns its start direction
+		// toward the soul's own side of the straight line.
+		const float Angle = FMath::DegreesToRadians(Soul.Angle + 360.f * Soul.Index / FMath::Max(1, Soul.Count));
+		const FVector Side(FMath::Cos(Angle), FMath::Sin(Angle), 0.f); // out from the circle's centre
+		const FVector ToAim = Aim - Here;
+		Arc = ToAim.X * Side.Y - ToAim.Y * Side.X >= 0.f ? Soul.ArcDegrees : -Soul.ArcDegrees;
+	}
+	Soul.Flight = FSoulFlight::Aimed(Here, Aim, Soul.Speed, Soul.Reach, Arc);
+	Soul.bFlying = true;
+	++SoulsReleased;
+	if (UParticleSystemComponent* Look = Soul.Effect.Get())
+	{
+		Look->SetWorldScale3D(FVector(Soul.EffectScale));
+	}
+	UE_LOG(LogTemp, Log, TEXT("BossTest: %s's soul %d flies (arc %.0f deg, there in %.2f s)"), *GetOwner()->GetName(), Soul.Index, Arc, Soul.Flight.ArriveAfter);
+}
+
+void UDeliveryComponent::TickSouls(float DeltaTime, const TArray<UCombatantComponent*>& Victims, bool bDraw)
+{
+	for (int32 i = Souls.Num() - 1; i >= 0; --i)
+	{
+		FLiveSoul& S = Souls[i];
+		if (!S.bFlying)
+		{
+			S.Angle = FMath::Fmod(S.Angle + S.OrbitSpeed * DeltaTime, 360.f);
+			S.FlyIn -= DeltaTime;
+			const FVector At = SoulPosition(S);
+			UParticleSystemComponent* Look = S.Effect.Get();
+			if (!S.bTold && S.FlyIn <= S.Tell)
+			{
+				// Its tell: a flash, and it grows until it flies.
+				S.bTold = true;
+				if (UParticleSystem* Flash = S.TellEffect.Get())
+				{
+					UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Flash, At, FRotator::ZeroRotator, FVector(S.EffectScale), true);
+				}
+			}
+			if (Look)
+			{
+				const float Grow = S.bTold && S.Tell > 0.f ? FMath::Clamp(1.f - S.FlyIn / S.Tell, 0.f, 1.f) : 0.f;
+				Look->SetWorldLocation(At);
+				Look->SetWorldScale3D(FVector(S.EffectScale * FMath::Lerp(1.f, S.TellScale, Grow)));
+			}
+			if (bDraw)
+			{
+				DrawDebugSphere(GetWorld(), At, S.Radius, 8, S.bTold ? FColor::White : FColor::Purple, false, 0.f);
+			}
+			if (S.FlyIn <= 0.f)
+			{
+				ReleaseSoul(S);
+			}
+			continue;
+		}
+		const FVector From = S.Flight.Position;
+		FVector To = S.Flight.Advance(DeltaTime);
+		bool bEnded = S.Flight.IsSpent();
+		if (StepShot(From, To, S.Radius, S.Id, S.Damage, S.bSoulFragment, S.Flight.Age, S.Registry, S.HitStop, Victims))
+		{
+			S.Flight.Position = To;
+			bEnded = true;
+		}
+		if (UParticleSystemComponent* Look = S.Effect.Get())
+		{
+			Look->SetWorldLocation(To);
+		}
+		if (bDraw)
+		{
+			DrawDebugSphere(GetWorld(), To, S.Radius, 8, FColor::Purple, false, 0.f);
+		}
+		if (bEnded)
+		{
+			if (UParticleSystem* Impact = S.Impact.Get())
+			{
+				UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Impact, To, FRotator::ZeroRotator, true);
+			}
+			DestroyEffect(S.Effect);
+			Souls.RemoveAt(i);
+		}
+	}
+}
+
+void UDeliveryComponent::StartTether(const UAttackDefinition& Definition, uint32 AttackInstance, AActor* Target)
+{
+	EndTether();
+	if (!Target)
+	{
+		return;
+	}
+	bTether = true;
+	Tether.Rule.BreakDistance = Definition.TetherBreakDistance;
+	Tether.AttackInstance = AttackInstance;
+	Tether.Target = Target;
+	Tether.Socket = Definition.DeliverySocket;
+	Tether.Reach = Definition.DeliveryReach;
+	Tether.HalfAngle = Definition.DrainHalfAngle;
+	Tether.Damage = Definition.DeliveryDamage;
+	Tether.bSoulFragment = Definition.bDeliverySoulFragment;
+	Tether.HitStop = Definition.DeliveryHitStop;
+	Tether.ImpactEffect = Definition.DeliveryImpactEffect;
+	const ACharacter* Owner = Cast<ACharacter>(GetOwner());
+	if (Definition.TetherEffect && Owner)
+	{
+		UParticleSystemComponent* FX = UGameplayStatics::SpawnEmitterAttached(Definition.TetherEffect, Owner->GetMesh(), Tether.Socket,
+			FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::SnapToTarget, false);
+		if (FX)
+		{
+			Owned.Add(FX);
+			Tether.Effect = FX;
+		}
+	}
+	TickTether();
+}
+
+void UDeliveryComponent::TickTether()
+{
+	if (!bTether)
+	{
+		return;
+	}
+	const AActor* Target = Tether.Target.Get();
+	if (!Target)
+	{
+		EndTether();
+		return;
+	}
+	const bool bWasBroken = Tether.Rule.bBroken;
+	Tether.Rule.Track(FVector::Dist2D(GetOwner()->GetActorLocation(), Target->GetActorLocation()));
+	UParticleSystemComponent* FX = Tether.Effect.Get();
+	if (Tether.Rule.bBroken && !bWasBroken)
+	{
+		UE_LOG(LogTemp, Log, TEXT("BossTest: %s's tether snapped: %s got too far"), *GetOwner()->GetName(), *Target->GetName());
+		if (FX)
+		{
+			FX->DeactivateSystem();
+		}
+	}
+	else if (FX && !Tether.Rule.bBroken)
+	{
+		// A beam effect reaches from his hand to your chest; other effects simply stay on his hand.
+		FX->SetBeamEndPoint(0, Target->GetActorLocation() + FVector(0.f, 0.f, 40.f));
+	}
+}
+
+bool UDeliveryComponent::Drain(uint32 AttackInstance)
+{
+	if (!bTether || Tether.AttackInstance != AttackInstance)
+	{
+		return false;
+	}
+	bool bLanded = false;
+	AActor* Target = Tether.Target.Get();
+	UCombatantComponent* Victim = Target ? Target->FindComponentByClass<UCombatantComponent>() : nullptr;
+	if (!Tether.Rule.bBroken && Victim && !Victim->IsDead()
+		&& FTether::Catches(GetOwner()->GetActorLocation(), GetOwner()->GetActorForwardVector(), Target->GetActorLocation(), Tether.Reach, Tether.HalfAngle))
+	{
+		FHitRegistry Registry;
+		const FHitOutcome Outcome = Resolve(Victim, AttackInstance, Tether.Damage, Tether.bSoulFragment, 0.f, Registry, Tether.HitStop);
+		bLanded = Outcome.Result == EHitResult::Hit;
+		if (bLanded)
+		{
+			++DrainsLanded;
+			if (UParticleSystem* Impact = Tether.ImpactEffect.Get())
+			{
+				UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Impact, Target->GetActorLocation(), FRotator::ZeroRotator, FVector(1.f), true);
+			}
+		}
+	}
+	EndTether();
+	return bLanded;
+}
+
+void UDeliveryComponent::EndTether()
+{
+	if (UParticleSystemComponent* FX = Tether.Effect.Get())
+	{
+		Owned.Remove(FX);
+		FX->DeactivateSystem();
+		FX->DestroyComponent();
+	}
+	bTether = false;
+	Tether = FLiveTether();
 }

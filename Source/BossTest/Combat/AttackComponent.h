@@ -84,6 +84,10 @@ public:
 	const UAttackDefinition* GetCurrent() const { return CurrentDefinition; }
 	FAttackSample GetSample() const;
 	float GetElapsed() const { return Elapsed; }
+	// True during the running attack's Soul Exposure (part of its recovery where his poise takes extra damage).
+	bool IsExposed() const;
+	// How high the running attack lifts its owner right now (cm), for tests and the debug overlay.
+	float GetRiseOffset() const { return RiseOffset; }
 	float GetTimeToFree() const;      // attack-clock seconds until the attack frees its owner; 0 when none runs
 
 	// Fires for every hit this component lands (Result == Hit).
@@ -132,6 +136,11 @@ private:
 
 	FAttackTiming Timing;
 	float Elapsed = 0.f;
+	FVector RiseBase = FVector::ZeroVector;  // the mesh's place on the capsule before a rise
+	bool bRising = false;
+	float RiseOffset = 0.f;
+	void ApplyRise();
+	void EndRise();
 	uint32 InstanceId = 0;
 	TWeakObjectPtr<AActor> Target;
 	FHitRegistry Registry;

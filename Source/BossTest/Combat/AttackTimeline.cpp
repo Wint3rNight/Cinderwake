@@ -343,3 +343,19 @@ TArray<FString> ValidateTiming(const FAttackTiming& T)
 	CheckStretch(TEXT("recovery"), T.Recovery - T.RecoveryHold, Shifted.ClipEnd - Shifted.ClipActiveEnd - RecoveryCreep(T));
 	return Out;
 }
+
+float RiseOffsetAt(float T, float Windup, float Height, float RiseUntil, float DropTime)
+{
+	if (Height <= 0.f || T <= 0.f || T >= Windup)
+	{
+		return 0.f;
+	}
+	const float DropFrom = Windup - FMath::Clamp(DropTime, 0.f, Windup);
+	if (T >= DropFrom)
+	{
+		const float Left = (Windup - T) / FMath::Max(Windup - DropFrom, KINDA_SMALL_NUMBER);
+		return Height * (1.f - (1.f - Left) * (1.f - Left)); // falling faster and faster
+	}
+	const float Up = FMath::Clamp(T / FMath::Max(FMath::Min(RiseUntil, DropFrom), KINDA_SMALL_NUMBER), 0.f, 1.f);
+	return Height * FMath::Sin(HALF_PI * Up);
+}
