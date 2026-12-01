@@ -1,12 +1,56 @@
 // The shockwave ring and the projectile.
 #include "Misc/AutomationTest.h"
 #include "Combat/Delivery.h"
+#include "Combat/Lunge.h"
+#include "Player/DodgeProfile.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
 namespace
 {
 	constexpr EAutomationTestFlags DeliveryTestFlags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
+
+	// Someone a homing soul flies at: where they are at time T, the velocity it may lead them by, and whether they're
+	// invulnerable. A dodge (your dodge's distances, its 0.30 s of invulnerability) is never led, and they stand still
+	// after it.
+	struct FSoulTarget
+	{
+		FVector Start = FVector::ZeroVector;
+		FVector Velocity = FVector::ZeroVector;
+		float DodgeAt = -1.f;   // seconds after the soul flies; below 0: no dodge
+		FVector DodgeDir = FVector::ZeroVector;
+		FDodgeProfile Dodge = FDodgeProfile::Make(460.f, 0.72f, 270.f, 0.25f);
+
+		bool Dodged(float T) const { return DodgeAt >= 0.f && T >= DodgeAt; }
+		FVector At(float T) const
+		{
+			return Dodged(T) ? Start + Velocity * DodgeAt + DodgeDir * Dodge.DistanceAt(T - DodgeAt) : Start + Velocity * T;
+		}
+		FVector Lead(float T) const { return Dodged(T) ? FVector::ZeroVector : Velocity; }
+		bool Invulnerable(float T) const { return Dodged(T) && T < DodgeAt + 0.30f; }
+	};
+
+	// Flies a soul from his head at the target, homing the way the delivery component does. Returns when it hit, or -1
+	// if its range ran out first.
+	float FlySoulAt(const FSoulTarget& Target, float ArcDegrees = 0.f, float HomingDegrees = 300.f, float Commit = 250.f)
+	{
+		FSoulFlight F = FSoulFlight::Aimed(FVector(0.f, 0.f, 400.f), Target.At(0.f), 1400.f, 2800.f, ArcDegrees);
+		F.HomingRate = FMath::DegreesToRadians(HomingDegrees);
+		F.CommitDistance = Commit;
+		const float Dt = 1.f / 120.f;
+		for (float T = 0.f; !F.IsSpent(); T += Dt)
+		{
+			const FVector At = Target.At(T);
+			F.Home(At, InterceptPoint(At, Target.Lead(T), FVector::Dist2D(F.Position, At) / F.Speed, 300.f), Dt);
+			const FVector From = F.Position;
+			const FVector To = F.Advance(Dt);
+			if (!Target.Invulnerable(T + Dt) && SegmentHitsCapsule(From, To, 30.f, Target.At(T + Dt), 38.f, 100.f))
+			{
+				return T + Dt;
+			}
+		}
+		return -1.f;
+	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeliveryRingPasses, "BossTest.Combat.Delivery.RingPassesOnce", DeliveryTestFlags)
@@ -125,9 +169,9 @@ bool FDeliveryTetherDrain::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeliverySoulFlight, "BossTest.Combat.Delivery.SoulFlight", DeliveryTestFlags)
 bool FDeliverySoulFlight::RunTest(const FString& Parameters)
 {
-	// Harvested Souls: aimed once at release and never steered. A straight soul flies at its point; the arcing one leaves
-	// to one side and curves onto the same point, a little later; both drop from his head to your chest on the way, then
-	// fly on level.
+	// A soul that doesn't home: aimed once at release and never steered. A straight soul flies at its point; the arcing one
+	// leaves to one side and curves onto the same point, a little later; both drop from his head to your chest on the way,
+	// then fly on level.
 	const FVector Head(0.f, 0.f, 400.f);
 	const FVector Chest(1000.f, 0.f, 100.f);
 	FSoulFlight Straight = FSoulFlight::Aimed(Head, Chest, 1400.f, 1800.f, 0.f);
@@ -166,6 +210,61 @@ bool FDeliverySoulFlight::RunTest(const FString& Parameters)
 	FSoulFlight Here = FSoulFlight::Aimed(Head, Head, 1400.f, 1800.f, 50.f);
 	Here.Advance(0.1f);
 	TestTrue(TEXT("aimed at its own spot: still flies, no NaN"), !Here.Position.ContainsNaN() && Here.Travelled > 0.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeliverySoulHoming, "BossTest.Combat.Delivery.SoulHoming", DeliveryTestFlags)
+bool FDeliverySoulHoming::RunTest(const FString& Parameters)
+{
+	// Harvested Souls turn toward where you'll be (300 deg/s) until they're 2.5 m from you, then fly straight. Running or
+	// sprinting any way can't shake one; a dodge in its last moments beats it; a dodge too early doesn't, because it turns
+	// back onto you once you stop.
+	struct FCase { const TCHAR* Name; FVector Velocity; };
+	const FCase Cases[] = {
+		{ TEXT("standing"), FVector::ZeroVector }, { TEXT("running sideways"), FVector(0.f, 480.f, 0.f) },
+		{ TEXT("sprinting sideways"), FVector(0.f, 720.f, 0.f) }, { TEXT("running away"), FVector(480.f, 0.f, 0.f) },
+		{ TEXT("sprinting away at an angle"), FVector(509.f, 509.f, 0.f) }, { TEXT("running at him at an angle"), FVector(-339.f, 339.f, 0.f) },
+	};
+	for (const float Distance : { 600.f, 1000.f, 1400.f })
+	{
+		for (const FCase& C : Cases)
+		{
+			FSoulTarget Target;
+			Target.Start = FVector(Distance, 0.f, 100.f);
+			Target.Velocity = C.Velocity;
+			TestTrue(FString::Printf(TEXT("%s from %.0f m: hit"), C.Name, Distance / 100.f), FlySoulAt(Target) > 0.f);
+		}
+	}
+
+	FSoulTarget Still;
+	Still.Start = FVector(1000.f, 0.f, 100.f);
+	const float Arrives = FlySoulAt(Still);
+	FSoulTarget Late = Still;
+	Late.DodgeDir = FVector(0.f, 1.f, 0.f);
+	Late.DodgeAt = Arrives - 0.25f;
+	TestTrue(FString::Printf(TEXT("from 10 m it arrives at %.2f s; a sideways dodge 0.25 s before: missed"), Arrives), FlySoulAt(Late) < 0.f);
+	FSoulTarget Through = Still;
+	Through.DodgeDir = FVector(-1.f, 0.f, 0.f);
+	Through.DodgeAt = Arrives - 0.15f;
+	TestTrue(TEXT("a dodge through it 0.15 s before: missed"), FlySoulAt(Through) < 0.f);
+	FSoulTarget Early = Late;
+	Early.DodgeAt = Arrives - 0.60f;
+	TestTrue(TEXT("the same dodge 0.60 s before: it turns back and hits"), FlySoulAt(Early) > 0.f);
+
+	// The third soul, launched 50 deg off: homing brings it in no later than its arc would have.
+	const float ArcArrives = FSoulFlight::Aimed(FVector(0.f, 0.f, 400.f), Still.Start, 1400.f, 2800.f, 50.f).ArriveAfter;
+	const float Homed = FlySoulAt(Still, 50.f);
+	TestTrue(FString::Printf(TEXT("launched 50 deg off: hits by %.2f s (the arc: %.2f s)"), Homed, ArcArrives), Homed > 0.f && Homed <= ArcArrives + 0.01f);
+
+	// Inside the commit distance it never turns again; with no homing rate it never turns at all.
+	FSoulFlight Close = FSoulFlight::Aimed(FVector::ZeroVector, FVector(200.f, 0.f, 0.f), 1400.f, 2800.f, 0.f);
+	Close.HomingRate = FMath::DegreesToRadians(300.f);
+	Close.CommitDistance = 250.f;
+	Close.Home(FVector(200.f, 0.f, 0.f), FVector(0.f, 200.f, 0.f), 0.1f);
+	TestTrue(TEXT("within 2.5 m: committed, heading kept"), Close.bCommitted && Close.Heading.Equals(FVector2D(1.f, 0.f), 1e-4f));
+	FSoulFlight Unhomed = FSoulFlight::Aimed(FVector::ZeroVector, FVector(1000.f, 0.f, 0.f), 1400.f, 2800.f, 0.f);
+	Unhomed.Home(FVector(1000.f, 0.f, 0.f), FVector(0.f, 1000.f, 0.f), 0.1f);
+	TestTrue(TEXT("no homing rate: Home changes nothing"), Unhomed.Heading.Equals(FVector2D(1.f, 0.f), 1e-4f) && !Unhomed.bCommitted);
 	return true;
 }
 

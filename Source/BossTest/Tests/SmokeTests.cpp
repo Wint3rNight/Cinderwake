@@ -175,12 +175,15 @@ bool FCheckForcedStagger::Update()
 	return true;
 }
 
-// Watches one of his swings live (up to 20 s): his combatant's armour in each phase, and that the lunge runs.
+// Watches one of his swings live (up to 20 s): his combatant's armour in each phase, and that he closes in on you,
+// by its lunge or by pressing in during the windup.
 struct FSwingWatch
 {
 	double Start = 0.0;
 	bool bSawWindup = false, bSawActive = false, bSawRecovery = false, bSawLunge = false;
 	bool bWindupArmour = true, bActiveArmour = true, bRecoveryClear = true;
+	FVector BossAtStart = FVector::ZeroVector;
+	float Closed = 0.f;     // cm he moved during the swing's windup and active window
 };
 
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FWatchBossSwing, FAutomationTestBase*, Test, TSharedRef<FSwingWatch>, Watch);
@@ -215,14 +218,17 @@ bool FWatchBossSwing::Update()
 			Test->AddError(TEXT("no swing seen from its start in 20 s"));
 			return true;
 		}
-		// Until the watched swing starts, hold the player in front of him with room to spare, so its lunge has ground to
-		// cover (a lunge stops short of you, so from point blank there's nothing to lunge, by design).
+		// Until the watched swing starts, hold the player 3.5 m from him with room to spare, so he has ground to cover (a
+		// lunge stops short of you, so from point blank there's nothing to close, by design). Toward the arena's middle, so
+		// the player is never put beyond its wall.
 		if (!Attacks->IsAttacking())
 		{
 			if (ACharacter* P = World->GetFirstPlayerController() ? Cast<ACharacter>(World->GetFirstPlayerController()->GetPawn()) : nullptr)
 			{
 				const float Radii = Boss->GetCapsuleComponent()->GetScaledCapsuleRadius() + P->GetCapsuleComponent()->GetScaledCapsuleRadius();
-				FVector At = Boss->GetActorLocation() + Boss->GetActorForwardVector().GetSafeNormal2D() * (350.f + Radii);
+				const FVector ToMiddle = (Boss->GetArenaCentre() - Boss->GetActorLocation()).GetSafeNormal2D();
+				const FVector Dir = FVector::Dist2D(Boss->GetArenaCentre(), Boss->GetActorLocation()) > 100.f ? ToMiddle : Boss->GetActorForwardVector().GetSafeNormal2D();
+				FVector At = Boss->GetActorLocation() + Dir * (350.f + Radii);
 				At.Z = P->GetActorLocation().Z;
 				P->SetActorLocation(At, false, nullptr, ETeleportType::TeleportPhysics);
 			}
@@ -235,12 +241,18 @@ bool FWatchBossSwing::Update()
 		{
 		case EAttackPhase::Windup:
 		case EAttackPhase::Hold:
+			if (!W.bSawWindup)
+			{
+				W.BossAtStart = Boss->GetActorLocation();
+			}
 			W.bSawWindup = true;
 			W.bWindupArmour &= Armor == EArmor::Windup;
+			W.Closed = FVector::Dist2D(Boss->GetActorLocation(), W.BossAtStart);
 			break;
 		case EAttackPhase::Active:
 			W.bSawActive = true;
 			W.bActiveArmour &= Armor == EArmor::Full;
+			W.Closed = FVector::Dist2D(Boss->GetActorLocation(), W.BossAtStart);
 			break;
 		default:
 			W.bSawRecovery = true;
@@ -255,7 +267,8 @@ bool FWatchBossSwing::Update()
 		Test->TestTrue(TEXT("full armour throughout the active window"), W.bSawActive && W.bActiveArmour);
 		Test->TestTrue(TEXT("no armour in recovery"), W.bRecoveryClear);
 		Test->TestTrue(TEXT("and none once the swing is over"), Armor == EArmor::None);
-		Test->TestTrue(TEXT("the lunge ran"), W.bSawLunge);
+		Test->TestTrue(FString::Printf(TEXT("he closed in from 3.5 m: %.1f m (the lunge ran: %s)"), W.Closed / 100.f, W.bSawLunge ? TEXT("yes") : TEXT("no, he pressed in")),
+			W.Closed >= 150.f);
 		return true;
 	}
 	if (FPlatformTime::Seconds() - W.Start > 20.0)
@@ -3878,6 +3891,330 @@ bool FSmokePhaseTwoFights::RunTest(const FString& Parameters)
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FPhaseTwoFights(this, MakeShared<FPhaseTwoFightWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
+// ---- Played live: a player who runs instead of dodging ----
+
+struct FRunnerWatch
+{
+	double Start = 0.0;
+	double LegStart = 0.0;
+	double LastNow = 0.0;
+	int32 Leg = 0;              // 0 waiting for him, then the legs below, then done
+	bool bSprinting = false;
+	bool bMoving = false;
+	float LastHealth = -1.f;
+	int32 Hits = 0;
+	float FirstHitAt = -1.f;
+	float ChaseTime = 0.f;
+	float GapSum = 0.f;
+	int32 GapSamples = 0;
+	int32 SoulsAtStart = 0;
+	const UAttackDefinition* Last = nullptr;
+	TMap<FString, int32> Started;
+	TMap<FString, int32> Landed;
+	TMap<FString, float> StateTime;
+	TArray<int32> HitsPerLeg;
+	// Evading: attacks the player could run from (free to move when its tell showed), and which of those still hit.
+	bool bTellSeen = false;
+	bool bFairChance = false;
+	bool bLandedThis = false;
+	TMap<FString, int32> FairStarts;
+	TMap<FString, int32> FairLanded;
+	int32 PressFair = 0, PressLanded = 0, PlantedFair = 0, PlantedLanded = 0;
+};
+
+namespace
+{
+	// The runner's legs: in each phase, running away, running and sprinting when he's close, then staying near him and
+	// running away only once he starts an attack. Leg 4 is his transformation.
+	enum class ERunnerLeg : uint8 { Run, Sprint, Evade };
+	ERunnerLeg RunnerLegKind(int32 Leg) { return Leg == 1 || Leg == 5 ? ERunnerLeg::Run : Leg == 2 || Leg == 6 ? ERunnerLeg::Sprint : ERunnerLeg::Evade; }
+	float RunnerLegSeconds(int32 Leg) { return RunnerLegKind(Leg) == ERunnerLeg::Evade ? 40.f : 30.f; }
+
+	// Which way a player who only wants to get away would run: straight away from him, and along the wall once it's
+	// close, turning the way that's still away from him.
+	FVector RunnerDirection(const FVector& Player, const FVector& Boss, const FVector& Centre, float Radius)
+	{
+		const FVector Away = (Player - Boss).GetSafeNormal2D();
+		const FVector Out = ((Player - Centre) * FVector(1.f, 1.f, 0.f)).GetSafeNormal();
+		if ((Player + Away * 300.f - Centre).Size2D() < Radius - 200.f || Out.IsNearlyZero())
+		{
+			return Away;
+		}
+		FVector Along(-Out.Y, Out.X, 0.f);
+		if (FVector::DotProduct(Along, Away) < 0.f)
+		{
+			Along = -Along;
+		}
+		return (Along - Out * 0.3f).GetSafeNormal();
+	}
+}
+
+// A player who never dodges, attacks or heals, in three styles per phase: running away for 30 s; running and sprinting
+// whenever he's within 5 m; and waiting 2.5-3.5 m from him, running away only once an attack of his has been going for
+// 0.25 s (a human's reaction to its tell). Their health is topped up so they never die. Logs how often and with what he
+// hit them, and how he spent his time; checks he hits the runner in each phase, that the swings which press in catch
+// the evader, and that it outruns at least some planted ones.
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FRunnerIsCaught, FAutomationTestBase*, Test, TSharedRef<FRunnerWatch>, Watch);
+bool FRunnerIsCaught::Update()
+{
+	FRunnerWatch& W = Watch.Get();
+	UWorld* World = PlayWorld();
+	APlayerCharacter* Player = SmokePlayer(World);
+	ABossCharacter* Boss = SmokeBoss(World);
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	if (!Player || !Boss || !PC)
+	{
+		Test->AddError(TEXT("no player, boss or controller"));
+		return true;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (W.Start <= 0.0)
+	{
+		W.Start = W.LastNow = Now;
+	}
+	const float Dt = static_cast<float>(Now - W.LastNow);
+	W.LastNow = Now;
+	if (Now - W.Start > 300.0)
+	{
+		Test->AddError(FString::Printf(TEXT("ran out of time in leg %d"), W.Leg));
+		return true;
+	}
+	UCombatantComponent* Combat = Player->FindComponentByClass<UCombatantComponent>();
+	auto Press = [PC](const FKey& Key, bool bDown) { PC->InputKey(FInputKeyEventArgs::CreateSimulated(Key, bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f)); };
+	auto SetMoving = [&](bool bOn)
+	{
+		if (bOn != W.bMoving)
+		{
+			Press(EKeys::W, bOn);
+			W.bMoving = bOn;
+		}
+	};
+	auto BeginLeg = [&](int32 Leg)
+	{
+		W.Leg = Leg;
+		W.LegStart = Now;
+		W.Hits = 0;
+		W.FirstHitAt = -1.f;
+		W.ChaseTime = 0.f;
+		W.GapSum = 0.f;
+		W.GapSamples = 0;
+		W.Started.Reset();
+		W.Landed.Reset();
+		W.StateTime.Reset();
+		W.FairStarts.Reset();
+		W.FairLanded.Reset();
+		W.bTellSeen = W.bFairChance = W.bLandedThis = false;
+		W.PressFair = W.PressLanded = W.PlantedFair = W.PlantedLanded = 0;
+		W.Last = nullptr;
+		W.SoulsAtStart = Boss->GetDelivery()->GetSoulsReleased();
+		Combat->State.Health.Current = Combat->State.Health.Max();
+		W.LastHealth = Combat->State.Health.Current;
+		Player->SetStaminaForTesting(Player->GetActions().Stamina.Max);
+		PlaceSmokePlayer(Player, Boss, RunnerLegKind(Leg) == ERunnerLeg::Evade ? 250.f : 400.f, 0.f);
+	};
+	auto EndLeg = [&]()
+	{
+		SetMoving(false);
+		Press(EKeys::LeftShift, false);
+		W.bSprinting = false;
+		FString Started, Landed, Time;
+		for (const TPair<FString, int32>& It : W.Started)
+		{
+			Started += FString::Printf(TEXT("%s x%d "), *It.Key, It.Value);
+		}
+		for (const TPair<FString, int32>& It : W.Landed)
+		{
+			Landed += FString::Printf(TEXT("%s x%d "), *It.Key, It.Value);
+		}
+		for (const TPair<FString, float>& It : W.StateTime)
+		{
+			Time += FString::Printf(TEXT("%s %.1f s, "), *It.Key, It.Value);
+		}
+		FString Fair;
+		for (const TPair<FString, int32>& It : W.FairStarts)
+		{
+			Fair += FString::Printf(TEXT("%s %d/%d, "), *It.Key, W.FairLanded.FindRef(It.Key), It.Value);
+		}
+		const ERunnerLeg Kind = RunnerLegKind(W.Leg);
+		const FString Name = FString::Printf(TEXT("phase %s, %s"), W.Leg < 4 ? TEXT("one") : TEXT("two"),
+			Kind == ERunnerLeg::Run ? TEXT("running") : Kind == ERunnerLeg::Sprint ? TEXT("running and sprinting") : TEXT("staying near, running when he attacks"));
+		UE_LOG(LogTemp, Display, TEXT("BossTest runner: %s: %d hits in %.0f s (first at %.1f s), chasing %.1f s, mean gap %.1f m, %d souls released"),
+			*Name, W.Hits, RunnerLegSeconds(W.Leg), W.FirstHitAt, W.ChaseTime, W.GapSamples > 0 ? W.GapSum / W.GapSamples / 100.f : 0.f,
+			Boss->GetDelivery()->GetSoulsReleased() - W.SoulsAtStart);
+		UE_LOG(LogTemp, Display, TEXT("BossTest runner:   he started: %s"), *Started);
+		UE_LOG(LogTemp, Display, TEXT("BossTest runner:   landed: %s"), *Landed);
+		UE_LOG(LogTemp, Display, TEXT("BossTest runner:   his time: %s"), *Time);
+		if (Kind == ERunnerLeg::Evade)
+		{
+			UE_LOG(LogTemp, Display, TEXT("BossTest runner:   hit / ran from it with a fair chance: %s"), *Fair);
+			// Running from a swing that presses in doesn't work; running from a planted one does. Only judged on a few samples.
+			if (W.PressFair >= 3)
+			{
+				Test->TestTrue(FString::Printf(TEXT("%s: pressing swings caught the runner %d of %d times"), *Name, W.PressLanded, W.PressFair),
+					W.PressLanded >= FMath::CeilToInt(0.7f * W.PressFair));
+			}
+			if (W.PlantedFair >= 3)
+			{
+				// With room behind you a planted swing can be outrun; against the wall it may still catch you.
+				Test->TestTrue(FString::Printf(TEXT("%s: the runner outran %d of %d planted swings (at least one)"), *Name, W.PlantedFair - W.PlantedLanded, W.PlantedFair),
+					W.PlantedLanded < W.PlantedFair);
+			}
+		}
+		else
+		{
+			Test->TestTrue(FString::Printf(TEXT("%s: he hit the runner (%d times)"), *Name, W.Hits), W.Hits >= 1);
+		}
+		W.HitsPerLeg.Add(W.Hits);
+	};
+
+	const EBossState S = Boss->GetStates().GetState();
+	if (W.Leg == 0)
+	{
+		if (S == EBossState::Dormant || S == EBossState::Intro)
+		{
+			return false;
+		}
+		if (!Boss->bAIEnabled)
+		{
+			Boss->ToggleAI();
+		}
+		if (Player->IsLockedOn())
+		{
+			Press(EKeys::Tab, true);
+			Press(EKeys::Tab, false);
+		}
+		BeginLeg(1);
+		return false;
+	}
+	if (W.Leg == 4)
+	{
+		// Into phase two, then on once he's ready.
+		Combat->State.bImmune = true;
+		if (Boss->GetPhase() != 2 || Boss->IsTransforming() || S == EBossState::Transformation)
+		{
+			return false;
+		}
+		Combat->State.bImmune = false;
+		BeginLeg(5);
+		return false;
+	}
+
+	// Count his hits by the health they take, then top it back up.
+	const float Health = Combat->State.Health.Current;
+	if (Health < W.LastHealth - 0.5f)
+	{
+		++W.Hits;
+		if (W.FirstHitAt < 0.f)
+		{
+			W.FirstHitAt = static_cast<float>(Now - W.LegStart);
+		}
+		const UAttackDefinition* By = Boss->GetAttacks()->GetCurrent();
+		++W.Landed.FindOrAdd(By ? By->GetName() : FString(TEXT("a shot after his attack")));
+		W.bLandedThis = By != nullptr;
+	}
+	Combat->State.Health.Current = Combat->State.Health.Max();
+	W.LastHealth = Combat->State.Health.Current;
+
+	const UAttackComponent* Attacks = Boss->GetAttacks();
+	const UAttackDefinition* Current = Attacks->IsAttacking() ? Attacks->GetCurrent() : nullptr;
+	if (Current != W.Last)
+	{
+		if (W.Last && W.bFairChance)
+		{
+			++W.FairStarts.FindOrAdd(W.Last->GetName());
+			W.FairLanded.FindOrAdd(W.Last->GetName()) += W.bLandedThis ? 1 : 0;
+			// Swings that press in, against planted swings slow enough to run from (not the dash swings).
+			if (W.Last->bPressesIn)
+			{
+				++W.PressFair;
+				W.PressLanded += W.bLandedThis ? 1 : 0;
+			}
+			else if (!W.Last->SocketStart.IsNone() && W.Last->LungeCap > 0.f && W.Last->GetTiming().Windup >= 0.6f)
+			{
+				++W.PlantedFair;
+				W.PlantedLanded += W.bLandedThis ? 1 : 0;
+			}
+		}
+		W.bTellSeen = W.bFairChance = W.bLandedThis = false;
+		if (Current)
+		{
+			++W.Started.FindOrAdd(Current->GetName());
+		}
+	}
+	W.Last = Current;
+	if (Current && !W.bTellSeen && Attacks->GetElapsed() >= 0.25f)
+	{
+		// A fair chance: free to move when the tell showed (not still reeling from his last hit), at least 1.5 m from
+		// him, and not running into him.
+		W.bTellSeen = true;
+		const FVector Away = (Player->GetActorLocation() - Boss->GetActorLocation()).GetSafeNormal2D();
+		W.bFairChance = Player->GetActions().GetState() == EPlayerState::Free && SmokeEdge(Player, Boss) >= 150.f
+			&& FVector::DotProduct(Player->GetVelocity(), Away) >= -50.f;
+	}
+
+	const float Gap = SmokeEdge(Player, Boss);
+	W.GapSum += Gap;
+	++W.GapSamples;
+	W.StateTime.FindOrAdd(FBossStateMachine::StateName(S)) += Dt;
+	if (S == EBossState::Approach && Boss->GetDirector().PursuitActive())
+	{
+		W.ChaseTime += Dt;
+	}
+
+	// Running: face the way out and hold W; the sprinting legs hold Shift while he's within 5 m, until the bar runs low.
+	// Evading: walk up to him between his attacks, and run once one has been going for 0.25 s.
+	const ERunnerLeg Kind = RunnerLegKind(W.Leg);
+	const FVector Out = RunnerDirection(Player->GetActorLocation(), Boss->GetActorLocation(), Boss->GetArenaCentre(), Boss->ArenaRadius);
+	if (Kind == ERunnerLeg::Evade && !(Current && Attacks->GetElapsed() >= 0.25f))
+	{
+		const FVector In = (Boss->GetActorLocation() - Player->GetActorLocation()).GetSafeNormal2D();
+		PC->SetControlRotation(FRotator(0.f, In.Rotation().Yaw, 0.f));
+		SetMoving(Gap > 350.f || (W.bMoving && Gap > 250.f));
+	}
+	else
+	{
+		PC->SetControlRotation(FRotator(0.f, Out.Rotation().Yaw, 0.f));
+		SetMoving(true);
+	}
+	const float Stamina = Player->GetActions().Stamina.Current;
+	const bool bWantSprint = Kind == ERunnerLeg::Sprint && (W.bSprinting ? Stamina > 5.f : Gap < 500.f && Stamina > 30.f);
+	if (bWantSprint != W.bSprinting)
+	{
+		Press(EKeys::LeftShift, bWantSprint);
+		W.bSprinting = bWantSprint;
+	}
+
+	if (Now - W.LegStart < RunnerLegSeconds(W.Leg))
+	{
+		return false;
+	}
+	EndLeg();
+	if (W.Leg == 3)
+	{
+		W.Leg = 4;
+		Boss->ForceTransformation();
+		return false;
+	}
+	if (W.Leg < 7)
+	{
+		BeginLeg(W.Leg + 1);
+		return false;
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeRunnerIsCaught, "BossTest.Smoke.RunnerIsCaught", SmokeTestFlags)
+bool FSmokeRunnerIsCaught::RunTest(const FString& Parameters)
+{
+	SetSmokeStartAwake(true);
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FRunnerIsCaught(this, MakeShared<FRunnerWatch>()));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	return true;
 }

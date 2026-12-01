@@ -436,14 +436,57 @@ bool FDirectorFallbacks::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorPursuit, "BossTest.Boss.Director.PursuitAfterFour", DirectorTestFlags)
 bool FDirectorPursuit::RunTest(const FString& Parameters)
 {
-	// He starts chasing once you stay far away long enough (a keeping-away habit starts it sooner: HabitStartsPursuit).
+	// He starts chasing once you stay far away long enough, twice as soon while you're running away from him (a
+	// keeping-away habit starts it sooner still: HabitStartsPursuit).
 	FBossDirector D = Make();
 	D.Observe(See(900.f), true, 3.9f);
-	TestFalse(TEXT("3.9 s far: not yet"), D.PursuitActive());
+	TestFalse(TEXT("3.9 s far, standing: not yet"), D.PursuitActive());
 	D.Observe(See(900.f), true, 0.2f);
 	TestTrue(TEXT("4.1 s: pursuit"), D.PursuitActive());
 	D.Observe(See(500.f), true, 0.1f);
-	TestFalse(TEXT("back to medium: over"), D.PursuitActive());
+	TestFalse(TEXT("back to medium, standing: over"), D.PursuitActive());
+
+	FBossPerception Running = See(900.f);
+	Running.AwaySpeed = 480.f;
+	FBossDirector R = Make();
+	R.Observe(Running, true, 1.9f);
+	TestFalse(TEXT("1.9 s far, running away: not yet"), R.PursuitActive());
+	R.Observe(Running, true, 0.2f);
+	TestTrue(TEXT("2.1 s running away: pursuit"), R.PursuitActive());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorPursuitCarriesOn, "BossTest.Boss.Director.PursuitCarriesOnWhileYouRun", DirectorTestFlags)
+bool FDirectorPursuitCarriesOn::RunTest(const FString& Parameters)
+{
+	// A chase that has caught up to medium range carries on while you're still running away from him, and ends once you
+	// stop, turn back, or he reaches you.
+	auto Running = [](float Edge, float Away)
+	{
+		FBossPerception P = See(Edge);
+		P.AwaySpeed = Away;
+		return P;
+	};
+	FBossDirector D = Make();
+	D.Observe(See(900.f), true, 5.f);
+	D.Observe(Running(500.f, 480.f), true, 2.f);
+	TestTrue(TEXT("caught up to 5 m while you run away at 4.8 m/s: still chasing"), D.PursuitActive());
+	D.Observe(Running(500.f, 100.f), true, 0.1f);
+	TestFalse(TEXT("you slow to 1 m/s away: over"), D.PursuitActive());
+
+	FBossDirector Back = Make();
+	Back.Observe(See(900.f), true, 5.f);
+	Back.Observe(Running(500.f, -300.f), true, 0.1f);
+	TestFalse(TEXT("you turn back toward him: over"), Back.PursuitActive());
+
+	FBossDirector Reached = Make();
+	Reached.Observe(See(900.f), true, 5.f);
+	Reached.Observe(Running(150.f, 480.f), true, 0.1f);
+	TestFalse(TEXT("he reaches close range: over (he attacks instead)"), Reached.PursuitActive());
+
+	FBossDirector Fresh = Make();
+	Fresh.Observe(Running(500.f, 480.f), true, 5.f);
+	TestFalse(TEXT("running away at medium range alone doesn't start a chase"), Fresh.PursuitActive());
 	return true;
 }
 

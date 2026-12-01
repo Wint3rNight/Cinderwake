@@ -231,6 +231,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Facing: straight ahead. Intercept: at where a moving target will be when the lunge ends"))
 	ELungeAim LungeAim = ELungeAim::Facing;
 
+	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Boss swings: until the lunge starts, he glides toward you at his glide speed whenever you're further than the lunge's stop distance, so walking away from the windup doesn't get you out of reach. Off: he stays planted and you can outrun it"))
+	bool bPressesIn = false;
+
 	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Intercept: how far ahead of the target it may aim, at most (cm), so a dodge can't fling him past you"))
 	float InterceptLeadMax = 200.f;
 
@@ -334,6 +337,12 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "The last soul curves in from the side: how many degrees off the straight line it leaves. The first flies at you, the second where you're heading"))
 	float SoulArcDegrees = 50.f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Degrees per second a flying soul turns toward where you'll be. 0: aimed once at release. Keep it fast enough to follow a sprint at Soul Commit Distance (BossTest.Data.MovementRelations)"))
+	float SoulHomingRate = 0.f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "cm. Once a soul is this close to you it stops turning and flies straight, so a dodge from here on beats it and an earlier one doesn't"))
+	float SoulCommitDistance = 250.f;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Played on a soul as it starts to brighten"))
 	TObjectPtr<UParticleSystem> SoulTellEffect;

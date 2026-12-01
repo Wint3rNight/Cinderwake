@@ -33,6 +33,34 @@ FSoulFlight FSoulFlight::Aimed(const FVector& Start, const FVector& Aim, float S
 	return F;
 }
 
+void FSoulFlight::Home(const FVector& Target, const FVector& Aim, float Dt)
+{
+	if (bCommitted || HomingRate <= 0.f)
+	{
+		return;
+	}
+	if (FVector::Dist2D(Position, Target) <= CommitDistance)
+	{
+		bCommitted = true; // close enough: from here it flies straight, so a dodge now takes you out of its line
+		return;
+	}
+	const FVector2D To(Aim.X - Position.X, Aim.Y - Position.Y);
+	const float Distance = To.Size();
+	if (Distance < 1.f)
+	{
+		return;
+	}
+	// The signed angle from its heading to the aim, turned by at most the rate allows this frame.
+	const FVector2D Want = To / Distance;
+	const float Angle = FMath::Atan2(Heading.X * Want.Y - Heading.Y * Want.X, FVector2D::DotProduct(Heading, Want));
+	const float MaxTurn = HomingRate * FMath::Max(0.f, Dt);
+	Heading = Rotated(Heading, FMath::Clamp(Angle, -MaxTurn, MaxTurn)).GetSafeNormal();
+	TurnRate = 0.f;
+	// Drop toward the aim's height so it gets there as it arrives.
+	ArriveAfter = Age + Distance / Speed;
+	ClimbRate = (Aim.Z - Position.Z) * Speed / Distance;
+}
+
 FVector FSoulFlight::Advance(float Dt)
 {
 	float Left = FMath::Max(0.f, Dt);

@@ -26,6 +26,7 @@ void FBossDirector::Reset()
 	Majors = 0;
 	NeutralTime = 0.f;
 	FarTime = 0.f;
+	bFleeing = false;
 	Band = EBossBand::Close;
 	AngleBand = EBossAngleBand::Front;
 	bBandKnown = false;
@@ -104,8 +105,14 @@ bool FBossDirector::Observe(const FBossPerception& InP, bool bNeutral, float Dt)
 			Majors = 0; // a long enough pause counts as a breather
 		}
 	}
-	// Leaky, so a one-frame dip into Medium can't reset the chase.
-	FarTime = Band == EBossBand::Far || Band == EBossBand::Extreme ? FMath::Min(FarTime + Dt, Tuning.PursuitAfter)
+	// The chase timer fills while you're far, twice as fast while you're running away from him. At medium range it holds
+	// while you're still running away, so a chase that has caught up with you carries on; otherwise it drains, leaky so a
+	// one-frame dip into Medium can't reset it.
+	const bool bFar = Band == EBossBand::Far || Band == EBossBand::Extreme;
+	const bool bRunningAway = P.AwaySpeed >= Tuning.FleeingSpeed;
+	bFleeing = Band == EBossBand::Medium && bRunningAway;
+	FarTime = bFar ? FMath::Min(FarTime + (bRunningAway ? 2.f : 1.f) * Dt, Tuning.PursuitAfter)
+		: bFleeing ? FarTime
 		: FMath::Max(0.f, FarTime - 2.f * Dt); // capped, so coming back ends a long chase at once
 	if (OldBand != Band)
 	{
@@ -121,9 +128,9 @@ float FBossDirector::GetCooldownLeft(int32 Action) const
 
 bool FBossDirector::PursuitActive() const
 {
-	// The timer starts a chase; a keeping-away habit starts it the moment you're far.
+	// The timer starts a chase; a keeping-away habit starts it the moment you're far, or running away at medium range.
 	const bool bFar = Band == EBossBand::Far || Band == EBossBand::Extreme;
-	return FarTime >= Tuning.PursuitAfter || (bFar && Habits.Get(EBossHabit::Disengaged) >= Tuning.PursuitHabit);
+	return FarTime >= Tuning.PursuitAfter || ((bFar || bFleeing) && Habits.Get(EBossHabit::Disengaged) >= Tuning.PursuitHabit);
 }
 
 bool FBossDirector::AngleFits(const FBossOption& O) const

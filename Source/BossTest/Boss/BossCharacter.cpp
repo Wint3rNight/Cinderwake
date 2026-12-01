@@ -817,8 +817,10 @@ void ABossCharacter::TickApproach(float DeltaSeconds)
 	FVector Aim = ClampToArena(InterceptPoint(P->GetActorLocation(), UCombatantComponent::LeadVelocityOf(P), 0.45f, 300.f), Centre, ArenaRadius);
 	const FVector Dir = (Aim - GetActorLocation()).GetSafeNormal2D();
 	FaceTarget(DeltaSeconds);
-	// Chasing a runner fast; a slow stalk at mid range while you hold back; otherwise his normal glide.
-	const bool bStalk = Director.GetBand() == EBossBand::Medium && GetWorld()->GetTimeSeconds() - LastPlayerAttackTime > 2.0;
+	// Chasing a runner fast; a slow stalk at mid range while you hold your ground; otherwise his normal glide, so backing
+	// away from his stalk can't open the gap for free.
+	const bool bStalk = Director.GetBand() == EBossBand::Medium && GetWorld()->GetTimeSeconds() - LastPlayerAttackTime > 2.0
+		&& PlayerAwaySpeed() < StalkSpeed;
 	SteerAndGlide(Dir, Director.PursuitActive() ? LivePursuitSpeed : bStalk ? StalkSpeed : LiveGlideSpeed, DeltaSeconds);
 	CheckProgress(DeltaSeconds, EBossMove::Approach);
 }
@@ -970,6 +972,17 @@ void ABossCharacter::TickAttack()
 		}
 		States.Complete(EBossState::Neutral, PauseLength < 0.5f ? TEXT("pause") : TEXT("breather"), PauseLength + 1.f);
 		return;
+	}
+	// A swing that presses in: until its lunge starts, he glides toward you at his glide speed whenever you're beyond its
+	// lunge's stop distance plus a little (counting the slide it takes him to stop), so walking away from the windup
+	// doesn't take you out of reach. Up close he stays put and the lunge does the rest. Planted swings never move here:
+	// those you can outrun.
+	const float Slide = FMath::Square(GetVelocity().Size2D()) / (2.f * FMath::Max(LiveGlideAcceleration, 1.f));
+	if (const UAttackDefinition* Pressing = Attacks->GetCurrent(); Pressing && Pressing->bPressesIn && Attacks->IsBeforeLunge() && Player() && !PlayerDown()
+		&& EdgeDistanceToPlayer() - Slide > Pressing->LungeStopDistance + PressSlack)
+	{
+		GetCharacterMovement()->MaxWalkSpeed = LiveGlideSpeed;
+		AddMovementInput((Player()->GetActorLocation() - GetActorLocation()).GetSafeNormal2D(), 1.f); // no glide clip: the swing owns the slot
 	}
 	// A cast can only be broken during its windup, or the first part of it.
 	const float CastUntil = Actions.IsValidIndex(CurrentAction) ? Actions[CurrentAction].CastBreakUntil : 0.f;
@@ -1364,6 +1377,7 @@ FBossPerception ABossCharacter::Perception() const
 	P.bPlayerDown = PlayerDown();
 	P.bPunishTrigger = PunishReady();
 	P.bAnswerHeal = Analyzer.IsHealingSeen();
+	P.AwaySpeed = PlayerAwaySpeed();
 	P.Habits = bHabitOverride ? HabitOverride : Analyzer.GetSnapshot();
 	return P;
 }
@@ -1687,6 +1701,17 @@ float ABossCharacter::AngleToPlayer() const
 	}
 	const FVector To = (P->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
 	return FMath::Abs(FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw, To.Rotation().Yaw));
+}
+
+float ABossCharacter::PlayerAwaySpeed() const
+{
+	const ACharacter* P = Player();
+	if (!P)
+	{
+		return 0.f;
+	}
+	const FVector Away = (P->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+	return FVector::DotProduct(P->GetVelocity() * FVector(1.f, 1.f, 0.f), Away);
 }
 
 void ABossCharacter::DrawDebugShapes() const

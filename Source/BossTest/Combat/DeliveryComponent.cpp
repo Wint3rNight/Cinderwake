@@ -348,6 +348,8 @@ void UDeliveryComponent::SummonSouls(const UAttackDefinition& Definition, uint32
 		S.Tell = Definition.SoulTell;
 		S.TellScale = Definition.SoulTellScale;
 		S.ArcDegrees = Definition.SoulArcDegrees;
+		S.HomingRate = Definition.SoulHomingRate;
+		S.CommitDistance = Definition.SoulCommitDistance;
 		S.Speed = Definition.DeliverySpeed;
 		S.Reach = Definition.DeliveryReach;
 		S.LeadMax = Definition.DeliveryLeadMax;
@@ -427,6 +429,8 @@ void UDeliveryComponent::ReleaseSoul(FLiveSoul& Soul)
 		Arc = ToAim.X * Side.Y - ToAim.Y * Side.X >= 0.f ? Soul.ArcDegrees : -Soul.ArcDegrees;
 	}
 	Soul.Flight = FSoulFlight::Aimed(Here, Aim, Soul.Speed, Soul.Reach, Arc);
+	Soul.Flight.HomingRate = FMath::DegreesToRadians(FMath::Max(0.f, Soul.HomingRate));
+	Soul.Flight.CommitDistance = Soul.CommitDistance;
 	Soul.bFlying = true;
 	++SoulsReleased;
 	if (UParticleSystemComponent* Look = Soul.Effect.Get())
@@ -471,6 +475,14 @@ void UDeliveryComponent::TickSouls(float DeltaTime, const TArray<UCombatantCompo
 				ReleaseSoul(S);
 			}
 			continue;
+		}
+		if (const AActor* Target = S.Target.Get(); Target && S.Flight.HomingRate > 0.f && !S.Flight.bCommitted)
+		{
+			// It turns toward where you'll be when it gets there. A dodge is never led (your velocity reads zero during
+			// one), so dodging early just moves the point it turns to; once it's close it stops turning.
+			const FVector At = Target->GetActorLocation();
+			const float Flight = FVector::Dist2D(S.Flight.Position, At) / FMath::Max(1.f, S.Speed);
+			S.Flight.Home(At, InterceptPoint(At, UCombatantComponent::LeadVelocityOf(Target), Flight, S.LeadMax), DeltaTime);
 		}
 		const FVector From = S.Flight.Position;
 		FVector To = S.Flight.Advance(DeltaTime);

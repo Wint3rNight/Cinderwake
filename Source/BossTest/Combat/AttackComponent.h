@@ -97,6 +97,8 @@ public:
 	DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnSweepResolved, const FHitOutcome& /*Outcome*/, AActor* /*Victim*/, uint32 /*InstanceId*/);
 	FOnSweepResolved OnSweepResolved;
 
+	// True while the running attack's lunge hasn't started yet (the windup and most of the hold).
+	bool IsBeforeLunge() const { return CurrentDefinition != nullptr && !bLungeDone; }
 	// The lunge's destination while one runs (for the debug overlay).
 	bool IsLunging() const;
 	FVector GetLungeTarget() const { return LungeTarget; }

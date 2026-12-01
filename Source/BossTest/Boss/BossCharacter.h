@@ -262,8 +262,11 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "cm/s, when chasing you down: faster than your run, slower than your sprint"))
 	float PursuitSpeed = 580.f;
 
-	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "cm/s, when he slowly stalks toward you at mid range"))
+	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "cm/s, when he slowly stalks toward you at mid range. Only while you hold your ground: back away faster than this and he glides after you"))
 	float StalkSpeed = 200.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Attacks", meta = (ToolTip = "cm. A swing that presses in stops gliding toward you once you're this much closer than its lunge's stop distance would leave you"))
+	float PressSlack = 50.f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "Seconds he pauses after each action. Your hits can't make it shorter"))
 	float CommitPause = 0.25f;
@@ -686,6 +689,7 @@ private:
 	bool PlayerDown() const;
 	float EdgeDistanceToPlayer() const;
 	float AngleToPlayer() const;
+	float PlayerAwaySpeed() const;   // cm/s the player is moving away from him (negative: toward him)
 
 	FBossStateMachine States;
 

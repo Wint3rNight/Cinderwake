@@ -101,6 +101,8 @@ private:
 		float Tell = 0.25f;
 		float TellScale = 1.6f;
 		float ArcDegrees = 50.f;
+		float HomingRate = 0.f;     // degrees per second it turns toward you in flight (0: aimed once)
+		float CommitDistance = 0.f; // it stops turning once this close to you
 		float Speed = 1400.f;
 		float Reach = 1600.f;
 		float LeadMax = 0.f;

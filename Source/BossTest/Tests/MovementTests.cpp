@@ -1,7 +1,7 @@
 // How Feng Mao's and Sevarog's movement numbers fit together (Docs/tools/movement_study.py works through them with the
 // real-game references): the dodge's rhythm and distance, the run against his glide and chase, the legs keeping pace,
-// his tracking against you running round him, and the leads on his dashes and Soul Mark. Change one number and these
-// say what it broke.
+// his tracking against you running round him, the leads on his dashes and Soul Mark, which swings press in on a runner,
+// and how his souls home. Change one number and these say what it broke.
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
@@ -10,6 +10,7 @@
 #include "Boss/BossCharacter.h"
 #include "Boss/BossDirector.h"
 #include "Combat/AttackDefinition.h"
+#include "Combat/AttackTimeline.h"
 #include "Components/CapsuleComponent.h"
 #include "Player/DodgeProfile.h"
 #include "Player/LegsRate.h"
@@ -22,6 +23,59 @@ namespace
 	// How far your blade surely reaches past your body in a dodge attack. probe_blade_reach.py measured 2.5-4.3 m
 	// forward of your centre; 1 m keeps the check on the safe side.
 	constexpr float BladeReach = 100.f;
+
+	// How far his hammer reaches past his body when a swing lands, about: each swing's AI range less its lunge.
+	constexpr float HammerReach = 250.f;
+
+	// A player 1.5 m from him starts running straight away 0.25 s into a swing's windup (a human's reaction to its tell).
+	// He glides after them until the lunge if the swing presses in (accelerating up to Glide), then lunges toward where
+	// they'll be. Returns the edge gap when the hit lands (Docs/tools/press_sim.py does the same).
+	float RunnerGapAtHit(const UAttackDefinition& A, float Run, float Glide, float Accel, float PressSlack)
+	{
+		const FAttackTiming T = A.GetTiming();
+		const FLungeWindow Lunge = LungeWindow(T, A.LungeStartsBeforeActive, A.LungeEndsIntoActive);
+		const float Dt = 1.f / 240.f;
+		float Gap = 150.f, Speed = 0.f;
+		for (float Time = 0.f; Time < Lunge.Start; Time += Dt)
+		{
+			const bool bPress = A.bPressesIn && Gap - Speed * Speed / (2.f * Accel) > A.LungeStopDistance + PressSlack;
+			Speed = bPress ? FMath::Min(Glide, Speed + Accel * Dt) : FMath::Max(0.f, Speed - Accel * Dt);
+			Gap += ((Time >= 0.25f ? Run : 0.f) - Speed) * Dt;
+		}
+		const float Lead = A.LungeAim == ELungeAim::Intercept ? FMath::Min(Run * Lunge.Duration, A.InterceptLeadMax) : 0.f;
+		const float Lunged = FMath::Clamp(Gap + Lead - A.LungeStopDistance, 0.f, A.LungeCap);
+		return Gap + Run * Lunge.Duration - Lunged;
+	}
+
+	// One phase's attacks, as its actions and combos list them.
+	TArray<const UAttackDefinition*> PhaseAttacks(const TArray<FBossAction>& Actions, const TArray<FBossCombo>& Combos)
+	{
+		TArray<const UAttackDefinition*> Out;
+		for (const FBossAction& Action : Actions)
+		{
+			for (const FBossActionVariant& Variant : Action.Variants)
+			{
+				for (const UAttackDefinition* Step : Variant.Steps)
+				{
+					if (Step)
+					{
+						Out.AddUnique(Step);
+					}
+				}
+			}
+		}
+		for (const FBossCombo& Combo : Combos)
+		{
+			for (const FBossComboLink& Link : Combo.FollowUps)
+			{
+				if (Link.Attack)
+				{
+					Out.AddUnique(Link.Attack);
+				}
+			}
+		}
+		return Out;
+	}
 
 	template <typename T>
 	const T* Defaults(const TCHAR* Path)
@@ -163,7 +217,7 @@ bool FMovementRelations::RunTest(const FString& Parameters)
 		Him->TurnRate > Circling && Him->PhaseTwoTurnRate > Circling);
 	for (const UAttackDefinition* A : AllHisAttacks(Him))
 	{
-		if (!A->SocketStart.IsNone() && A->TrackingRate > 0.f && A->LungeAim == ELungeAim::Facing)
+		if (!A->SocketStart.IsNone() && A->TrackingRate > 0.f)
 		{
 			TestTrue(FString::Printf(TEXT("%s turns %.0f deg/s; you run round him at %.0f"), *A->GetName(), A->TrackingRate, Circling), A->TrackingRate >= Circling - 1.f);
 		}
@@ -176,6 +230,44 @@ bool FMovementRelations::RunTest(const FString& Parameters)
 		}
 	}
 
+	// Swings that press in catch someone who just runs away from the windup; the planted ones can be outrun, and each
+	// phase keeps some of those (Iudex Gundyr's split: phase one mostly planted, phase two pressing). A sprint still
+	// gets away from either.
+	struct FPhase { const TCHAR* Name; TArray<const UAttackDefinition*> Attacks; float Glide; float Accel; int32 MinPlanted; int32 MinPressing; };
+	const FPhase Phases[] = {
+		{ TEXT("phase one"), PhaseAttacks(Him->Actions, Him->Combos), Him->GlideSpeed, Him->GlideAcceleration, 3, 3 },
+		{ TEXT("phase two"), PhaseAttacks(Him->PhaseTwoActions, Him->PhaseTwoCombos), Him->PhaseTwoGlideSpeed, Him->PhaseTwoGlideAcceleration, 1, 3 },
+	};
+	for (const FPhase& Ph : Phases)
+	{
+		int32 Planted = 0, Pressing = 0;
+		for (const UAttackDefinition* A : Ph.Attacks)
+		{
+			if (A->SocketStart.IsNone() || A->LungeCap <= 0.f)
+			{
+				continue; // not a swing
+			}
+			const float Gap = RunnerGapAtHit(*A, You->RunSpeed, Ph.Glide, Ph.Accel, Him->PressSlack);
+			if (A->bPressesIn)
+			{
+				++Pressing;
+				TestTrue(FString::Printf(TEXT("%s: %s presses in; a runner is %.1f m off when it lands (it reaches %.1f)"), Ph.Name, *A->GetName(), Gap / 100.f, HammerReach / 100.f),
+					Gap <= HammerReach);
+				const float Sprinter = RunnerGapAtHit(*A, You->SprintSpeed, Ph.Glide, Ph.Accel, Him->PressSlack);
+				TestTrue(FString::Printf(TEXT("%s: %s: a sprinter is %.1f m off, out of reach"), Ph.Name, *A->GetName(), Sprinter / 100.f),
+					Sprinter > HammerReach || A->GetTiming().Windup < 0.6f);
+			}
+			else if (A->GetTiming().Windup >= 0.6f) // quicker ones (the dash swings, Combo E's sweep) are a different question
+			{
+				++Planted;
+				TestTrue(FString::Printf(TEXT("%s: %s is planted; a runner is %.1f m off when it lands, out of reach"), Ph.Name, *A->GetName(), Gap / 100.f),
+					Gap > HammerReach);
+			}
+		}
+		TestTrue(FString::Printf(TEXT("%s keeps %d swings you can outrun (at least %d)"), Ph.Name, Planted, Ph.MinPlanted), Planted >= Ph.MinPlanted);
+		TestTrue(FString::Printf(TEXT("%s has %d swings that press in (at least %d)"), Ph.Name, Pressing, Ph.MinPressing), Pressing >= Ph.MinPressing);
+	}
+
 	// Soul Mark aims far enough ahead to meet a sideways sprinter at its full range.
 	const UAttackDefinition* Mark = LoadObject<UAttackDefinition>(nullptr, TEXT("/Game/BossTest/Attacks/Boss/DA_SoulMark.DA_SoulMark"));
 	if (TestNotNull(TEXT("DA_SoulMark"), Mark))
@@ -183,6 +275,22 @@ bool FMovementRelations::RunTest(const FString& Parameters)
 		const float Sprinted = You->SprintSpeed * Mark->Range / Mark->DeliverySpeed;
 		TestTrue(FString::Printf(TEXT("Soul Mark leads up to %.2f m; a sprinter covers %.2f m while it flies %.0f m"), Mark->DeliveryLeadMax / 100.f, Sprinted / 100.f, Mark->Range / 100.f),
 			Mark->DeliveryLeadMax >= Sprinted);
+	}
+
+	// Harvested Souls home: they turn fast enough to follow a sideways sprinter right up to where they stop turning, a
+	// dodge started at that moment is still invulnerable when the soul arrives, and they fly further than the arena is
+	// wide, so running can't outlast them.
+	const UAttackDefinition* Souls = LoadObject<UAttackDefinition>(nullptr, TEXT("/Game/BossTest/Attacks/Boss/DA_HarvestedSouls.DA_HarvestedSouls"));
+	if (TestNotNull(TEXT("DA_HarvestedSouls"), Souls))
+	{
+		const float Crossing = FMath::RadiansToDegrees(You->SprintSpeed / FMath::Max(Souls->SoulCommitDistance, 1.f));
+		TestTrue(FString::Printf(TEXT("souls turn %.0f deg/s; a sideways sprinter at %.1f m crosses their view at %.0f deg/s"), Souls->SoulHomingRate,
+			Souls->SoulCommitDistance / 100.f, Crossing), Souls->SoulHomingRate >= Crossing);
+		const float LastStretch = Souls->SoulCommitDistance / Souls->DeliverySpeed;
+		TestTrue(FString::Printf(TEXT("a soul arrives %.2f s after it stops turning, inside a dodge's %.2f s of invulnerability"), LastStretch, R.DodgeIFrames),
+			LastStretch <= R.DodgeIFrames);
+		TestTrue(FString::Printf(TEXT("souls fly %.0f m; the arena is %.0f m across"), Souls->DeliveryReach / 100.f, 2.f * Him->ArenaRadius / 100.f),
+			Souls->DeliveryReach >= 2.f * Him->ArenaRadius);
 	}
 
 	// One dodge back after a hit isn't hit-and-run; it takes backing off further than that.

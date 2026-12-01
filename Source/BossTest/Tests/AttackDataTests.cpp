@@ -682,6 +682,8 @@ bool FAttackDataSoulMoves::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("Harvested Souls: the last flies before he can move again (%.2f of %.2f s)"), Souls->SoulReleaseTime(Souls->SoulCount - 1), T.Total()),
 			Souls->SoulReleaseTime(Souls->SoulCount - 1) < T.Total());
 		TestTrue(TEXT("Harvested Souls: the second leads, the third curves in"), Souls->DeliveryLeadMax > 0.f && Souls->SoulArcDegrees > 0.f);
+		TestTrue(TEXT("Harvested Souls: they home at 300 deg/s until 2.5 m from you, reaching 28 m"), Souls->SoulHomingRate == 300.f
+			&& Souls->SoulCommitDistance == 250.f && Souls->DeliveryReach == 2800.f);
 	}
 	return true;
 }

@@ -67,6 +67,7 @@ struct FBossPerception
 	bool bPlayerDown = false;
 	bool bPunishTrigger = false;        // you keep landing hits, or keep attacking while he's idle
 	bool bAnswerHeal = false;           // he can see you healing: he attacks, or chases if you're far
+	float AwaySpeed = 0.f;              // cm/s you're moving away from him (negative: toward him)
 	FHabitSnapshot Habits;              // the player's habit scores
 };
 
@@ -106,7 +107,9 @@ struct FBossDirectorTuning
 	float RepositionMin = 0.7f;
 	float RepositionMax = 1.3f;
 	float ApproachMax = 3.0f;
-	float PursuitAfter = 4.0f;          // seconds of you staying far away before he chases you
+	float PursuitAfter = 4.0f;          // seconds of you staying far away before he chases you (half that while you run away)
+	float FleeingSpeed = 150.f;         // cm/s away from him that counts as running away: it fills the chase timer twice as
+	                                    // fast, and a chase that has caught up to medium range carries on while you keep running
 	float RedecideAfter = 0.4f;         // a movement re-decides on a band change only after this long in it
 	int32 RepetitionWindow = 5;         // how many of his recent attacks count when avoiding repeats
 	FHabitCaps HabitCaps;               // how much each habit can boost its answers
@@ -199,6 +202,7 @@ private:
 	int32 Majors = 0;
 	float NeutralTime = 0.f;
 	float FarTime = 0.f;
+	bool bFleeing = false;            // from the last Observe: at medium range and still running away
 	EBossBand Band = EBossBand::Close;
 	EBossAngleBand AngleBand = EBossAngleBand::Front;
 	bool bBandKnown = false;

@@ -78,9 +78,10 @@ struct FTether
 	}
 };
 
-// A Harvested Soul once it flies: aimed at one point when it's released, then never steered. With an arc it leaves at an
-// angle to one side and curves along a circle that ends exactly at that point (the third soul's wide arc). On the way it
-// rises or drops to the point's height, then flies on level and straight until its range runs out.
+// A Harvested Soul once it flies: aimed at one point when it's released. With an arc it leaves at an angle to one side
+// and curves along a circle that ends exactly at that point (the third soul's wide arc). On the way it rises or drops to
+// the point's height, then flies on level and straight until its range runs out. A homing soul is also steered every
+// frame (Home) until it gets close, then flies straight: running can't shake it, a dodge at the last moment can.
 struct FSoulFlight
 {
 	FVector Position = FVector::ZeroVector;
@@ -92,10 +93,18 @@ struct FSoulFlight
 	float Age = 0.f;
 	float Travelled = 0.f;
 	float MaxRange = 1600.f;
+	float HomingRate = 0.f;                  // radians per second Home may turn it (0: it never homes)
+	float CommitDistance = 0.f;              // once this close to its target (cm, seen from above) it stops homing for good
+	bool bCommitted = false;
 
 	// ArcDegrees 0 flies straight at Aim. Otherwise it leaves that many degrees off the straight line (positive turns
 	// its start direction counter-clockwise seen from above) and curves back onto Aim. Capped at 80 degrees.
 	static FSoulFlight Aimed(const FVector& Start, const FVector& Aim, float Speed, float MaxRange, float ArcDegrees);
+
+	// Homing, called each frame before Advance: turns it toward Aim (where the target will be when it gets there), at most
+	// HomingRate * Dt, and sets its drop so it reaches Aim's height on the way. Its arc's own curve stops, since the
+	// homing does the turning now. Once Target (where the target is now) is within CommitDistance it stops for good.
+	void Home(const FVector& Target, const FVector& Aim, float Dt);
 
 	// Moves it Dt seconds along its path, never past its range. Returns the new position (the step ran from the old one).
 	FVector Advance(float Dt);
