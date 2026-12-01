@@ -6,6 +6,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "Player/DodgeProfile.h"
+#include "Player/LegsRate.h"
 #include "Player/PlayerActions.h"
 #include "Combat/WeaponSounds.h"
 #include "PlayerCharacter.generated.h"
@@ -139,7 +140,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Player|Guard", meta = (ToolTip = "cm/s walking with the guard up"))
 	float GuardWalkSpeed = 270.f;
 
-	UPROPERTY(EditAnywhere, Category = "Player|Heal", meta = (ToolTip = "cm/s walking while healing. 150 is where his locomotion blend space plays the pure walk"))
+	UPROPERTY(EditAnywhere, Category = "Player|Heal", meta = (ToolTip = "cm/s walking while healing. 150 is where his locomotion blend space plays the pure walk; the walk plays slower to match (Walk Clip Speed)"))
 	float HealWalkSpeed = 150.f;
 
 	// ---- The evade (dodge and backstep) ----
@@ -256,8 +257,19 @@ public:
 	FPlayerTuning Rules;
 
 	// ---- Movement ----
-	UPROPERTY(EditAnywhere, Category = "Player|Movement", meta = (ToolTip = "cm/s. His jog clip was made for about this speed; faster looks like sliding"))
-	float RunSpeed = 400.f;
+	UPROPERTY(EditAnywhere, Category = "Player|Movement", meta = (ToolTip = "cm/s. His legs play faster or slower to match (Jog Clip Speed), up to 1.35x. Keep it above his glide and below his chase speed in both phases (BossTest.Data.MovementRelations checks)"))
+	float RunSpeed = 480.f;
+
+	// The speeds his locomotion clips were animated for, measured from a planted foot (probe_move_speeds.py). His legs
+	// play at his real speed divided by these, so the feet don't slide.
+	UPROPERTY(EditAnywhere, Category = "Player|Movement", meta = (ToolTip = "cm/s the walk clip's feet move at"))
+	float WalkClipSpeed = 218.f;
+
+	UPROPERTY(EditAnywhere, Category = "Player|Movement", meta = (ToolTip = "cm/s the jog clips' feet move at (the run and the strafe)"))
+	float JogClipSpeed = 380.f;
+
+	UPROPERTY(EditAnywhere, Category = "Player|Movement", meta = (ToolTip = "cm/s the sprint clip's feet move at"))
+	float SprintClipSpeed = 710.f;
 
 	// Strafing when locked on: he keeps facing the target and the jog clip follows the direction he moves in, played
 	// full body like the guard walk. Sprinting breaks it, as in souls games.
@@ -273,11 +285,8 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Player|Strafe")
 	TObjectPtr<UAnimSequenceBase> StrafeRight;
 
-	UPROPERTY(EditAnywhere, Category = "Player|Strafe", meta = (ToolTip = "cm/s the jog clips were made for; slower plays the legs slower, down to a limit"))
-	float StrafeAuthoredSpeed = 400.f;
-
 	UPROPERTY(EditAnywhere, Category = "Player|Strafe", meta = (ToolTip = "cm/s moving sideways or back while locked on (forward stays Run Speed)"))
-	float StrafeSideSpeed = 350.f;
+	float StrafeSideSpeed = 400.f;
 
 	// Orientation warping: on a diagonal the nearest of the four clips can point well off, so the skeleton turns by the
 	// difference and the spine turns back part of it (OrientationWarp.h). Used by the strafe and the guard walk.
@@ -287,17 +296,20 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Player|Strafe", meta = (ToolTip = "How fast the warp follows its target, per second"))
 	float WarpInterpSpeed = 15.f;
 
-	UPROPERTY(EditAnywhere, Category = "Player|Movement", meta = (ToolTip = "cm/s"))
-	float SprintSpeed = 650.f;
+	UPROPERTY(EditAnywhere, Category = "Player|Movement", meta = (ToolTip = "cm/s. His sprint clip was made for about Sprint Clip Speed. Keep it above his chase speed in both phases"))
+	float SprintSpeed = 720.f;
 
 	UPROPERTY(EditAnywhere, Category = "Player|Sound", meta = (ToolTip = "His sword hitting a body, a guard, or being deflected"))
 	FWeaponSounds WeaponSounds;
 
+	// The dodge's distance: 3.0 m while invulnerable (an Elden Ring medium roll covers 3.2 m in its 0.43 s), and at the
+	// steering point it's moving at the run's speed, so steering out of it doesn't jerk. Docs/tools/movement_study.py
+	// shows how these fit with the rest; BossTest.Data.MovementRelations checks them.
 	UPROPERTY(EditAnywhere, Category = "Player|Movement", meta = (ToolTip = "cm over the whole dodge"))
-	float DodgeDistance = 350.f;
+	float DodgeDistance = 460.f;
 
 	UPROPERTY(EditAnywhere, Category = "Player|Movement", meta = (ToolTip = "cm covered by DodgeEarlyTime, so most of the distance comes early"))
-	float DodgeEarlyDistance = 210.f;
+	float DodgeEarlyDistance = 270.f;
 
 	UPROPERTY(EditAnywhere, Category = "Player|Movement")
 	float DodgeEarlyTime = 0.25f;
@@ -386,6 +398,8 @@ private:
 	void PushBack(float Distance, float Duration);
 	void TickChargeEffect();
 	void TickHealVisuals();
+	FLegClips LegClips() const;
+	void SetLegsRate(float Rate); // how fast his whole animation plays; 1 except while his blend space plays the walk or jog
 	void StopHealEffect();
 	void TickMovement();
 	void SyncCombatant();

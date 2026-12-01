@@ -216,13 +216,15 @@ bool FAnalyzerHitAndRun::RunTest(const FString& Parameters)
 	FBehaviourAnalyzer A = MakeAnalyzer();
 	HitThenMove(A, 0.6f, 300.f);
 	TestEqual(TEXT("a hit, then 2 m back: no"), HabitScore(A, EBossHabit::HitAndRun), 0.f);
-	HitThenMove(A, 1.6f, 600.f);
-	TestEqual(TEXT("a hit, then 5 m back but too late: no"), HabitScore(A, EBossHabit::HitAndRun), 0.f);
-	HitThenMove(A, 0.6f, 600.f);
+	HitThenMove(A, 0.6f, 550.f);
+	TestEqual(TEXT("a hit, then 4.5 m back (one dodge): no"), HabitScore(A, EBossHabit::HitAndRun), 0.f);
+	HitThenMove(A, 1.6f, 700.f);
+	TestEqual(TEXT("a hit, then 6 m back but too late: no"), HabitScore(A, EBossHabit::HitAndRun), 0.f);
+	HitThenMove(A, 0.6f, 700.f);
 	const float One = HabitScore(A, EBossHabit::HitAndRun);
-	TestTrue(FString::Printf(TEXT("a hit, then 5 m back within 1.5 s: a third (%.2f)"), One), FMath::Abs(One - 1.f / 3.f) < 0.03f);
-	HitThenMove(A, 0.6f, 600.f);
-	HitThenMove(A, 0.6f, 600.f);
+	TestTrue(FString::Printf(TEXT("a hit, then 6 m back within 1.5 s: a third (%.2f)"), One), FMath::Abs(One - 1.f / 3.f) < 0.03f);
+	HitThenMove(A, 0.6f, 700.f);
+	HitThenMove(A, 0.6f, 700.f);
 	TestTrue(FString::Printf(TEXT("three in a few seconds: a habit (%.2f)"), HabitScore(A, EBossHabit::HitAndRun)), HabitScore(A, EBossHabit::HitAndRun) > 0.75f);
 	return true;
 }

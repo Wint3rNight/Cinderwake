@@ -15,6 +15,7 @@
 #include "Boss/BossCharacter.h"
 #include "Combat/CombatantComponent.h"
 #include "Player/PlayerActions.h"
+#include "Player/PlayerCharacter.h"
 
 namespace
 {
@@ -23,6 +24,15 @@ namespace
 	const UAttackDefinition* LoadAttack(const TCHAR* Name)
 	{
 		return LoadObject<UAttackDefinition>(nullptr, *FString::Printf(TEXT("/Game/BossTest/Attacks/Player/%s.%s"), Name, Name));
+	}
+
+	// The least time between two of his hits: your second dodge plus 0.20 s to react, so a player who dodged one hit can
+	// always dodge the next. It's read from BP_FengMao, so moving his second dodge later fails every combo it breaks.
+	float MinHitGap()
+	{
+		const UClass* Class = LoadClass<APlayerCharacter>(nullptr, TEXT("/Game/BossTest/BP_FengMao.BP_FengMao_C"));
+		const APlayerCharacter* Player = Class ? Class->GetDefaultObject<APlayerCharacter>() : nullptr;
+		return (Player ? Player->Rules.ReDodgeAt : FPlayerTuning().ReDodgeAt) + 0.20f;
 	}
 }
 
@@ -200,8 +210,8 @@ bool FAttackDataBossAttacks::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Soul Mark: a 30-damage soul projectile at 14 m/s, no sweep"), Mark && Mark->Delivery == EAttackDelivery::Projectile
 		&& Mark->DeliveryDamage == 30.f && Mark->DeliverySpeed == 1400.f && Mark->bDeliverySoulFragment && Mark->SocketStart.IsNone());
 	// A grasp chasing a sprinter from far away meets them much further out, and a sideways sprinter needs a big lead.
-	TestTrue(TEXT("Soul Mark: 12 m, reaching 23 m or more, leading up to 6 m"), Mark && Mark->Range == 1200.f && Mark->DeliveryReach >= 2300.f
-		&& Mark->DeliveryLeadMax == 600.f);
+	TestTrue(TEXT("Soul Mark: 12 m, reaching 23 m or more, leading up to 6.5 m"), Mark && Mark->Range == 1200.f && Mark->DeliveryReach >= 2300.f
+		&& Mark->DeliveryLeadMax == 650.f);
 	const UAttackDefinition* Dash = Load(TEXT("DA_AdvanceDash"));
 	TestTrue(TEXT("the Advance's dash: no sweep, aims at an interception point"), Dash && Dash->SocketStart.IsNone() && Dash->LungeAim == ELungeAim::Intercept);
 
@@ -214,9 +224,9 @@ bool FAttackDataBossAttacks::RunTest(const FString& Parameters)
 	{
 		const FAttackTiming T1 = Hit1->GetTiming();
 		auto Gap = [&T1](const UAttackDefinition* Second, float Extra) { return T1.Total() + Second->GetTiming().Windup + Extra - T1.Windup; };
-		TestTrue(FString::Printf(TEXT("fast band, earliest: %.2f s apart"), Gap(Fast, 0.f)), Gap(Fast, 0.f) >= 0.70f - 0.001f);
+		TestTrue(FString::Printf(TEXT("fast band, earliest: %.2f s apart"), Gap(Fast, 0.f)), Gap(Fast, 0.f) >= MinHitGap() - 0.001f);
 		TestTrue(TEXT("fast band, latest: 0.60 s windup"), FMath::IsNearlyEqual(Fast->GetTiming().Windup + 0.05f, 0.60f, 0.001f));
-		TestTrue(FString::Printf(TEXT("delayed band, earliest: %.2f s apart"), Gap(Late, 0.f)), Gap(Late, 0.f) >= 0.70f);
+		TestTrue(FString::Printf(TEXT("delayed band, earliest: %.2f s apart"), Gap(Late, 0.f)), Gap(Late, 0.f) >= MinHitGap() - 0.001f);
 		TestTrue(TEXT("delayed band: 0.95-1.15 s windup"), FMath::IsNearlyEqual(Late->GetTiming().Windup, 0.95f, 0.001f));
 	}
 	// Double Execution plays the mirror image of his own clips, a silhouette no other attack of his shares. Every clip of
@@ -360,7 +370,7 @@ bool FAttackDataBossCombos::RunTest(const FString& Parameters)
 		const FAttackTiming T = Cast->GetTiming();
 		const float Arrival = T.Windup + (FMath::Max(Advance->MaxRange, Mark->MaxRange) + 38.f) / Cast->DeliverySpeed;
 		const float Strike = T.Windup + T.Active + F->FollowUps[0].ChainIntoRecovery + ActiveStartOf(*Advance, 0.f);
-		TestTrue(FString::Printf(TEXT("F: the swing %.2f s after the grasp arrives (at least 0.70)"), Strike - Arrival), Strike - Arrival >= 0.70f - 0.001f);
+		TestTrue(FString::Printf(TEXT("F: the swing %.2f s after the grasp arrives (at least your second dodge + 0.20)"), Strike - Arrival), Strike - Arrival >= MinHitGap() - 0.001f);
 	}
 	// Delayed Execution keeps its timing variation as a follow-up (B and D), carried per step.
 	const FBossAction* Delayed = FindAction(Boss, TEXT("DelayedExecution"));
@@ -488,7 +498,7 @@ bool FAttackDataPhaseTwoAttacks::RunTest(const FString& Parameters)
 	{
 		const FAttackTiming T1 = Cross1->GetTiming();
 		const float Gap = T1.Total() + Cross2->GetTiming().Windup - T1.Windup;
-		TestTrue(FString::Printf(TEXT("Reaping Cross: its hits go active %.2f s apart (at least 0.70)"), Gap), Gap >= 0.70f - 0.001f);
+		TestTrue(FString::Printf(TEXT("Reaping Cross: its hits go active %.2f s apart (at least your second dodge + 0.20)"), Gap), Gap >= MinHitGap() - 0.001f);
 	}
 	const UAttackDefinition* Siphon = Load(TEXT("DA_SoulSiphon"));
 	TestTrue(TEXT("Soul Siphon: a drain of 35 and a fragment within 8 m and 60 deg, snapping past 10 m, no sweep"), Siphon
@@ -586,7 +596,7 @@ bool FAttackDataPhaseTwoCombos::RunTest(const FString& Parameters)
 		const UAttackDefinition* Own = Link.Attack;
 		const UAttackDefinition* First = Own ? Own : Next->Variants[0].Steps[0].Get();
 		const float Gap = Opener.Active + Link.ChainIntoRecovery + First->GetTiming().Windup;
-		TestTrue(FString::Printf(TEXT("%s: the follow-up goes active %.2f s after the opener (at least 0.70)"), E.Name, Gap), Gap >= 0.70f - 0.001f);
+		TestTrue(FString::Printf(TEXT("%s: the follow-up goes active %.2f s after the opener (at least your second dodge + 0.20)"), E.Name, Gap), Gap >= MinHitGap() - 0.001f);
 		const float Turn = First->TrackingRate * FMath::Max(0.f, First->GetTiming().Windup - First->TrackingStopsBeforeActive);
 		TestTrue(FString::Printf(TEXT("%s: the follow-up tracks %.0f deg before its cutoff (at least 90)"), E.Name, Turn), Turn >= 90.f);
 	}
@@ -617,8 +627,8 @@ bool FAttackDataPhaseTwoCombos::RunTest(const FString& Parameters)
 		{
 			SwingActive += i + 1 < Steps.Num() ? Steps[i]->GetTiming().Total() : Steps[i]->GetTiming().Windup;
 		}
-		TestTrue(FString::Printf(TEXT("E: the swing lands %.2f s after the last soul arrives from %.1f m (at least 0.70)"), SwingActive - (LastSoul + Flight), Far / 100.f),
-			SwingActive - (LastSoul + Flight) >= 0.70f - 0.001f);
+		TestTrue(FString::Printf(TEXT("E: the swing lands %.2f s after the last soul arrives from %.1f m (at least your second dodge + 0.20)"), SwingActive - (LastSoul + Flight), Far / 100.f),
+			SwingActive - (LastSoul + Flight) >= MinHitGap() - 0.001f);
 	}
 	return true;
 }
@@ -664,8 +674,8 @@ bool FAttackDataSoulMoves::RunTest(const FString& Parameters)
 		&& Souls->SocketStart.IsNone()))
 	{
 		const FAttackTiming T = Souls->GetTiming();
-		TestTrue(FString::Printf(TEXT("Harvested Souls: they fly %.2f s apart (at least 0.70), each brightening %.2f s first"), Souls->SoulInterval, Souls->SoulTell),
-			Souls->SoulInterval >= 0.70f - 0.001f && Souls->SoulTell > 0.f && Souls->SoulTell < Souls->SoulInterval);
+		TestTrue(FString::Printf(TEXT("Harvested Souls: they fly %.2f s apart (at least your second dodge + 0.20), each brightening %.2f s first"), Souls->SoulInterval, Souls->SoulTell),
+			Souls->SoulInterval >= MinHitGap() - 0.001f && Souls->SoulTell > 0.f && Souls->SoulTell < Souls->SoulInterval);
 		TestTrue(TEXT("Harvested Souls: they fly at 0.85, 1.60 and 2.35 s"), FMath::IsNearlyEqual(Souls->SoulReleaseTime(0), 0.85f, 0.001f)
 			&& FMath::IsNearlyEqual(Souls->SoulReleaseTime(2), 2.35f, 0.001f));
 		TestTrue(TEXT("Harvested Souls: they appear during the windup"), Souls->DeliveryClipAt >= Souls->ClipStartAt && Souls->DeliveryClipAt < Souls->ClipActiveStart);

@@ -259,8 +259,8 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "cm/s"))
 	float RepositionSpeed = 250.f;
 
-	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "cm/s, when chasing you down"))
-	float PursuitSpeed = 500.f;
+	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "cm/s, when chasing you down: faster than your run, slower than your sprint"))
+	float PursuitSpeed = 580.f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "cm/s, when he slowly stalks toward you at mid range"))
 	float StalkSpeed = 200.f;
@@ -445,11 +445,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Movement", meta = (ToolTip = "How much bigger than the original model he is"))
 	float BossScale = 1.15f;
 
-	UPROPERTY(EditAnywhere, Category = "Boss|Movement", meta = (ToolTip = "cm/s"))
-	float GlideSpeed = 340.f;
+	// His speeds follow Feng Mao's (Docs/tools/movement_study.py; BossTest.Data.MovementRelations checks them): in phase
+	// one you can outrun his glide and outsprint his chase; in phase two only a sprint gets away.
+	UPROPERTY(EditAnywhere, Category = "Boss|Movement", meta = (ToolTip = "cm/s; slower than your run"))
+	float GlideSpeed = 400.f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Movement", meta = (ToolTip = "cm/s^2"))
-	float GlideAcceleration = 900.f;
+	float GlideAcceleration = 1060.f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Movement", meta = (ToolTip = "Degrees per second he turns outside attacks; attacks have their own turn rate"))
 	float TurnRate = 150.f;
@@ -523,17 +525,17 @@ public:
 	float DarkenTime = 1.5f;
 
 	// ---- Phase two: his movement after the transformation ----
-	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "cm/s"))
-	float PhaseTwoGlideSpeed = 450.f;
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "cm/s; faster than your run, slower than your sprint"))
+	float PhaseTwoGlideSpeed = 540.f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "cm/s^2"))
-	float PhaseTwoGlideAcceleration = 1200.f;
+	float PhaseTwoGlideAcceleration = 1440.f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Degrees per second he turns outside attacks"))
 	float PhaseTwoTurnRate = 180.f;
 
-	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "cm/s, when chasing you down"))
-	float PhaseTwoPursuitSpeed = 600.f;
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "cm/s, when chasing you down: slower than your sprint"))
+	float PhaseTwoPursuitSpeed = 670.f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "cm/s while circling you"))
 	float PhaseTwoCircleSpeed = 260.f;

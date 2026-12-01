@@ -913,7 +913,7 @@ void APlayerCharacter::SetSprinting(bool bOn)
 	}
 	if (bOn)
 	{
-		PlayClip(SprintClip, 1.f, 0.2f, 0.2f, 1000);
+		PlayClip(SprintClip, FMath::Clamp(SprintSpeed / FMath::Max(SprintClipSpeed, 1.f), 0.8f, 1.25f), 0.2f, 0.2f, 1000); // feet at his pace
 	}
 	else
 	{
@@ -924,6 +924,7 @@ void APlayerCharacter::SetSprinting(bool bOn)
 void APlayerCharacter::TickMovement()
 {
 	WarpTarget = 0.f; // the strafe or the guard walk sets it again below, if he's doing one
+	SetLegsRate(1.f); // the run and the heal walk set it again below
 	UCharacterMovementComponent* MoveComp = GetCharacterMovement();
 	const bool bSteer = Actions.CanSteer();
 	const FVector Dir = InputDirection();
@@ -977,6 +978,7 @@ void APlayerCharacter::TickMovement()
 		if (bMoving)
 		{
 			AddMovementInput(Dir, 1.f);
+			SetLegsRate(LegClips().Rate(GetVelocity().Size2D())); // the walk slowed to his pace
 		}
 		return;
 	}
@@ -1007,7 +1009,27 @@ void APlayerCharacter::TickMovement()
 	{
 		StopClip(0.15f);
 	}
+	if (!Actions.IsSprinting())
+	{
+		SetLegsRate(LegClips().Rate(GetVelocity().Size2D())); // the jog sped up or slowed to his speed
+	}
 	AddMovementInput(Dir, 1.f);
+}
+
+FLegClips APlayerCharacter::LegClips() const
+{
+	FLegClips Legs;
+	Legs.WalkClipSpeed = WalkClipSpeed;
+	Legs.JogClipSpeed = JogClipSpeed;
+	return Legs;
+}
+
+void APlayerCharacter::SetLegsRate(float Rate)
+{
+	// Scales his whole animation update, so it's only ever away from 1 while his animation blueprint is playing the
+	// walk or the jog by itself. Posed clips (attacks, the dodge, the heal's upper body) set their position directly
+	// and aren't affected.
+	GetMesh()->GlobalAnimRateScale = Rate;
 }
 
 void APlayerCharacter::TickStrafeVisuals()
@@ -1022,7 +1044,7 @@ void APlayerCharacter::TickStrafeVisuals()
 		// The jog clip by direction compared to his facing, with some slack at the diagonals (like the guard walk).
 		Wanted = PickDirectionalClip(Angle, StrafeClipShown, StrafeForward, StrafeRight, StrafeBack, StrafeLeft);
 	}
-	const float Rate = FMath::Max(0.75f, Speed / FMath::Max(StrafeAuthoredSpeed, 1.f));
+	const float Rate = FMath::Max(0.75f, Speed / FMath::Max(JogClipSpeed, 1.f));
 	StrafeClipAge += FApp::GetDeltaTime();
 	const bool bPlaying = Anim && ClipMontage && Anim->Montage_IsActive(ClipMontage) && StrafeClipShown;
 	if (!bPlaying || (Wanted != StrafeClipShown && StrafeClipAge >= 0.2f))
@@ -1506,6 +1528,7 @@ void APlayerCharacter::OnHitLanded(const FHitOutcome& Outcome, AActor* Victim)
 void APlayerCharacter::ResetPlayer()
 {
 	Attacks->StopAttack(0.1f);
+	SetLegsRate(1.f);
 	SnapLeft = 0.f;
 	HideAfterimages();
 	EndDodgePush();

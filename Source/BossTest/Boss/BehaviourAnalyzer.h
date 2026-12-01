@@ -57,7 +57,7 @@ struct FAnalyzerTuning
 	float CircleWithin = 600.f;         // ...while closer than this (cm); further out it counts as keeping away
 	float HealRangeFrom = 600.f;        // a heal started further away than this (cm) counts as healing at range
 	float HealFull = 1.f;
-	float HitRunDistance = 400.f;       // hit and run: backing off more than this (cm)...
+	float HitRunDistance = 500.f;       // hit and run: backing off more than this (cm), more than one dodge...
 	float HitRunWindow = 1.5f;          // ...within this many seconds of landing a hit
 	float HitRunFull = 3.f;
 };
