@@ -79,9 +79,9 @@ struct FTether
 };
 
 // A Harvested Soul once it flies: aimed at one point when it's released. With an arc it leaves at an angle to one side
-// and curves along a circle that ends exactly at that point (the third soul's wide arc). On the way it rises or drops to
-// the point's height, then flies on level and straight until its range runs out. A homing soul is also steered every
-// frame (Home) until it gets close, then flies straight: running can't shake it, a dodge at the last moment can.
+// and curves along a circle that ends exactly at that point. On the way it rises or drops to the point's height, then
+// flies on level and straight until its range runs out. A homing soul is also steered every frame (Home) until it's
+// close, then flies straight: an early dodge is followed and caught as it ends, a dodge at the last moment beats it.
 struct FSoulFlight
 {
 	FVector Position = FVector::ZeroVector;
@@ -96,16 +96,6 @@ struct FSoulFlight
 	float HomingRate = 0.f;                  // radians per second Home may turn it (0: it never homes)
 	float CommitDistance = 0.f;              // once this close to its target (cm, seen from above) it stops homing for good
 	bool bCommitted = false;
-	// Hang and strike: with HangDistance set it homes until it's that close to its target, hangs HangTime seconds aimed at
-	// it (keeping that distance if the target moves away), then strikes at StrikeSpeed, still turning at up to StrikeTurnRate (radians per second) until it's
-	// within CommitDistance, then straight.
-	enum class EStage : uint8 { Cruise, Hang, Strike };
-	EStage Stage = EStage::Cruise;
-	float HangDistance = 0.f;
-	float HangTime = 0.f;
-	float HangLeft = 0.f;
-	float StrikeSpeed = 1700.f;
-	float StrikeTurnRate = 0.f;
 
 	// ArcDegrees 0 flies straight at Aim. Otherwise it leaves that many degrees off the straight line (positive turns
 	// its start direction counter-clockwise seen from above) and curves back onto Aim. Capped at 80 degrees.

@@ -124,7 +124,7 @@ struct FBossComboLink
 	TObjectPtr<UAttackDefinition> Attack;
 };
 
-// A move a string can go on into, decided at the chain point (phase two).
+// A move a string can go on into, decided at the chain point.
 USTRUCT()
 struct FBossChainLink
 {
@@ -135,6 +135,12 @@ struct FBossChainLink
 
 	UPROPERTY(EditAnywhere, Category = "Chain", meta = (ToolTip = "How much he wants it here, compared to the other links (his distance weights count too)"))
 	float Weight = 1.f;
+
+	UPROPERTY(EditAnywhere, Category = "Chain", meta = (ToolTip = "Seconds into the move's recovery this one starts, if later than the move's Chain At. Below 0: at Chain At"))
+	float At = -1.f;
+
+	UPROPERTY(EditAnywhere, Category = "Chain", meta = (ToolTip = "This link's own version of the action's first attack, used instead of its usual versions (a sweep that starts at the exact pose the move ends in). Empty: the usual pick"))
+	TObjectPtr<UAttackDefinition> Attack;
 };
 
 // A combo: a first attack and its follow-ups.
@@ -612,7 +618,7 @@ public:
 	float PhaseTwoPoiseThreshold = 1350.f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Seconds a phase-two stagger lasts (phase one's is the Combatant's Stagger Duration). Keep it long enough for the finishing blow's window"))
-	float PhaseTwoStaggerDuration = 1.4f;
+	float PhaseTwoStaggerDuration = 2.0f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Phase two", meta = (ToolTip = "Everything he can pick in phase two (replaces Actions at the transformation)"))
 	TArray<FBossAction> PhaseTwoActions;
@@ -625,6 +631,21 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Strings: the chance he goes on after the string's first move, second, third... Past the last: he stops"))
 	TArray<float> PhaseTwoChainChances = { 0.95f, 0.8f, 0.6f, 0.4f };
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "Phase one's strings: the chance he goes on after the first move, the second... Past the last: he stops. A string only goes on into moves you've already seen"))
+	TArray<float> PhaseOneChainChances = { 0.5f, 0.3f };
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two|Souls", meta = (ToolTip = "The chance he lets souls go at one of his decisions, by how far you are. At a string's end only from mid range on"))
+	FBossActionWeights SoulVolleyChances; // set in the constructor: 0.1 close, 0.4 mid, 0.75 far and beyond
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two|Souls", meta = (ToolTip = "The chance he lets two go instead of one"))
+	float SoulPairChance = 0.35f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two|Souls", meta = (ToolTip = "Seconds after letting souls go before he can again, rolled between min and max"))
+	float SoulVolleyCooldownMin = 3.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two|Souls")
+	float SoulVolleyCooldownMax = 6.f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Seconds of breather once he's done this many moves (a hit cuts it short)"))
 	float PhaseTwoBreather = 0.6f;
@@ -658,6 +679,8 @@ public:
 	void ForceSwing();          // plays the selected action
 	void SelectNextAction();    // cycles which action ForceSwing forces
 	bool ForceAction(int32 Index, int32 Variant = -1);
+	int32 ReleaseSoulsNow(int32 Count); // lets that many of his souls go at you right away, whatever the rules (tests)
+	void ForceNextLink(FName Action) { ForcedLink = Action; } // the next chain point goes on into this move if it fits (tests)
 	void PinAction(int32 Index);  // tests: that action whenever it fits, no combos (-1 = none)
 	const FBossDirector& GetDirector() const { return Director; }
 	const FBehaviourAnalyzer& GetAnalyzer() const { return Analyzer; }
@@ -674,6 +697,7 @@ public:
 	int32 GetActionCount() const { return Actions.Num(); }
 	FName GetSelectedActionName() const;
 	const UDeliveryComponent* GetDelivery() const { return Delivery; }
+	double GetNextVolleyTime() const { return NextVolleyTime; }
 	void ForceStagger();
 	void ForcePosture();        // tests and debugging: the aura circle now (AI off)
 	void ForceTransformation(); // debugging: drops him to 60% so the transformation starts at its next safe moment
@@ -759,11 +783,15 @@ private:
 	// Where a step could go now, best first, each path clear of anything in the way.
 	TArray<FSoulStepChoice, TInlineAllocator<3>> StepChoices() const;
 	bool HasStepAction() const;
-	// At a string's chain point: the next move's first attack, added to the plan, or null to stop.
-	UAttackDefinition* ChooseChain(float& OutExtraHold);
+	// At a string's chain point: the next move's first attack, added to the plan, or null to stop. OutChainAt: when in
+	// the recovery it starts, if later than now (below 0: now).
+	UAttackDefinition* ChooseChain(float& OutExtraHold, float& OutChainAt);
 	// After a step starts: queue the plan's next step, or the string's chain decision after the action's last step.
 	void QueueAfterStep();
+	float ChainDecisionAt(int32 Action) const; // seconds into the action's recovery where its string decides
 	void TrySidestep();
+	// Lets one or two of his souls go at you, if the moment is right (PlanSoulVolley). True if any went.
+	bool TrySoulVolley(bool bStringEnd);
 	void StartActionEffect(int32 Action);
 	void EndActionEffect();
 	bool PunishTriggered() const;
@@ -804,6 +832,7 @@ private:
 		float ExtraHold = 0.f;
 		float ChainIntoRecovery = -1.f; // below 0: starts right when the previous step ends
 		int32 Action = -1;
+		int32 Variant = -1;              // the action's version it belongs to
 		bool bFirstOfAction = false;
 		bool bChained = false;           // a string went on into it at a chain point
 	};
@@ -839,6 +868,10 @@ private:
 	TArray<double> PlayerHitTimes;
 	double LastPlayerAttackTime = -100.0; // world seconds the player was last seen attacking
 	FRandomStream Rng;
+	FRandomStream VolleyRng;             // his souls' rolls, kept apart so they never shift his move picks
+	double NextVolleyTime = 0.0;         // world seconds he may let souls go again
+	double LastOwnHitTime = -100.0;      // world seconds his last hit window was open
+	FName ForcedLink;                    // tests: the next chain point's pick
 
 	UPROPERTY()
 	TObjectPtr<UAnimMontage> ClipMontage;

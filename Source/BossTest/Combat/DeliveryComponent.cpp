@@ -329,31 +329,22 @@ bool UDeliveryComponent::StepShot(const FVector& From, FVector& To, float Radius
 	return bEnded;
 }
 
-void UDeliveryComponent::SummonSouls(const UAttackDefinition& Definition, uint32 AttackInstance, AActor* Target, float FirstFlightIn)
+void UDeliveryComponent::SummonSouls(const UAttackDefinition& Definition, uint32 AttackInstance, float BindIn)
 {
-	const int32 Count = FMath::Max(1, Definition.SoulCount);
-	// Uneven gaps and hang times, rolled per cast from the attack's own id, so a replay with the same seed matches.
-	FRandomStream Rolls(static_cast<int32>(AttackInstance * 7919u + 17u));
-	float Next = FMath::Max(0.f, FirstFlightIn);
+	const int32 Count = FMath::Max(0, FMath::Max(1, Definition.SoulCount) - GetCirclingSouls());
 	for (int32 i = 0; i < Count; ++i)
 	{
 		FLiveSoul& S = Souls.AddDefaulted_GetRef();
 		S.AttackInstance = AttackInstance;
+		S.BindIn = FMath::Max(0.f, BindIn);
 		S.Id = UAttackComponent::AllocateInstanceId();
-		S.Index = i;
-		S.Count = Count;
-		S.FlyIn = Next;
-		Next += Definition.SoulIntervalMax > Definition.SoulInterval ? Rolls.FRandRange(Definition.SoulInterval, Definition.SoulIntervalMax)
-			: Definition.SoulInterval;
-		S.HangDistance = Definition.SoulHangDistance;
-		S.HangTime = Definition.SoulHangMax > Definition.SoulHangMin ? Rolls.FRandRange(Definition.SoulHangMin, Definition.SoulHangMax) : Definition.SoulHangMin;
-		S.StrikeSpeed = Definition.SoulStrikeSpeed;
-		S.StrikeTurnRate = Definition.SoulStrikeTurnRate;
-		S.Target = Target;
+		S.Order = SoulsSummoned++;
 		S.Socket = Definition.DeliverySocket;
 		S.OrbitRadius = Definition.SoulOrbitRadius;
 		S.OrbitHeight = Definition.SoulOrbitHeight;
 		S.OrbitSpeed = Definition.SoulOrbitSpeed;
+		S.Interval = Definition.SoulInterval;
+		S.IntervalMax = Definition.SoulIntervalMax;
 		S.Tell = Definition.SoulTell;
 		S.TellScale = Definition.SoulTellScale;
 		S.ArcDegrees = Definition.SoulArcDegrees;
@@ -369,7 +360,11 @@ void UDeliveryComponent::SummonSouls(const UAttackDefinition& Definition, uint32
 		S.bSoulFragment = Definition.bDeliverySoulFragment;
 		S.Impact = Definition.DeliveryImpactEffect;
 		S.TellEffect = Definition.SoulTellEffect;
-		if (Definition.DeliveryEffect)
+	}
+	SpaceSouls(0.f); // the new ones start in their places, the old ones ease over to make room
+	for (FLiveSoul& S : Souls)
+	{
+		if (S.AttackInstance == AttackInstance && !S.Effect.IsValid() && Definition.DeliveryEffect)
 		{
 			if (UParticleSystemComponent* Look = UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Definition.DeliveryEffect, SoulPosition(S),
 				FRotator::ZeroRotator, FVector(S.EffectScale), false))
@@ -379,14 +374,14 @@ void UDeliveryComponent::SummonSouls(const UAttackDefinition& Definition, uint32
 			}
 		}
 	}
-	UE_LOG(LogTemp, Log, TEXT("BossTest: %s summons %d souls (first flies in %.2f s)"), *GetOwner()->GetName(), Count, FirstFlightIn);
+	UE_LOG(LogTemp, Log, TEXT("BossTest: %s summons %d souls (%d circling him, his in %.2f s)"), *GetOwner()->GetName(), Count, GetCirclingSouls(), BindIn);
 }
 
 void UDeliveryComponent::DismissSouls(uint32 AttackInstance)
 {
 	for (int32 i = Souls.Num() - 1; i >= 0; --i)
 	{
-		if (Souls[i].AttackInstance == AttackInstance && !Souls[i].bFlying)
+		if (AttackInstance != 0 && Souls[i].AttackInstance == AttackInstance && !Souls[i].bFlying)
 		{
 			DestroyEffect(Souls[i].Effect);
 			Souls.RemoveAt(i);
@@ -404,13 +399,138 @@ int32 UDeliveryComponent::GetCirclingSouls() const
 	return Count;
 }
 
-FVector UDeliveryComponent::SoulPosition(const FLiveSoul& Soul) const
+int32 UDeliveryComponent::GetReadySouls() const
 {
-	// Evenly spaced round a circle above the socket (his head), all turning together.
+	int32 Count = 0;
+	for (const FLiveSoul& S : Souls)
+	{
+		Count += !S.bFlying && !S.bScheduled && S.AttackInstance == 0 ? 1 : 0;
+	}
+	return Count;
+}
+
+float UDeliveryComponent::GetSoulsBusyFor() const
+{
+	float Busy = 0.f;
+	for (const FLiveSoul& S : Souls)
+	{
+		const AActor* Target = S.Target.Get();
+		if (!Target || (!S.bFlying && !S.bScheduled))
+		{
+			continue;
+		}
+		const FVector From = S.bFlying ? S.Flight.Position : SoulPosition(S);
+		const FVector2D To(Target->GetActorLocation().X - From.X, Target->GetActorLocation().Y - From.Y);
+		if (S.bFlying && S.Flight.bCommitted && FVector2D::DotProduct(S.Flight.Heading, To) < 0.f)
+		{
+			continue; // it's past you and flying straight on: it can't come back
+		}
+		const float Left = (S.bFlying ? 0.f : FMath::Max(0.f, S.FlyIn)) + To.Size() / FMath::Max(1.f, S.Speed);
+		Busy = FMath::Max(Busy, FMath::Min(Left, 3.f)); // a soul that keeps missing never holds him up for long
+	}
+	return Busy;
+}
+
+float UDeliveryComponent::GetSoulArrival(const AActor* Target) const
+{
+	if (!Target)
+	{
+		return -1.f;
+	}
+	const ACharacter* Body = Cast<ACharacter>(Target);
+	const float TargetRadius = Body ? Body->GetCapsuleComponent()->GetScaledCapsuleRadius() : 0.f;
+	float Best = -1.f;
+	for (const FLiveSoul& S : Souls)
+	{
+		if (S.bFlying || S.bScheduled || S.AttackInstance != 0)
+		{
+			continue;
+		}
+		const float Gap = FMath::Max(0.f, static_cast<float>(FVector::Dist2D(SoulPosition(S), Target->GetActorLocation())) - S.Radius - TargetRadius);
+		const float T = S.Tell + Gap / FMath::Max(1.f, S.Speed);
+		Best = Best < 0.f ? T : FMath::Min(Best, T);
+	}
+	return Best;
+}
+
+int32 UDeliveryComponent::ReleaseSouls(int32 Count, AActor* Target, float GapRoll)
+{
+	if (!Target || Count <= 0)
+	{
+		return 0;
+	}
+	// The ones nearest you go: the first after its tell, each next one a rolled gap after the one before.
+	TArray<FLiveSoul*, TInlineAllocator<8>> Ready;
+	for (FLiveSoul& S : Souls)
+	{
+		if (!S.bFlying && !S.bScheduled && S.AttackInstance == 0)
+		{
+			Ready.Add(&S);
+		}
+	}
+	const FVector At = Target->GetActorLocation();
+	Ready.Sort([this, &At](const FLiveSoul& A, const FLiveSoul& B) { return FVector::DistSquared(SoulPosition(A), At) < FVector::DistSquared(SoulPosition(B), At); });
+	const int32 Going = FMath::Min(Count, Ready.Num());
+	float FlyIn = 0.f;
+	for (int32 i = 0; i < Going; ++i)
+	{
+		FLiveSoul& S = *Ready[i];
+		FlyIn += i == 0 ? S.Tell : (S.IntervalMax > S.Interval ? FMath::Lerp(S.Interval, S.IntervalMax, FMath::Clamp(GapRoll, 0.f, 1.f)) : S.Interval);
+		S.bScheduled = true;
+		S.FlyIn = FlyIn;
+		S.bArc = i > 0;
+		S.Target = Target;
+	}
+	if (Going > 0)
+	{
+		UE_LOG(LogTemp, Log, TEXT("BossTest: %s lets %d soul%s go (%d left circling)"), *GetOwner()->GetName(), Going, Going == 1 ? TEXT("") : TEXT("s"),
+			GetCirclingSouls() - Going);
+	}
+	return Going;
+}
+
+FVector UDeliveryComponent::SoulCentre(const FLiveSoul& Soul) const
+{
 	const ACharacter* Owner = Cast<ACharacter>(GetOwner());
 	const FVector Base = Owner && !Soul.Socket.IsNone() ? Owner->GetMesh()->GetSocketLocation(Soul.Socket) : GetOwner()->GetActorLocation();
-	const float Angle = FMath::DegreesToRadians(Soul.Angle + 360.f * Soul.Index / FMath::Max(1, Soul.Count));
-	return Base + FVector(FMath::Cos(Angle) * Soul.OrbitRadius, FMath::Sin(Angle) * Soul.OrbitRadius, Soul.OrbitHeight);
+	return Base + FVector(0.f, 0.f, Soul.OrbitHeight);
+}
+
+FVector UDeliveryComponent::SoulPosition(const FLiveSoul& Soul) const
+{
+	// Round a circle above the socket (his head), all turning together.
+	const float Angle = FMath::DegreesToRadians(SoulAngle + Soul.Offset);
+	return SoulCentre(Soul) + FVector(FMath::Cos(Angle) * Soul.OrbitRadius, FMath::Sin(Angle) * Soul.OrbitRadius, 0.f);
+}
+
+void UDeliveryComponent::SpaceSouls(float DeltaTime)
+{
+	// Evenly spaced in the order they came: when one leaves, the rest slide round to close the gap.
+	TArray<FLiveSoul*, TInlineAllocator<8>> Circling;
+	float Speed = 0.f;
+	for (FLiveSoul& S : Souls)
+	{
+		if (!S.bFlying)
+		{
+			Circling.Add(&S);
+			Speed = S.OrbitSpeed;
+		}
+	}
+	SoulAngle = FMath::Fmod(SoulAngle + Speed * DeltaTime, 360.f);
+	Circling.Sort([](const FLiveSoul& A, const FLiveSoul& B) { return A.Order < B.Order; });
+	for (int32 i = 0; i < Circling.Num(); ++i)
+	{
+		FLiveSoul& S = *Circling[i];
+		const float Place = 360.f * i / Circling.Num();
+		if (!S.bPlaced)
+		{
+			S.Offset = Place; // a new soul starts in its place
+			S.bPlaced = true;
+			continue;
+		}
+		const float Off = FMath::FindDeltaAngleDegrees(S.Offset, Place);
+		S.Offset += FMath::Clamp(Off, -SoulEaseRate * DeltaTime, SoulEaseRate * DeltaTime);
+	}
 }
 
 void UDeliveryComponent::ReleaseSoul(FLiveSoul& Soul)
@@ -418,59 +538,64 @@ void UDeliveryComponent::ReleaseSoul(FLiveSoul& Soul)
 	const FVector Here = SoulPosition(Soul);
 	const AActor* Target = Soul.Target.Get();
 	FVector Aim = Target ? Target->GetActorLocation() : Here + GetOwner()->GetActorForwardVector() * 1000.f;
-	float Arc = 0.f;
-	if (Target && Soul.Index == 1 && Soul.LeadMax > 0.f)
+	if (Target && Soul.LeadMax > 0.f)
 	{
-		// The second soul flies where you're heading (never ahead of a dodge); the flight time depends on the aim, so refine once.
+		// It flies where you're heading (never ahead of a dodge); the flight time depends on the aim, so refine once.
 		const FVector Lead = UCombatantComponent::LeadVelocityOf(Target);
 		for (int32 Pass = 0; Pass < 2; ++Pass)
 		{
 			Aim = InterceptPoint(Target->GetActorLocation(), Lead, FVector::Dist(Here, Aim) / FMath::Max(1.f, Soul.Speed), Soul.LeadMax);
 		}
 	}
-	else if (Soul.Index >= 2)
+	float Arc = 0.f;
+	if (Soul.bArc)
 	{
-		// The last ones swing out on the side of the circle they're on, then curve in: the arc turns its start direction
-		// toward the soul's own side of the straight line.
-		const float Angle = FMath::DegreesToRadians(Soul.Angle + 360.f * Soul.Index / FMath::Max(1, Soul.Count));
-		const FVector Side(FMath::Cos(Angle), FMath::Sin(Angle), 0.f); // out from the circle's centre
+		// It swings out on the side of the circle it's on, then curves in.
+		const FVector Out = Here - SoulCentre(Soul);
 		const FVector ToAim = Aim - Here;
-		Arc = ToAim.X * Side.Y - ToAim.Y * Side.X >= 0.f ? Soul.ArcDegrees : -Soul.ArcDegrees;
+		Arc = ToAim.X * Out.Y - ToAim.Y * Out.X >= 0.f ? Soul.ArcDegrees : -Soul.ArcDegrees;
 	}
 	Soul.Flight = FSoulFlight::Aimed(Here, Aim, Soul.Speed, Soul.Reach, Arc);
 	Soul.Flight.HomingRate = FMath::DegreesToRadians(FMath::Max(0.f, Soul.HomingRate));
 	Soul.Flight.CommitDistance = Soul.CommitDistance;
-	Soul.Flight.HangDistance = Soul.HangDistance;
-	Soul.Flight.HangTime = Soul.HangTime;
-	Soul.Flight.StrikeSpeed = Soul.StrikeSpeed;
-	Soul.Flight.StrikeTurnRate = FMath::DegreesToRadians(FMath::Max(0.f, Soul.StrikeTurnRate));
 	Soul.bFlying = true;
 	++SoulsReleased;
 	if (UParticleSystemComponent* Look = Soul.Effect.Get())
 	{
 		Look->SetWorldScale3D(FVector(Soul.EffectScale));
 	}
-	UE_LOG(LogTemp, Log, TEXT("BossTest: %s's soul %d flies (arc %.0f deg, there in %.2f s)"), *GetOwner()->GetName(), Soul.Index, Arc, Soul.Flight.ArriveAfter);
+	UE_LOG(LogTemp, Log, TEXT("BossTest: %s's soul flies (arc %.0f deg, there in %.2f s)"), *GetOwner()->GetName(), Arc, Soul.Flight.ArriveAfter);
 }
 
 void UDeliveryComponent::TickSouls(float DeltaTime, const TArray<UCombatantComponent*>& Victims, bool bDraw)
 {
+	SpaceSouls(DeltaTime);
 	for (int32 i = Souls.Num() - 1; i >= 0; --i)
 	{
 		FLiveSoul& S = Souls[i];
 		if (!S.bFlying)
 		{
-			S.Angle = FMath::Fmod(S.Angle + S.OrbitSpeed * DeltaTime, 360.f);
-			S.FlyIn -= DeltaTime;
+			if (S.AttackInstance != 0)
+			{
+				S.BindIn -= DeltaTime;
+				if (S.BindIn <= 0.f)
+				{
+					S.AttackInstance = 0; // the cast reached its hit window: the soul is his now
+				}
+			}
 			const FVector At = SoulPosition(S);
 			UParticleSystemComponent* Look = S.Effect.Get();
-			if (!S.bTold && S.FlyIn <= S.Tell)
+			if (S.bScheduled)
 			{
-				// Its tell: a flash, and it grows until it flies.
-				S.bTold = true;
-				if (UParticleSystem* Flash = S.TellEffect.Get())
+				S.FlyIn -= DeltaTime;
+				if (!S.bTold && S.FlyIn <= S.Tell)
 				{
-					UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Flash, At, FRotator::ZeroRotator, FVector(S.EffectScale), true);
+					// Its tell: a flash, and it grows until it flies.
+					S.bTold = true;
+					if (UParticleSystem* Flash = S.TellEffect.Get())
+					{
+						UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Flash, At, FRotator::ZeroRotator, FVector(S.EffectScale), true);
+					}
 				}
 			}
 			if (Look)
@@ -483,38 +608,27 @@ void UDeliveryComponent::TickSouls(float DeltaTime, const TArray<UCombatantCompo
 			{
 				DrawDebugSphere(GetWorld(), At, S.Radius, 8, S.bTold ? FColor::White : FColor::Purple, false, 0.f);
 			}
-			if (S.FlyIn <= 0.f)
+			if (S.bScheduled && S.FlyIn <= 0.f)
 			{
-				ReleaseSoul(S);
+				if (S.Target.IsValid())
+				{
+					ReleaseSoul(S);
+				}
+				else
+				{
+					S.bScheduled = false; // nobody to fly at: back in the circle
+					S.bTold = false;
+				}
 			}
 			continue;
 		}
-		if (const AActor* Target = S.Target.Get(); Target && (S.Flight.HomingRate > 0.f || S.Flight.HangDistance > 0.f) && !S.Flight.bCommitted)
+		if (const AActor* Target = S.Target.Get(); Target && S.Flight.HomingRate > 0.f && !S.Flight.bCommitted)
 		{
 			// It turns toward where you'll be when it gets there. A dodge is never led (your velocity reads zero during
 			// one), so dodging early just moves the point it turns to; once it's close it stops turning.
 			const FVector At = Target->GetActorLocation();
 			const float Flight = FVector::Dist2D(S.Flight.Position, At) / FMath::Max(1.f, S.Flight.Speed);
 			S.Flight.Home(At, InterceptPoint(At, UCombatantComponent::LeadVelocityOf(Target), Flight, S.LeadMax), DeltaTime);
-		}
-		if (UParticleSystemComponent* Look = S.Effect.Get(); Look && S.Flight.Stage == FSoulFlight::EStage::Hang)
-		{
-			// Hanging: it swells, like its tell before it left him...
-			const float Grow = S.HangTime > 0.f ? FMath::Clamp(1.f - S.Flight.HangLeft / S.HangTime, 0.f, 1.f) : 1.f;
-			Look->SetWorldScale3D(FVector(S.EffectScale * FMath::Lerp(1.f, S.TellScale, Grow)));
-		}
-		if (!S.bStruck && S.Flight.Stage == FSoulFlight::EStage::Strike)
-		{
-			// ...and flashes as it strikes: dodge now.
-			S.bStruck = true;
-			if (UParticleSystem* Flash = S.TellEffect.Get())
-			{
-				UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Flash, S.Flight.Position, FRotator::ZeroRotator, FVector(S.EffectScale), true);
-			}
-			if (UParticleSystemComponent* Look = S.Effect.Get())
-			{
-				Look->SetWorldScale3D(FVector(S.EffectScale));
-			}
 		}
 		const FVector From = S.Flight.Position;
 		FVector To = S.Flight.Advance(DeltaTime);

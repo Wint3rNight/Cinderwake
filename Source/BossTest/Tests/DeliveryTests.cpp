@@ -32,9 +32,9 @@ namespace
 
 	// Flies a soul from his head at the target, homing the way the delivery component does. Returns when it hit, or -1
 	// if its range ran out first.
-	float FlySoulAt(const FSoulTarget& Target, float ArcDegrees = 0.f, float HomingDegrees = 300.f, float Commit = 250.f)
+	float FlySoulAt(const FSoulTarget& Target, float ArcDegrees = 0.f, float HomingDegrees = 300.f, float Commit = 250.f, float Speed = 1400.f, float Reach = 2800.f)
 	{
-		FSoulFlight F = FSoulFlight::Aimed(FVector(0.f, 0.f, 400.f), Target.At(0.f), 1400.f, 2800.f, ArcDegrees);
+		FSoulFlight F = FSoulFlight::Aimed(FVector(0.f, 0.f, 400.f), Target.At(0.f), Speed, Reach, ArcDegrees);
 		F.HomingRate = FMath::DegreesToRadians(HomingDegrees);
 		F.CommitDistance = Commit;
 		const float Dt = 1.f / 120.f;
@@ -47,40 +47,6 @@ namespace
 			if (!Target.Invulnerable(T + Dt) && SegmentHitsCapsule(From, To, 30.f, Target.At(T + Dt), 38.f, 100.f))
 			{
 				return T + Dt;
-			}
-		}
-		return -1.f;
-	}
-
-	// Flies a hanging soul the way Harvested Souls fly: 10 m/s homing until 4.5 m from the target, a Hang-second hang,
-	// then a 17 m/s strike turning up to 120 deg/s until 2.5 m away. Returns when it hit, -2 if it touched the target while
-	// it was invulnerable (dodged), or -1 if it missed. StrikeAt gets the moment it struck.
-	float FlyHangingSoulAt(const FSoulTarget& Target, float Hang, float* StrikeAt = nullptr)
-	{
-		FSoulFlight F = FSoulFlight::Aimed(FVector(0.f, 0.f, 400.f), Target.At(0.f), 1000.f, 2800.f, 0.f);
-		F.HomingRate = FMath::DegreesToRadians(300.f);
-		F.CommitDistance = 250.f;
-		F.HangDistance = 450.f;
-		F.HangTime = Hang;
-		F.StrikeSpeed = 1700.f;
-		F.StrikeTurnRate = FMath::DegreesToRadians(120.f);
-		const float Dt = 1.f / 120.f;
-		for (float T = 0.f; !F.IsSpent(); T += Dt)
-		{
-			const FVector At = Target.At(T);
-			if (!F.bCommitted)
-			{
-				F.Home(At, InterceptPoint(At, Target.Lead(T), FVector::Dist2D(F.Position, At) / F.Speed, 300.f), Dt);
-			}
-			if (StrikeAt && *StrikeAt < 0.f && F.Stage == FSoulFlight::EStage::Strike)
-			{
-				*StrikeAt = T;
-			}
-			const FVector From = F.Position;
-			const FVector To = F.Advance(Dt);
-			if (SegmentHitsCapsule(From, To, 30.f, Target.At(T + Dt), 38.f, 100.f))
-			{
-				return Target.Invulnerable(T + Dt) ? -2.f : T + Dt;
 			}
 		}
 		return -1.f;
@@ -302,46 +268,61 @@ bool FDeliverySoulHoming::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeliverySoulHangAndStrike, "BossTest.Combat.Delivery.SoulHangAndStrike", DeliveryTestFlags)
-bool FDeliverySoulHangAndStrike::RunTest(const FString& Parameters)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeliverySoulDodgeTiming, "BossTest.Combat.Delivery.SoulDodgeTiming", DeliveryTestFlags)
+bool FDeliverySoulDodgeTiming::RunTest(const FString& Parameters)
 {
-	// A hanging soul closes in, hangs 4.5 m from you (following if you run), then strikes. Standing, running away or
-	// sprinting sideways, it hits, 0.12-0.30 s after it strikes (its flash) standing and no more than 0.35 s moving. A
-	// dodge started as it strikes beats it; one started as it begins to hang is over before it arrives.
-	struct FCase { const TCHAR* Name; FVector Start; FVector Velocity; };
-	const FCase Cases[] = {
-		{ TEXT("standing at 10 m"), FVector(1000.f, 0.f, 90.f), FVector::ZeroVector },
-		{ TEXT("running away from 8 m"), FVector(800.f, 0.f, 90.f), FVector(480.f, 0.f, 0.f) },
-		{ TEXT("sprinting sideways at 8 m"), FVector(800.f, 0.f, 90.f), FVector(0.f, 720.f, 0.f) },
+	// Harvested Souls as built: a steady 11 m/s, turning toward where you'll be at up to 360 deg/s until 2 m from you,
+	// then straight, for up to 45 m. A dodge in its last quarter second beats it, sideways or straight through it; one
+	// pressed 0.35 s or more before it arrives is over too soon, and it turns back onto you and hits. Running or
+	// sprinting never shakes it (Docs/tools/soul_homing_sim.py is its twin).
+	auto Fly = [](const FSoulTarget& Target) { return FlySoulAt(Target, 0.f, 360.f, 200.f, 1100.f, 4500.f); };
+	struct FCase { const TCHAR* Name; FVector Velocity; };
+	const FCase Movers[] = {
+		{ TEXT("standing"), FVector::ZeroVector }, { TEXT("running sideways"), FVector(0.f, 480.f, 0.f) },
+		{ TEXT("sprinting sideways"), FVector(0.f, 720.f, 0.f) }, { TEXT("sprinting away"), FVector(720.f, 0.f, 0.f) },
+		{ TEXT("sprinting away at an angle"), FVector(509.f, 509.f, 0.f) },
 	};
-	for (const FCase& C : Cases)
+	for (const float Distance : { 600.f, 1000.f, 1400.f })
 	{
-		FSoulTarget Target;
-		Target.Start = C.Start;
-		Target.Velocity = C.Velocity;
-		float StrikeAt = -1.f;
-		const float Hit = FlyHangingSoulAt(Target, 0.3f, &StrikeAt);
-		if (TestTrue(FString::Printf(TEXT("%s: it strikes, then hits"), C.Name), StrikeAt > 0.f && Hit > 0.f))
+		for (const FCase& C : Movers)
 		{
-			const float Most = C.Velocity.IsNearlyZero() ? 0.30f : 0.35f;
-			TestTrue(FString::Printf(TEXT("%s: %.2f s from its flash to you"), C.Name, Hit - StrikeAt), Hit - StrikeAt >= 0.12f && Hit - StrikeAt <= Most);
+			FSoulTarget Target;
+			Target.Start = FVector(Distance, 0.f, 100.f);
+			Target.Velocity = C.Velocity;
+			TestTrue(FString::Printf(TEXT("%s from %.0f m: hit"), C.Name, Distance / 100.f), Fly(Target) > 0.f);
 		}
 	}
-	FSoulTarget Still;
-	Still.Start = FVector(1000.f, 0.f, 90.f);
-	float StrikeAt = -1.f;
-	FlyHangingSoulAt(Still, 0.3f, &StrikeAt);
-	FSoulTarget OnFlash = Still;
-	OnFlash.DodgeAt = StrikeAt;
-	OnFlash.DodgeDir = FVector(0.f, 1.f, 0.f);
-	TestTrue(TEXT("a sideways dodge as it strikes: it doesn't hit"), FlyHangingSoulAt(OnFlash, 0.3f) < 0.f);
-	FSoulTarget Back = OnFlash;
-	Back.DodgeDir = FVector(-1.f, 0.f, 0.f);
-	TestTrue(TEXT("a dodge toward it as it strikes: it doesn't hit"), FlyHangingSoulAt(Back, 0.3f) < 0.f);
-	FSoulTarget Early = Still;
-	Early.DodgeAt = StrikeAt - 0.3f; // as it starts to hang
-	Early.DodgeDir = FVector(0.f, 1.f, 0.f);
-	TestTrue(TEXT("a dodge as it starts to hang: over before it strikes, so it hits"), FlyHangingSoulAt(Early, 0.3f) > 0.f);
+	for (const float Distance : { 600.f, 1000.f, 1400.f })
+	{
+		FSoulTarget Still;
+		Still.Start = FVector(Distance, 0.f, 100.f);
+		const float Arrives = Fly(Still);
+		if (!TestTrue(FString::Printf(TEXT("from %.0f m it arrives"), Distance / 100.f), Arrives > 0.f))
+		{
+			continue;
+		}
+		for (const float Before : { 0.05f, 0.10f, 0.15f, 0.20f, 0.25f })
+		{
+			FSoulTarget Side = Still;
+			Side.DodgeDir = FVector(0.f, 1.f, 0.f);
+			Side.DodgeAt = Arrives - Before;
+			TestTrue(FString::Printf(TEXT("from %.0f m (there at %.2f s): a sideways dodge %.2f s before misses it"), Distance / 100.f, Arrives, Before), Fly(Side) < 0.f);
+			FSoulTarget Through = Side;
+			Through.DodgeDir = FVector(-1.f, 0.f, 0.f);
+			TestTrue(FString::Printf(TEXT("from %.0f m: a dodge straight through it %.2f s before misses it"), Distance / 100.f, Before), Fly(Through) < 0.f);
+		}
+		for (const float Before : { 0.35f, 0.45f, 0.60f, 0.80f })
+		{
+			if (Arrives - Before <= 0.f)
+			{
+				continue;
+			}
+			FSoulTarget Early = Still;
+			Early.DodgeDir = FVector(0.f, 1.f, 0.f);
+			Early.DodgeAt = Arrives - Before;
+			TestTrue(FString::Printf(TEXT("from %.0f m: a sideways dodge %.2f s before is too early, it turns back and hits"), Distance / 100.f, Before), Fly(Early) > 0.f);
+		}
+	}
 	return true;
 }
 

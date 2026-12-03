@@ -37,6 +37,7 @@ struct FBossChainOption
 {
 	int32 Action = 0;
 	float Weight = 1.f;
+	int32 Link = -1;                    // the link's own index in the character's data (-1: the same as here)
 };
 
 // One action as the director sees it. Id is its index in the character's action list.
@@ -54,6 +55,8 @@ struct FBossOption
 	bool bIsStep = false;               // a quick step (Soul Step): only ever opens one of its combos, needs room, never while you attack
 	int32 Majors = 1;                   // how many big attacks it counts as, toward his next breather
 	TArray<FBossChainOption> Chains;    // what a string can go on into after it (none: it ends the string)
+	float FirstHit = 0.f;               // seconds from its start to the soonest its first step goes active
+	bool bSummonsSouls = false;         // Harvested Souls: only when he's nearly out of souls
 };
 
 // A combo: the first attack and its follow-ups, by action id.
@@ -81,6 +84,8 @@ struct FBossPerception
 	bool bPlayerAttacking = false;      // you're attacking, or were a quarter second ago (what he has seen)
 	bool bStepRoom = true;              // a step has somewhere clear to go
 	FHabitSnapshot Habits;              // the player's habit scores
+	int32 SoulsReady = 0;               // his souls circling him, ready to go
+	float SoulsBusyFor = 0.f;           // seconds until the souls he's let go have all reached you (0: none on the way)
 };
 
 struct FBossDecision
@@ -130,6 +135,29 @@ struct FBossDirectorTuning
 	float PursuitHabit = 0.6f;          // if keeping away is this strong a habit, he chases as soon as you're far
 	float HealChaseFrom = 800.f;        // if you heal further away than this (cm), he may chase instead of attacking
 	TArray<float> ChainChances;         // strings: the chance he goes on after move 1, 2, 3... (past the end: he stops)
+	bool bChainOnlySeen = false;        // a string only goes on into moves you've already seen this attempt
+	float SoulHitGap = 0.7f;            // no hit of his lands within this many seconds after a soul reaches you
+	int32 SummonBelow = 2;              // Harvested Souls only while he has fewer souls than this ready
+};
+
+// Letting souls go (phase two): at one of his decisions, or when a string ends with you backed off, he may send one
+// or two of the souls circling him. Rarely up close, mostly at range; never while you're down, never so soon after his
+// own hit that the two land closer than the hit gap.
+struct FSoulVolleyInputs
+{
+	int32 Ready = 0;                    // souls circling him, ready to go
+	EBossBand Band = EBossBand::Close;
+	bool bStringEnd = false;            // a string just ended: only if you've backed off to mid range or further
+	bool bPlayerDown = false;
+	float CooldownLeft = 0.f;           // seconds until he may let souls go again
+	float Arrival = 0.f;                // seconds a soul let go now takes to reach you
+	float SinceOwnHit = 1000.f;         // seconds since his last hit window ended
+	float HitGap = 0.7f;
+	FBossBandWeights Chances = { 0.1f, 0.4f, 0.75f, 0.75f }; // the chance at each distance
+	float HabitScale = 1.f;             // keeping away and healing far off make it likelier
+	float PairChance = 0.35f;           // two instead of one
+	float Roll = 0.f;                   // 0 to 1, random
+	float PairRoll = 0.f;               // 0 to 1, random
 };
 
 // The aura circle: a rare moment where he circles you instead of taking a breather. He only does it when he's been winning.
@@ -155,6 +183,7 @@ struct FPostureRules
 };
 
 BOSSTEST_API bool ShouldPosture(const FPostureInputs& In, const FPostureRules& Rules);
+BOSSTEST_API int32 PlanSoulVolley(const FSoulVolleyInputs& In); // how many souls he lets go: 0, 1 or 2
 
 class BOSSTEST_API FBossDirector
 {
@@ -177,7 +206,8 @@ public:
 	// At a string's chain point, after From, the Length-th move of the string: what he goes on into, or -1 to stop.
 	// Only moves that fit right now (in reach, roughly in front, off cooldown, not From again), by link weight and
 	// his distance weights. The less likely the longer the string; a step always goes on if anything fits.
-	int32 PickChain(int32 From, int32 Length, const FBossPerception& P, FRandomStream& Rng) const;
+	// OutLink gets the picked link's index in the character's data.
+	int32 PickChain(int32 From, int32 Length, const FBossPerception& P, FRandomStream& Rng, int32* OutLink = nullptr) const;
 	void NoteChained(int32 Action);                  // a move a string went on into: it counts toward repeats and his breather
 	// Whether the action fits right now: range, angle, and for a first attack its cooldown.
 	bool IsValidNow(int32 Action, const FBossPerception& P, bool bAsFollowUp) const;
@@ -208,6 +238,7 @@ private:
 	float AngleScale(const FBossOption& O) const;
 	bool ComboValid(const FBossComboOption& C) const;
 	bool StepFits(const FBossOption& O, const FBossPerception& P) const; // a step's own rules (always true for other actions)
+	bool SoulsFit(const FBossOption& O, const FBossPerception& P) const; // his souls' rules: the summon, and no hit right on a soul
 	EBossBand RawBand(float Edge) const;
 	EBossAngleBand RawAngleBand(float Angle) const;
 

@@ -95,7 +95,7 @@ bool FCheckPlayerKitInArena::Update()
 	if (Boss)
 	{
 		Test->TestTrue(TEXT("with his swing set"), Boss->ExecutionersSwing != nullptr);
-		Test->TestEqual(TEXT("and his stagger at 1.8 s (no Blueprint or level override left at 1.25)"), Boss->GetCombatant()->StaggerDuration, 1.8f);
+		Test->TestEqual(TEXT("and his stagger at 2.4 s (no Blueprint or level override left behind)"), Boss->GetCombatant()->StaggerDuration, 2.4f);
 	}
 	return true;
 }
@@ -170,7 +170,7 @@ bool FCheckForcedStagger::Update()
 	}
 	else
 	{
-		Test->TestTrue(TEXT("over by 2 s"), Boss->GetStates().GetState() != EBossState::Stagger);
+		Test->TestTrue(TEXT("over by 2.8 s (a 2.4 s stagger)"), Boss->GetStates().GetState() != EBossState::Stagger);
 	}
 	return true;
 }
@@ -397,11 +397,11 @@ bool FSmokePlayerKitInArena::RunTest(const FString& Parameters)
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitForBossHitOnPlayer(this, 0.0));
 	ADD_LATENT_AUTOMATION_COMMAND(FWatchBossSwing(this, MakeShared<FSwingWatch>()));
 	ADD_LATENT_AUTOMATION_COMMAND(FCheckDeferredStagger(this, MakeShared<FDeferredWatch>()));
-	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.0f));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(3.0f)); // the deferred stagger (2.4 s) is over
 	ADD_LATENT_AUTOMATION_COMMAND(FCheckForcedStagger(this, 0));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.6f));
 	ADD_LATENT_AUTOMATION_COMMAND(FCheckForcedStagger(this, 1));
-	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.4f));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.2f));
 	ADD_LATENT_AUTOMATION_COMMAND(FCheckForcedStagger(this, 2));
 	ADD_LATENT_AUTOMATION_COMMAND(FCheckNoTimeouts(this));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
@@ -1303,7 +1303,7 @@ struct FDirectorWatch
 	float MaxFromCentre = 0.f;
 };
 
-// A minute of fighting with an immune player moved between the bands every few seconds: he fights in combos,
+// A minute of fighting with an immune player moved between the bands every few seconds: he strings moves together,
 // circles, takes his breather, stays inside the arena, and nothing times out.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FDirectorFights, FAutomationTestBase*, Test, TSharedRef<FDirectorWatch>, Watch);
 bool FDirectorFights::Update()
@@ -1325,7 +1325,7 @@ bool FDirectorFights::Update()
 		Player->FindComponentByClass<UCombatantComponent>()->State.bImmune = true;
 	}
 	const EBossState S = Boss->GetStates().GetState();
-	W.bCombo |= Boss->GetCurrentCombo() >= 0 && Boss->GetAttacks()->IsAttacking();
+	W.bCombo |= Boss->GetStringLength() >= 2 && Boss->GetAttacks()->IsAttacking();
 	W.bCircle |= S == EBossState::Circle;
 	W.bBreather |= S == EBossState::Neutral && Boss->GetPauseLength() >= 0.99f;
 	W.MaxFromCentre = FMath::Max(W.MaxFromCentre, static_cast<float>(FVector::Dist2D(Boss->GetActorLocation(), Boss->GetArenaCentre())));
@@ -1353,7 +1353,7 @@ bool FDirectorFights::Update()
 		return false;
 	}
 	Test->TestEqual(TEXT("no state timed out"), Boss->GetStates().GetTimeoutCount(), W.Timeouts);
-	Test->TestTrue(TEXT("at least one combo"), W.bCombo);
+	Test->TestTrue(TEXT("at least one string of two moves or more"), W.bCombo);
 	Test->TestTrue(TEXT("he circled"), W.bCircle);
 	Test->TestTrue(TEXT("he took a breather"), W.bBreather);
 	Test->TestTrue(FString::Printf(TEXT("he stayed inside the disc (%.0f cm at most; 13 m plus a lunge's reach)"), W.MaxFromCentre), W.MaxFromCentre <= 1300.f + 250.f);
@@ -1385,9 +1385,10 @@ struct FComboWatch
 	bool bOwnSweep = false;
 };
 
-// Combo C forced up close: the follow-up starts at its chain point with windup armour from its first frame. Forced
-// again with the player moved away once the sweep starts: no follow-up, and the sweep plays its whole recovery.
-// Then Combo E up close: its own quicker sweep starts during the swing's recovery.
+// Phase one's strings. Reverse Sweep up close, asked to go on into Crushing Overhead: it starts at the chain point with
+// windup armour from its first frame. Again with the player moved away once the sweep starts: no follow-up, and the
+// sweep plays its whole recovery. Then Executioner's Swing asked to go on into Reverse Sweep: that link's own quicker
+// sweep starts later in the swing's recovery, at the clip join.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FComboChain, FAutomationTestBase*, Test, TSharedRef<FComboWatch>, Watch);
 bool FComboChain::Update()
 {
@@ -1420,9 +1421,9 @@ bool FComboChain::Update()
 			return false;
 		}
 		PlaceSmokePlayer(Player, Boss, 200.f, 0.f);
-		const FName Name = W.Phase < 2 ? FName(TEXT("C")) : FName(TEXT("E"));
-		const int32 C = Boss->Combos.IndexOfByPredicate([Name](const FBossCombo& X) { return X.Name == Name; });
-		W.bForced = Boss->ForceCombo(C);
+		const FName Opener = W.Phase < 2 ? FName(TEXT("ReverseSweep")) : FName(TEXT("ExecutionersSwing"));
+		Boss->ForceNextLink(W.Phase < 2 ? FName(TEXT("CrushingOverhead")) : FName(TEXT("ReverseSweep")));
+		W.bForced = Boss->ForceAction(Boss->Actions.IndexOfByPredicate([Opener](const FBossAction& A) { return A.Name == Opener; }));
 		W.bFollowUp = false;
 		W.LastOpenerElapsed = 0.f;
 		return false;
@@ -1446,7 +1447,7 @@ bool FComboChain::Update()
 		{
 			return false;
 		}
-		Test->TestTrue(TEXT("Combo E: its own sweep came"), W.bOwnSweep);
+		Test->TestTrue(TEXT("Executioner's Swing into Reverse Sweep: the link's own sweep came"), W.bOwnSweep);
 		Test->TestTrue(FString::Printf(TEXT("at the clip join (the swing at %.2f s, expected %.2f)"), W.OpenerElapsed, W.OpenerChainAt),
 			FMath::Abs(W.OpenerElapsed - W.OpenerChainAt) <= 0.05f);
 		return true;
@@ -3736,11 +3737,16 @@ struct FSoulMovesWatch
 	float HealthBefore = 0.f;
 	float EdgeBefore = 0.f;
 	int32 ReleasedBefore = 0;
+	bool bReleased = false;
+	float LastHealth = 0.f;
+	TArray<double> HitTimes;   // when your health dropped, while souls were on their way
 };
 
 // His soul moves against a player who can be hit: Soul Eruption's burst catches you behind him and leaves him exposed;
-// Aerial Execution rises, dives across the gap and lands its burst; Harvested Souls flies all three souls and at least two
-// hit you standing still; and a stagger while souls are still circling makes them fade without flying.
+// Aerial Execution rises, dives across the gap and lands its burst. Harvested Souls summons six souls that stay with
+// him: none fly during the cast, they're still circling after another move and a stagger, and he lets them go one or
+// two at a time (one hits you standing still, two hit you 0.70 s or more apart). A cast cut short before its hit window
+// summons nothing.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FWatchSoulMoves, FAutomationTestBase*, Test, TSharedRef<FSoulMovesWatch>, Watch);
 bool FWatchSoulMoves::Update()
 {
@@ -3840,22 +3846,116 @@ bool FWatchSoulMoves::Update()
 		Test->TestEqual(TEXT("its landing burst hit you for 55"), Lost, 55.f, 0.5f);
 		Next();
 		return false;
-	case 4: // Harvested Souls from 9 m, standing still
+	case 4: // Harvested Souls from 9 m, with his AI off so only the test lets souls go
 		if (!W.bForced)
 		{
+			if (Boss->bAIEnabled)
+			{
+				Boss->ToggleAI();
+			}
 			Force(TEXT("HarvestedSouls"), 900.f, 0.f);
 			return false;
 		}
-		if (S == EBossState::Attack || Now - W.StepStart < 5.0) // the last soul may still be flying when he's free
+		if (S == EBossState::Attack)
 		{
-			return Now - W.StepStart > 10.0 ? (Test->AddError(TEXT("Harvested Souls never ended")), true) : false;
+			return Now - W.StepStart > 8.0 ? (Test->AddError(TEXT("Harvested Souls never ended")), true) : false;
 		}
-		Test->TestEqual(TEXT("all three souls flew"), Delivery->GetSoulsReleased() - W.ReleasedBefore, 3);
-		Test->TestTrue(FString::Printf(TEXT("at least two hit you standing still (%.0f lost)"), Lost), Lost >= 50.f - 0.5f);
-		Test->TestEqual(TEXT("none left over"), Delivery->GetLiveCount(), 0);
+		Test->TestEqual(TEXT("six souls circle him after the cast"), Delivery->GetCirclingSouls(), 6);
+		Test->TestEqual(TEXT("and all six are ready to go"), Delivery->GetReadySouls(), 6);
+		Test->TestEqual(TEXT("none flew during the cast"), Delivery->GetSoulsReleased() - W.ReleasedBefore, 0);
 		Next();
 		return false;
-	case 5: // a stagger after the first soul flies: the other two fade
+	case 5: // they stay through another move and a stagger
+		if (!W.bForced)
+		{
+			Force(TEXT("SoulCleave"), 150.f, 0.f);
+			return false;
+		}
+		if (!W.bStaggered)
+		{
+			if (S == EBossState::Attack)
+			{
+				return Now - W.StepStart > 8.0 ? (Test->AddError(TEXT("Soul Cleave never ended")), true) : false;
+			}
+			Test->TestEqual(TEXT("still six after Soul Cleave"), Delivery->GetCirclingSouls(), 6);
+			Boss->ForceStagger();
+			W.bStaggered = true;
+			W.StepStart = Now;
+			return false;
+		}
+		if (Now - W.StepStart < 1.0)
+		{
+			return false;
+		}
+		Test->TestEqual(TEXT("still six through his stagger"), Delivery->GetCirclingSouls(), 6);
+		W.bStaggered = false;
+		Next();
+		return false;
+	case 6: // one soul at you standing 9 m away
+		if (!W.bReleased)
+		{
+			if (!SmokeBossReady(Boss))
+			{
+				return Now - W.StepStart > 8.0 ? (Test->AddError(TEXT("he never got up from the stagger")), true) : false;
+			}
+			PlaceSmokePlayer(Player, Boss, 900.f, 0.f);
+			PlayerCombat->State.bImmune = false;
+			W.HealthBefore = W.LastHealth = PlayerCombat->State.Health.Current;
+			W.HitTimes.Reset();
+			W.ReleasedBefore = Delivery->GetSoulsReleased();
+			W.bReleased = Boss->ReleaseSoulsNow(1) == 1;
+			W.StepStart = Now;
+			return false;
+		}
+		if (PlayerCombat->State.Health.Current < W.LastHealth - 0.5f)
+		{
+			W.HitTimes.Add(Now);
+		}
+		W.LastHealth = PlayerCombat->State.Health.Current;
+		if (Delivery->GetSoulsBusyFor() > 0.f || Delivery->GetSoulsReleased() == W.ReleasedBefore)
+		{
+			return Now - W.StepStart > 5.0 ? (Test->AddError(TEXT("the soul never arrived")), true) : false;
+		}
+		Test->TestEqual(TEXT("the soul let go hit you standing still, once"), W.HitTimes.Num(), 1);
+		Test->TestTrue(FString::Printf(TEXT("for at least 25 (%.0f lost)"), Lost), Lost >= 25.f - 0.5f);
+		Test->TestEqual(TEXT("five left circling him"), Delivery->GetCirclingSouls(), 5);
+		W.bReleased = false;
+		PlayerCombat->State.bImmune = true;
+		Next();
+		return false;
+	case 7: // two at once: both hit, the second a rolled gap after the first
+		if (!W.bReleased)
+		{
+			PlaceSmokePlayer(Player, Boss, 900.f, 0.f);
+			PlayerCombat->State.bImmune = false;
+			PlayerCombat->State.Health.Current = PlayerCombat->State.Health.Max();
+			W.HealthBefore = W.LastHealth = PlayerCombat->State.Health.Current;
+			W.HitTimes.Reset();
+			W.ReleasedBefore = Delivery->GetSoulsReleased();
+			W.bReleased = Boss->ReleaseSoulsNow(2) == 2;
+			W.StepStart = Now;
+			return !W.bReleased ? (Test->AddError(TEXT("he couldn't let two go")), true) : false;
+		}
+		if (PlayerCombat->State.Health.Current < W.LastHealth - 0.5f)
+		{
+			W.HitTimes.Add(Now);
+		}
+		W.LastHealth = PlayerCombat->State.Health.Current;
+		if (Delivery->GetSoulsBusyFor() > 0.f || Delivery->GetSoulsReleased() - W.ReleasedBefore < 2)
+		{
+			return Now - W.StepStart > 6.0 ? (Test->AddError(TEXT("the two souls never arrived")), true) : false;
+		}
+		if (Test->TestEqual(TEXT("both hit you standing still"), W.HitTimes.Num(), 2))
+		{
+			const double Gap = W.HitTimes[1] - W.HitTimes[0];
+			Test->TestTrue(FString::Printf(TEXT("%.2f s apart (at least 0.65: a second dodge fits)"), Gap), Gap >= 0.65);
+		}
+		Test->TestEqual(TEXT("three left circling him"), Delivery->GetCirclingSouls(), 3);
+		W.bReleased = false;
+		PlayerCombat->State.bImmune = true;
+		Next();
+		return false;
+	case 8: // a cast stopped before its hit window: the new souls fade, his three stay
 		if (!W.bForced)
 		{
 			Force(TEXT("HarvestedSouls"), 900.f, 0.f);
@@ -3863,21 +3963,22 @@ bool FWatchSoulMoves::Update()
 		}
 		if (!W.bStaggered)
 		{
-			if (Delivery->GetSoulsReleased() - W.ReleasedBefore >= 1)
+			if (Boss->GetAttacks()->GetElapsed() >= 0.4f)
 			{
+				Test->TestEqual(TEXT("mid-cast: topped up to six"), Delivery->GetCirclingSouls(), 6);
 				Boss->ForceStagger();
 				W.bStaggered = true;
 				W.StepStart = Now;
 			}
-			return Now - W.StepStart > 5.0 ? (Test->AddError(TEXT("the first soul never flew")), true) : false;
+			return Now - W.StepStart > 5.0 ? (Test->AddError(TEXT("the cast never got going")), true) : false;
 		}
 		if (Now - W.StepStart < 0.5)
 		{
 			return false;
 		}
-		Test->TestEqual(TEXT("after the stagger no soul is still circling"), Delivery->GetCirclingSouls(), 0);
-		Test->TestEqual(TEXT("and only the first flew"), Delivery->GetSoulsReleased() - W.ReleasedBefore, 1);
+		Test->TestEqual(TEXT("the cast cut short: back to his three"), Delivery->GetCirclingSouls(), 3);
 		PlayerCombat->State.bImmune = true;
+		Boss->ToggleAI();
 		return true;
 	default:
 		return true;

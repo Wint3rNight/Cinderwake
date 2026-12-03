@@ -325,15 +325,16 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Drain: the tether's look, from the delivery socket to the target"))
 	TObjectPtr<UParticleSystem> TetherEffect;
 
-	// ---- Souls: Harvested Souls. They appear at Delivery Clip At, circling the delivery socket; the first flies as the hit
-	// window opens, the rest one by one after it. Delivery Speed, Reach, Radius, Damage, Lead Max and the effects apply to each.
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "How many souls circle him"))
+	// ---- Souls: Harvested Souls. They appear at Delivery Clip At, circling the delivery socket, and are his from the hit
+	// window on: they stay with him through everything else he does until he lets them go, one or two at a time.
+	// Delivery Speed, Reach, Radius, Damage, Lead Max and the effects apply to each.
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "How many souls he keeps circling him: the cast tops them up to this"))
 	int32 SoulCount = 3;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Real seconds between one soul flying and the next (the shortest gap when Soul Interval Max is set)"))
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Real seconds between two souls he lets go together (the shortest gap when Soul Interval Max is set)"))
 	float SoulInterval = 0.75f;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Above Soul Interval: each gap is rolled between the two, per cast, so the rhythm can't be learned. 0 = every gap is Soul Interval"))
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Above Soul Interval: the gap is rolled between the two each time, so the rhythm can't be learned. 0 = always Soul Interval"))
 	float SoulIntervalMax = 0.f;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Real seconds a soul brightens before it flies: its tell"))
@@ -348,39 +349,20 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Degrees per second they go round"))
 	float SoulOrbitSpeed = 200.f;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "The last soul curves in from the side: how many degrees off the straight line it leaves. The first flies at you, the second where you're heading"))
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "The second of two souls let go together curves in from its side: how many degrees off the straight line it leaves"))
 	float SoulArcDegrees = 50.f;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Degrees per second a flying soul turns toward where you'll be. 0: aimed once at release. Keep it fast enough to follow a sprint at Soul Commit Distance (BossTest.Data.MovementRelations)"))
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Degrees per second a flying soul turns toward where you'll be. 0: aimed once at release. Keep it fast enough to catch you after an early dodge (BossTest.Delivery.SoulDodgeTiming)"))
 	float SoulHomingRate = 0.f;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "cm. Once a soul is this close to you it stops turning and flies straight, so a dodge from here on beats it and an earlier one doesn't. Not used when it hangs"))
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "cm. Once a soul is this close to you it stops turning and flies straight, so a dodge from here on beats it and an earlier one doesn't"))
 	float SoulCommitDistance = 250.f;
-
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "cm. Once a soul is this close to you it stops, hangs aimed at you, then strikes. 0 = no hang"))
-	float SoulHangDistance = 0.f;
-
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Seconds it hangs, rolled between min and max per soul"))
-	float SoulHangMin = 0.15f;
-
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls")
-	float SoulHangMax = 0.45f;
-
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "cm/s of its strike, after the hang. From the hang distance it must arrive inside your dodge's invulnerability, and not much quicker than you can react"))
-	float SoulStrikeSpeed = 1700.f;
-
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Degrees per second it still turns toward you during the strike, so walking or sprinting sideways doesn't beat it"))
-	float SoulStrikeTurnRate = 120.f;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Played on a soul as it starts to brighten"))
 	TObjectPtr<UParticleSystem> SoulTellEffect;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "How much bigger a soul grows while it brightens"))
 	float SoulTellScale = 1.6f;
-
-	// Real seconds from the attack's start to when soul Index flies, at the earliest and the latest (rolled gaps).
-	float SoulReleaseTime(int32 Index) const { return Windup + SoulInterval * Index; }
-	float SoulLatestReleaseTime(int32 Index) const { return Windup + FMath::Max(SoulInterval, SoulIntervalMax) * Index; }
 
 	// ---- Rise: lifting the attacker during the windup (the Finale) ----
 	UPROPERTY(EditAnywhere, Category = "Rise", meta = (ToolTip = "How high he lifts during the windup (cm); only his mesh moves, his capsule stays on the floor. 0 = none"))

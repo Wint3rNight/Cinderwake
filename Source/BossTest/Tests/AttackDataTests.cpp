@@ -284,100 +284,6 @@ namespace
 	}
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataBossCombos, "BossTest.Data.BossCombos", AttackDataTestFlags)
-bool FAttackDataBossCombos::RunTest(const FString& Parameters)
-{
-	// His combos as built, and the punish-window rules (DECISIONS.md): every follow-up hits late enough after the opener
-	// that one dodge light is always safe, Combo F's swing leaves time after the grasp, chain points sit inside the
-	// recovery, and every follow-up can turn far enough to reach you.
-	const ABossCharacter* Boss = BossDefaults();
-	if (!TestNotNull(TEXT("BP_Sevarog"), Boss))
-	{
-		return false;
-	}
-	struct FExpect { const TCHAR* Name; const TCHAR* Opener; TArray<const TCHAR*> FollowUps; };
-	const FExpect Expected[] = {
-		{ TEXT("A"), TEXT("ExecutionersSwing"), { TEXT("PunishmentSweep") } },
-		{ TEXT("B"), TEXT("ExecutionersSwing"), { TEXT("DelayedExecution") } },
-		{ TEXT("C"), TEXT("ReverseSweep"), { TEXT("CrushingOverhead") } },
-		{ TEXT("D"), TEXT("CrushingOverhead"), { TEXT("DelayedExecution") } },
-		{ TEXT("E"), TEXT("ExecutionersSwing"), { TEXT("ReverseSweep"), TEXT("JudgmentSlam") } },
-		{ TEXT("F"), TEXT("SoulMark"), { TEXT("ExecutionersAdvance") } },
-		{ TEXT("G"), TEXT("DoubleExecution"), { TEXT("CrushingOverhead"), TEXT("DelayedExecution") } },
-	};
-	TestEqual(TEXT("seven combos"), Boss->Combos.Num(), 7);
-	const FBossCombo* G = Boss->Combos.FindByPredicate([](const FBossCombo& X) { return X.Name == FName(TEXT("G")); });
-	TestTrue(TEXT("G: after a breather, once its moves are known, every 25 s, counting as two majors"),
-		G && G->bNeedsFreshBeat && G->bNeedsSeen && G->Cooldown == 25.f && G->Majors == 2);
-	const FBossAction* Double = Boss->Actions.FindByPredicate([](const FBossAction& A) { return A.Name == FName(TEXT("DoubleExecution")); });
-	TestTrue(TEXT("Double Execution's stop branch ends alone"), Double && Double->Variants.Num() == 3 && Double->Variants[2].bEndsAlone
-		&& !Double->Variants[0].bEndsAlone && !Double->Variants[1].bEndsAlone);
-	for (const FExpect& E : Expected)
-	{
-		const FBossCombo* C = Boss->Combos.FindByPredicate([&E](const FBossCombo& X) { return X.Name == FName(E.Name); });
-		if (!TestNotNull(FString::Printf(TEXT("combo %s"), E.Name), C) || !TestEqual(FString::Printf(TEXT("%s: its opener"), E.Name), C->Opener, FName(E.Opener))
-			|| !TestEqual(FString::Printf(TEXT("%s: its follow-ups"), E.Name), C->FollowUps.Num(), E.FollowUps.Num()))
-		{
-			continue;
-		}
-		const FBossAction* Prev = FindAction(Boss, C->Opener);
-		const UAttackDefinition* PrevOwn = nullptr;
-		for (int32 i = 0; i < C->FollowUps.Num(); ++i)
-		{
-			const FBossComboLink& Link = C->FollowUps[i];
-			TestEqual(FString::Printf(TEXT("%s: follow-up %d"), E.Name, i + 1), Link.Action, FName(E.FollowUps[i]));
-			const FBossAction* Next = FindAction(Boss, Link.Action);
-			if (!TestTrue(FString::Printf(TEXT("%s: its actions exist"), E.Name), Prev && Next))
-			{
-				break;
-			}
-			const FAttackTiming Opener = PrevOwn ? PrevOwn->GetTiming() : LastStepTiming(*Prev);
-			TestTrue(FString::Printf(TEXT("%s: chain point %.2f inside the %.2f s recovery"), E.Name, Link.ChainIntoRecovery, Opener.Recovery),
-				Link.ChainIntoRecovery >= 0.f && Link.ChainIntoRecovery < Opener.Recovery);
-			// The follow-up's shortest timing: its hold at the low end of its variation (a combo's own version has none).
-			const UAttackDefinition* Own = Link.Attack;
-			const float Gap = Opener.Active + Link.ChainIntoRecovery + (Own ? Own->GetTiming().Windup : ActiveStartOf(*Next, Next->Variants[0].HoldExtraMin));
-			TestTrue(FString::Printf(TEXT("%s: follow-up %d goes active %.2f s after the previous one (at least 1.40)"), E.Name, i + 1, Gap), Gap >= 1.40f - 0.001f);
-			const UAttackDefinition* First = Own ? Own : Next->Variants[0].Steps[0].Get();
-			const float Turn = First->TrackingRate * FMath::Max(0.f, First->GetTiming().Windup - First->TrackingStopsBeforeActive);
-			TestTrue(FString::Printf(TEXT("%s: follow-up %d tracks %.0f deg before its cutoff (at least 90)"), E.Name, i + 1, Turn), Turn >= 90.f);
-			Prev = Next;
-			PrevOwn = Own;
-		}
-	}
-	// Combo E's own sweep starts at the exact clip join, with no blend.
-	const FBossCombo* ComboE = Boss->Combos.FindByPredicate([](const FBossCombo& X) { return X.Name == FName(TEXT("E")); });
-	const FBossAction* Swing = FindAction(Boss, TEXT("ExecutionersSwing"));
-	if (ComboE && Swing && ComboE->FollowUps.Num() > 0 && TestNotNull(TEXT("E: its own sweep"), ComboE->FollowUps[0].Attack.Get()))
-	{
-		const UAttackDefinition* S1 = Swing->Variants[0].Steps.Last();
-		const UAttackDefinition* Sweep = ComboE->FollowUps[0].Attack;
-		const FAttackTiming T = S1->GetTiming();
-		const float ClipAtChain = S1->ClipActiveEnd + ComboE->FollowUps[0].ChainIntoRecovery * (S1->ClipEnd - S1->ClipActiveEnd) / T.Recovery;
-		TestTrue(FString::Printf(TEXT("E: the swing's clip is at %.3f when the sweep starts (the join, 1.50)"), ClipAtChain), FMath::Abs(ClipAtChain - 1.50f) < 0.01f);
-		const UAttackDefinition* Plain = FindAction(Boss, TEXT("ReverseSweep"))->Variants[0].Steps[0];
-		TestTrue(TEXT("E: Reverse Sweep's own clip and damage, from its start, no blend"), Sweep->Clip == Plain->Clip && Sweep->Damage == Plain->Damage
-			&& Sweep->ClipStartAt == 0.f && Sweep->BlendIn == 0.f && S1->Clip && S1->Clip->GetName() == TEXT("Swing1_Slow"));
-	}
-	// Combo F: the Advance's swing comes long enough after the grasp lands from its farthest (the dodge lock plus a
-	// reaction), measured at its full range plus your capsule.
-	const FBossAction* Mark = FindAction(Boss, TEXT("SoulMark"));
-	const FBossAction* Advance = FindAction(Boss, TEXT("ExecutionersAdvance"));
-	const FBossCombo* F = Boss->Combos.FindByPredicate([](const FBossCombo& X) { return X.Name == FName(TEXT("F")); });
-	if (Mark && Advance && F && F->FollowUps.Num() == 1)
-	{
-		const UAttackDefinition* Cast = Mark->Variants[0].Steps[0];
-		const FAttackTiming T = Cast->GetTiming();
-		const float Arrival = T.Windup + (FMath::Max(Advance->MaxRange, Mark->MaxRange) + 38.f) / Cast->DeliverySpeed;
-		const float Strike = T.Windup + T.Active + F->FollowUps[0].ChainIntoRecovery + ActiveStartOf(*Advance, 0.f);
-		TestTrue(FString::Printf(TEXT("F: the swing %.2f s after the grasp arrives (at least your second dodge + 0.20)"), Strike - Arrival), Strike - Arrival >= MinHitGap() - 0.001f);
-	}
-	// Delayed Execution keeps its timing variation as a follow-up (B and D), carried per step.
-	const FBossAction* Delayed = FindAction(Boss, TEXT("DelayedExecution"));
-	TestTrue(TEXT("Delayed Execution varies +-0.10 s"), Delayed && FMath::IsNearlyEqual(Delayed->Variants[0].HoldExtraMin, -0.10f) && FMath::IsNearlyEqual(Delayed->Variants[0].HoldExtraMax, 0.10f));
-	return true;
-}
-
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataPunishLadder, "BossTest.Data.PunishLadder", AttackDataTestFlags)
 bool FAttackDataPunishLadder::RunTest(const FString& Parameters)
 {
@@ -598,7 +504,7 @@ bool FAttackDataPhaseTwoChains::RunTest(const FString& Parameters)
 	const FWeights Table[] = {
 		{ TEXT("SoulCleave"), 1.0f, 0.3f, 0.f, 0.f }, { TEXT("ReapingCross"), 1.0f, 0.2f, 0.f, 0.f }, { TEXT("SoulSiphon"), 0.5f, 0.8f, 0.5f, 0.f },
 		{ TEXT("HarvestersPursuit"), 0.f, 0.6f, 1.0f, 1.2f }, { TEXT("ExecutionersFinale"), 0.3f, 0.7f, 0.f, 0.f }, { TEXT("SoulMark"), 0.f, 0.4f, 0.6f, 0.f },
-		{ TEXT("AerialExecution"), 0.5f, 0.8f, 0.4f, 0.f }, { TEXT("SoulEruption"), 0.7f, 0.8f, 0.f, 0.f }, { TEXT("HarvestedSouls"), 0.f, 0.7f, 1.0f, 0.8f },
+		{ TEXT("AerialExecution"), 0.5f, 0.8f, 0.4f, 0.f }, { TEXT("SoulEruption"), 0.7f, 0.8f, 0.f, 0.f }, { TEXT("HarvestedSouls"), 0.3f, 0.7f, 1.0f, 0.8f },
 		{ TEXT("TheHarvest"), 0.6f, 0.3f, 0.f, 0.f }, { TEXT("SoulStep"), 0.5f, 0.5f, 0.f, 0.f },
 	};
 	TestEqual(TEXT("eleven phase-two moves"), Boss->PhaseTwoActions.Num(), 11);
@@ -623,7 +529,8 @@ bool FAttackDataPhaseTwoChains::RunTest(const FString& Parameters)
 	const FBossAction* Eruption = Find(TEXT("SoulEruption"));
 	TestTrue(TEXT("Soul Eruption: valid at every angle, so he has an answer behind him"), Eruption && Eruption->Angle == EBossActionAngle::Any);
 	const FBossAction* Souls = Find(TEXT("HarvestedSouls"));
-	TestTrue(TEXT("Harvested Souls: 4.5-16 m"), Souls && Souls->MinRange == 450.f && Souls->MaxRange == 1600.f);
+	TestTrue(TEXT("Harvested Souls: up to 16 m, a 10 s cooldown (it only summons, and only when he's nearly out)"), Souls && Souls->MinRange == 0.f
+		&& Souls->MaxRange == 1600.f && Souls->Cooldown == 10.f);
 
 	// The mix-ups: some Cleaves and Crosses are held late, with no tell.
 	const FBossAction* Cleave = Find(TEXT("SoulCleave"));
@@ -699,6 +606,141 @@ bool FAttackDataPhaseTwoChains::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataPhaseOneChains, "BossTest.Data.PhaseOneChains", AttackDataTestFlags)
+bool FAttackDataPhaseOneChains::RunTest(const FString& Parameters)
+{
+	// Phase one's strings as built: no fixed combos, at most three moves, and every link is as fair as the old combos
+	// were (DECISIONS.md): its follow-up goes active at least 1.40 s after the move's hit, so one dodge light is always
+	// safe; its start sits inside the move's recovery, never before the move's decision; it turns 90 degrees or more
+	// before it commits. The old combos' tuned links are kept: E's own sweep at the exact clip join, F's swing long enough
+	// after the grasp lands. Judgment Slam and Punishment Sweep end a string.
+	const ABossCharacter* Boss = BossDefaults();
+	if (!TestNotNull(TEXT("BP_Sevarog"), Boss))
+	{
+		return false;
+	}
+	TestEqual(TEXT("no fixed combos in phase one: strings are decided as they go"), Boss->Combos.Num(), 0);
+	TestTrue(TEXT("half the time after the first move, 30% after the second, never a fourth"), Boss->PhaseOneChainChances.Num() == 2
+		&& FMath::IsNearlyEqual(Boss->PhaseOneChainChances[0], 0.5f) && FMath::IsNearlyEqual(Boss->PhaseOneChainChances[1], 0.3f));
+	for (const TCHAR* Name : { TEXT("JudgmentSlam"), TEXT("PunishmentSweep") })
+	{
+		const FBossAction* A = FindAction(Boss, Name);
+		TestTrue(FString::Printf(TEXT("%s ends a string"), Name), A && A->Chains.Num() == 0);
+	}
+	const FBossAction* Double = FindAction(Boss, TEXT("DoubleExecution"));
+	TestTrue(TEXT("Double Execution's stop branch ends alone"), Double && Double->Variants.Num() == 3 && Double->Variants[2].bEndsAlone
+		&& !Double->Variants[0].bEndsAlone && !Double->Variants[1].bEndsAlone);
+	const FBossAction* Delayed = FindAction(Boss, TEXT("DelayedExecution"));
+	TestTrue(TEXT("Delayed Execution varies +-0.10 s"), Delayed && FMath::IsNearlyEqual(Delayed->Variants[0].HoldExtraMin, -0.10f) && FMath::IsNearlyEqual(Delayed->Variants[0].HoldExtraMax, 0.10f));
+
+	// The soonest a version's first hit goes active from its start, with its hold at the low end of its variation.
+	auto FirstHit = [](const FBossActionVariant& V)
+	{
+		float T = 0.f;
+		for (int32 i = 0; i < V.Steps.Num(); ++i)
+		{
+			if (Hits(V.Steps[i]))
+			{
+				return T + V.Steps[i]->GetTiming().Windup + (i == V.Steps.Num() - 1 ? V.HoldExtraMin : 0.f);
+			}
+			T += V.Steps[i]->GetTiming().Total();
+		}
+		return -1.f;
+	};
+	// Every attack a move can end on: its versions' last steps (not those that end alone), and links' own versions of it.
+	auto EndsOf = [Boss](const FBossAction& A)
+	{
+		TArray<const UAttackDefinition*> Out;
+		for (const FBossActionVariant& V : A.Variants)
+		{
+			if (!V.bEndsAlone && V.Steps.Num() > 0)
+			{
+				Out.AddUnique(V.Steps.Last());
+			}
+		}
+		for (const FBossAction& Other : Boss->Actions)
+		{
+			for (const FBossChainLink& L : Other.Chains)
+			{
+				if (L.Action == A.Name && L.Attack)
+				{
+					Out.AddUnique(L.Attack.Get());
+				}
+			}
+		}
+		return Out;
+	};
+	int32 Links = 0;
+	for (const FBossAction& From : Boss->Actions)
+	{
+		for (const FBossChainLink& L : From.Chains)
+		{
+			const FBossAction* To = FindAction(Boss, L.Action);
+			if (!TestNotNull(FString::Printf(TEXT("%s goes on into %s, one of his moves"), *From.Name.ToString(), *L.Action.ToString()), To))
+			{
+				continue;
+			}
+			++Links;
+			const FString Name = FString::Printf(TEXT("%s into %s"), *From.Name.ToString(), *L.Action.ToString());
+			const float At = L.At >= 0.f ? L.At : From.ChainAt;
+			TestTrue(FString::Printf(TEXT("%s: starts at %.2f, not before the move decides (%.2f)"), *Name, At, From.ChainAt), At >= From.ChainAt - 0.001f);
+			float Soonest = 1e9f;
+			if (L.Attack)
+			{
+				Soonest = L.Attack->GetTiming().Windup;
+			}
+			else
+			{
+				for (const FBossActionVariant& V : To->Variants)
+				{
+					const float T = FirstHit(V);
+					Soonest = T >= 0.f ? FMath::Min(Soonest, T) : Soonest;
+				}
+			}
+			for (const UAttackDefinition* End : EndsOf(From))
+			{
+				const FAttackTiming T = End->GetTiming();
+				TestTrue(FString::Printf(TEXT("%s (%s): starts %.2f s into the %.2f s recovery"), *Name, *End->GetName(), At, T.Recovery), At < T.Recovery);
+				const float Gap = T.Active + At + Soonest;
+				TestTrue(FString::Printf(TEXT("%s (%s): goes active %.2f s after the move's hit (at least 1.40)"), *Name, *End->GetName(), Gap), Gap >= 1.40f - 0.001f);
+			}
+			const UAttackDefinition* First = L.Attack ? L.Attack.Get() : nullptr;
+			const float Turn = First ? First->TrackingRate * FMath::Max(0.f, First->GetTiming().Windup - First->TrackingStopsBeforeActive) : LeastTurn(*To);
+			TestTrue(FString::Printf(TEXT("%s: it turns %.0f deg before it commits (at least 90)"), *Name, Turn), Turn >= 90.f);
+		}
+	}
+	TestTrue(FString::Printf(TEXT("%d links in all"), Links), Links >= 10);
+
+	// E's own sweep starts at the exact clip join, with no blend.
+	const FBossAction* Swing = FindAction(Boss, TEXT("ExecutionersSwing"));
+	const FBossChainLink* E = Swing ? Swing->Chains.FindByPredicate([](const FBossChainLink& L) { return L.Action == FName(TEXT("ReverseSweep")); }) : nullptr;
+	if (TestTrue(TEXT("Executioner's Swing into Reverse Sweep: its own sweep"), E && E->Attack))
+	{
+		const UAttackDefinition* S1 = Swing->Variants[0].Steps.Last();
+		const UAttackDefinition* Sweep = E->Attack;
+		const FAttackTiming T = S1->GetTiming();
+		const float ClipAtChain = S1->ClipActiveEnd + E->At * (S1->ClipEnd - S1->ClipActiveEnd) / T.Recovery;
+		TestTrue(FString::Printf(TEXT("the swing's clip is at %.3f when the sweep starts (the join, 1.50)"), ClipAtChain), FMath::Abs(ClipAtChain - 1.50f) < 0.01f);
+		const UAttackDefinition* Plain = FindAction(Boss, TEXT("ReverseSweep"))->Variants[0].Steps[0];
+		TestTrue(TEXT("Reverse Sweep's own clip and damage, from its start, no blend"), Sweep->Clip == Plain->Clip && Sweep->Damage == Plain->Damage
+			&& Sweep->ClipStartAt == 0.f && Sweep->BlendIn == 0.f && S1->Clip && S1->Clip->GetName() == TEXT("Swing1_Slow"));
+	}
+	// Soul Mark into the Advance: its swing comes long enough after the grasp lands from its farthest (the dodge lock
+	// plus a reaction), measured at its full range plus your capsule.
+	const FBossAction* Mark = FindAction(Boss, TEXT("SoulMark"));
+	const FBossAction* Advance = FindAction(Boss, TEXT("ExecutionersAdvance"));
+	const FBossChainLink* F = Mark ? Mark->Chains.FindByPredicate([](const FBossChainLink& L) { return L.Action == FName(TEXT("ExecutionersAdvance")); }) : nullptr;
+	if (TestTrue(TEXT("Soul Mark goes on into the Advance"), Mark && Advance && F))
+	{
+		const UAttackDefinition* Cast = Mark->Variants[0].Steps[0];
+		const FAttackTiming T = Cast->GetTiming();
+		const float Arrival = T.Windup + (FMath::Max(Advance->MaxRange, Mark->MaxRange) + 38.f) / Cast->DeliverySpeed;
+		const float Strike = T.Windup + T.Active + (F->At >= 0.f ? F->At : Mark->ChainAt) + ActiveStartOf(*Advance, 0.f);
+		TestTrue(FString::Printf(TEXT("the swing %.2f s after the grasp arrives (at least your second dodge + 0.20)"), Strike - Arrival), Strike - Arrival >= MinHitGap() - 0.001f);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataSoulMoves, "BossTest.Data.SoulMoves", AttackDataTestFlags)
 bool FAttackDataSoulMoves::RunTest(const FString& Parameters)
 {
@@ -737,22 +779,21 @@ bool FAttackDataSoulMoves::RunTest(const FString& Parameters)
 			&& Eruption->Cues[0].ClipFrom <= Eruption->ClipStartAt + 0.001f && Eruption->Cues[0].ClipTo >= Eruption->ClipActiveStart - 0.001f);
 	}
 	const UAttackDefinition* Souls = Load(TEXT("DA_HarvestedSouls"));
-	if (TestTrue(TEXT("Harvested Souls: three souls of 25 from his head, no sweep"), Souls && Souls->Delivery == EAttackDelivery::Souls
-		&& Souls->SoulCount == 3 && Souls->DeliveryDamage == 25.f && Souls->DeliverySocket == FName(TEXT("head"))
+	if (TestTrue(TEXT("Harvested Souls: six souls of 25 from his head, no sweep"), Souls && Souls->Delivery == EAttackDelivery::Souls
+		&& Souls->SoulCount == 6 && Souls->DeliveryDamage == 25.f && Souls->DeliverySocket == FName(TEXT("head"))
 		&& Souls->SocketStart.IsNone()))
 	{
 		const FAttackTiming T = Souls->GetTiming();
-		TestTrue(FString::Printf(TEXT("Harvested Souls: they fly %.2f s apart (at least your second dodge + 0.20), each brightening %.2f s first"), Souls->SoulInterval, Souls->SoulTell),
-			Souls->SoulInterval >= MinHitGap() - 0.001f && Souls->SoulTell > 0.f && Souls->SoulTell < Souls->SoulInterval);
-		TestTrue(TEXT("Harvested Souls: the first flies at 0.85 s, the others 0.70-1.05 s apart (rolled per cast)"),
-			FMath::IsNearlyEqual(Souls->SoulReleaseTime(0), 0.85f, 0.001f) && Souls->SoulInterval == 0.70f && Souls->SoulIntervalMax == 1.05f);
-		TestTrue(TEXT("Harvested Souls: they appear during the windup"), Souls->DeliveryClipAt >= Souls->ClipStartAt && Souls->DeliveryClipAt < Souls->ClipActiveStart);
-		TestTrue(FString::Printf(TEXT("Harvested Souls: the last flies before he can move again, at the latest (%.2f of %.2f s)"),
-			Souls->SoulLatestReleaseTime(Souls->SoulCount - 1), T.Total()), Souls->SoulLatestReleaseTime(Souls->SoulCount - 1) < T.Total());
-		TestTrue(TEXT("Harvested Souls: the second leads, the third curves in"), Souls->DeliveryLeadMax > 0.f && Souls->SoulArcDegrees > 0.f);
-		TestTrue(TEXT("Harvested Souls: they cruise at 10 m/s homing at 300 deg/s, hang 0.15-0.45 s at 4.5 m, strike at 17 m/s, reach 28 m"),
-			Souls->DeliverySpeed == 1000.f && Souls->SoulHomingRate == 300.f && Souls->SoulHangDistance == 450.f && Souls->SoulHangMin == 0.15f
-			&& Souls->SoulHangMax == 0.45f && Souls->SoulStrikeSpeed == 1700.f && Souls->DeliveryReach == 2800.f);
+		TestTrue(FString::Printf(TEXT("Harvested Souls: two let go together fly %.2f-%.2f s apart (at least your second dodge + 0.20), each brightening %.2f s first"),
+			Souls->SoulInterval, Souls->SoulIntervalMax, Souls->SoulTell),
+			Souls->SoulInterval >= MinHitGap() - 0.001f && Souls->SoulIntervalMax >= Souls->SoulInterval && Souls->SoulTell > 0.f && Souls->SoulTell < Souls->SoulInterval);
+		TestTrue(TEXT("Harvested Souls: they appear during the windup and are his as the hit window opens (0.85 s)"),
+			Souls->DeliveryClipAt >= Souls->ClipStartAt && Souls->DeliveryClipAt < Souls->ClipActiveStart && FMath::IsNearlyEqual(T.Windup, 0.85f, 0.001f));
+		TestTrue(FString::Printf(TEXT("Harvested Souls: the cast is a short opening now (%.2f s in all, %.2f s recovery)"), T.Total(), T.Recovery),
+			T.Recovery <= 1.5f && T.Total() <= 3.f);
+		TestTrue(TEXT("Harvested Souls: they lead where you're heading, the second of two curves in"), Souls->DeliveryLeadMax > 0.f && Souls->SoulArcDegrees > 0.f);
+		TestTrue(TEXT("Harvested Souls: a steady 11 m/s, homing at 360 deg/s until 2 m from you, reach 45 m"),
+			Souls->DeliverySpeed == 1100.f && Souls->SoulHomingRate == 360.f && Souls->SoulCommitDistance == 200.f && Souls->DeliveryReach == 4500.f);
 	}
 	return true;
 }
@@ -933,8 +974,8 @@ bool FAttackDataBossHitStops::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataStaggerWindows, "BossTest.Data.StaggerWindows", AttackDataTestFlags)
 bool FAttackDataStaggerWindows::RunTest(const FString& Parameters)
 {
-	// The finisher window closes as he starts to stand up. Phase one's stagger keeps its 0.35-1.25 s window; phase two's
-	// shorter stagger still leaves a window you can hit, and room for a charged heavy before it ends.
+	// His staggers: 2.4 s in phase one, 2.0 s in phase two. The finisher window keeps its 0.35-1.25 s in both (he starts to
+	// stand up after it closes), and phase two's still leaves room for a charged heavy before it ends.
 	const ABossCharacter* Boss = BossDefaults();
 	if (!TestTrue(TEXT("BP_Sevarog with its stand-up clip"), Boss && Boss->StunEndClip && Boss->GetCombatant()))
 	{
@@ -943,11 +984,12 @@ bool FAttackDataStaggerWindows::RunTest(const FString& Parameters)
 	const float StandUp = Boss->StunEndClip->GetPlayLength() / Boss->StunEndRate;
 	const float One = Boss->GetCombatant()->StaggerDuration;
 	const float Two = Boss->PhaseTwoStaggerDuration;
-	TestEqual(TEXT("phase one: a 1.8 s stagger"), One, 1.8f, 0.001f);
-	TestEqual(TEXT("phase two: a 1.4 s stagger"), Two, 1.4f, 0.001f);
-	TestEqual(FString::Printf(TEXT("phase one: he starts to stand at %.2f s, where the window closed before"), One - StandUp), One - StandUp, Boss->FinisherUntil, 0.02f);
-	const float WindowTwo = FMath::Min(Boss->FinisherUntil, Two - StandUp) - Boss->FinisherFrom;
-	TestTrue(FString::Printf(TEXT("phase two: the finisher window lasts %.2f s (0.45 or more)"), WindowTwo), WindowTwo >= 0.45f);
+	TestEqual(TEXT("phase one: a 2.4 s stagger"), One, 2.4f, 0.001f);
+	TestEqual(TEXT("phase two: a 2.0 s stagger"), Two, 2.0f, 0.001f);
+	TestTrue(FString::Printf(TEXT("phase one: he starts to stand at %.2f s, after the window closes"), One - StandUp), One - StandUp >= Boss->FinisherUntil);
+	TestTrue(FString::Printf(TEXT("phase two: he starts to stand at %.2f s, after the window closes"), Two - StandUp), Two - StandUp >= Boss->FinisherUntil);
+	TestTrue(TEXT("with a finisher he stands at 2.40 s, no sooner than either stagger ends"), Boss->FinisherStaggerLength >= One - 0.001f
+		&& Boss->FinisherStaggerLength >= Two);
 	TestTrue(TEXT("phase two: a charged heavy pressed 0.25 s into his stagger (a reaction) lands before it ends"), 0.25f + 0.88f < Two);
 	return true;
 }

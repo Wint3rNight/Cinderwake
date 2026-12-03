@@ -1128,4 +1128,141 @@ bool FDirectorPhaseTwoRhythm::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorPhaseOneStrings, "BossTest.Boss.Director.PhaseOneStrings", DirectorTestFlags)
+bool FDirectorPhaseOneStrings::RunTest(const FString& Parameters)
+{
+	// Phase one's strings: half the time after the first move, 30% after the second, never a fourth move, and only into
+	// moves you've already seen, so every new move first comes on its own. The picked link's own index comes back.
+	TArray<FBossOption> O = PhaseOne();
+	O[Swing].Chains = { { Delayed, 1.f, 0 }, { Reverse, 1.f, 1 } };
+	FBossDirectorTuning T;
+	T.ChainChances = { 0.5f, 0.3f };
+	T.bChainOnlySeen = true;
+	FBossDirector D;
+	D.Init(MoveTemp(O), TArray<FBossComboOption>(), T);
+	const FBossPerception Close = See(150.f);
+	D.Observe(Close, false, 0.1f);
+	const int32 N = 2000;
+	TestEqual(TEXT("nothing seen yet: the string never goes on"), ChainPicks(D, Swing, 1, Close, N).FindRef(-1), N);
+	D.NoteStepStarted(Delayed);
+	const TMap<int32, int32> Seen1 = ChainPicks(D, Swing, 1, Close, N);
+	TestEqual(TEXT("only Delayed Execution seen: never Reverse Sweep"), Seen1.FindRef(Reverse), 0);
+	TestEqual(TEXT("and it goes on about half the time"), Seen1.FindRef(Delayed) / static_cast<float>(N), 0.5f, 0.03f);
+	D.NoteStepStarted(Reverse);
+	TestTrue(TEXT("both seen: both come up"), ChainPicks(D, Swing, 1, Close, N).FindRef(Reverse) > 0);
+	TestEqual(TEXT("after the second move, 30%"), 1.f - ChainPicks(D, Swing, 2, Close, N).FindRef(-1) / static_cast<float>(N), 0.3f, 0.03f);
+	TestEqual(TEXT("never a fourth move"), ChainPicks(D, Swing, 3, Close, N).FindRef(-1), N);
+	FRandomStream Rng(5);
+	bool bLinks = true;
+	for (int32 i = 0; i < 400; ++i)
+	{
+		int32 Link = -1;
+		const int32 Next = D.PickChain(Swing, 1, Close, Rng, &Link);
+		bLinks &= Next < 0 || (Next == Delayed && Link == 0) || (Next == Reverse && Link == 1);
+	}
+	TestTrue(TEXT("the picked link's index comes back with it"), bLinks);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorSoulRules, "BossTest.Boss.Director.SoulRules", DirectorTestFlags)
+bool FDirectorSoulRules::RunTest(const FString& Parameters)
+{
+	// His souls: he summons only when he's down to one or none, and while souls he let go are on their way nothing of
+	// his can land within 0.7 s after the last one arrives, as an opener or in a string.
+	TArray<FBossOption> O = PhaseOne();
+	O[Swing].FirstHit = 0.6f;
+	O[Crushing].FirstHit = 1.6f;
+	O[Delayed].FirstHit = 1.2f;
+	O[Delayed].Chains = { { Swing, 1.f }, { Crushing, 1.f } };
+	O[SoulMark].bSummonsSouls = true;
+	O[SoulMark].Cooldown = 0.f;
+	FBossDirectorTuning T;
+	T.ChainChances = { 1.f };
+	FBossDirector D;
+	D.Init(MoveTemp(O), TArray<FBossComboOption>(), T);
+
+	FBossPerception Mid = See(500.f);
+	D.Observe(Mid, false, 0.1f);
+	Mid.SoulsReady = 2;
+	TestFalse(TEXT("two souls ready: no summon"), D.IsValidNow(SoulMark, Mid, false));
+	Mid.SoulsReady = 1;
+	TestTrue(TEXT("one left: he can summon"), D.IsValidNow(SoulMark, Mid, false));
+
+	FBossPerception Close = See(150.f);
+	D.Observe(Close, false, 0.1f);
+	TestTrue(TEXT("no souls on the way: Executioner's Swing fits"), D.IsValidNow(Swing, Close, false));
+	Close.SoulsBusyFor = 0.5f;
+	TestFalse(TEXT("a soul lands in 0.5 s: a swing landing 0.6 s from now is too close after it"), D.IsValidNow(Swing, Close, false));
+	TestTrue(TEXT("one landing 1.6 s from now is fine"), D.IsValidNow(Crushing, Close, false));
+	TestFalse(TEXT("the same holds for a string's next move"), D.IsValidNow(Swing, Close, true));
+	const TMap<int32, int32> Next = ChainPicks(D, Delayed, 1, Close, 500);
+	TestTrue(TEXT("so a string goes on into the later one only"), Next.FindRef(Swing) == 0 && Next.FindRef(Crushing) == 500);
+	FRandomStream Rng(3);
+	bool bNoSwing = true;
+	for (int32 i = 0; i < 300; ++i)
+	{
+		FBossDirector Copy = D;
+		const FBossDecision Pick = Copy.Decide(Close, Rng);
+		bNoSwing &= !(Pick.Move == EBossMove::Attack && Pick.Action == Swing);
+	}
+	TestTrue(TEXT("and he never opens with it either"), bNoSwing);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorSoulVolley, "BossTest.Boss.Director.SoulVolley", DirectorTestFlags)
+bool FDirectorSoulVolley::RunTest(const FString& Parameters)
+{
+	// Letting souls go: rarely up close, mostly at range, never at a string's end with you still close, never while
+	// you're down, never on cooldown, never so soon after his own hit that the two land within 0.7 s; two instead of
+	// one at the pair chance, if he has two.
+	FSoulVolleyInputs In;
+	In.Ready = 4;
+	In.Arrival = 0.8f;
+	In.PairRoll = 0.9f;
+	auto Chance = [](FSoulVolleyInputs X, EBossBand Band)
+	{
+		X.Band = Band;
+		int32 Yes = 0;
+		for (int32 i = 0; i < 100; ++i)
+		{
+			X.Roll = (i + 0.5f) / 100.f;
+			Yes += PlanSoulVolley(X) > 0 ? 1 : 0;
+		}
+		return Yes / 100.f;
+	};
+	TestEqual(TEXT("up close: 10%"), Chance(In, EBossBand::Close), 0.1f, 0.011f);
+	TestEqual(TEXT("mid range: 40%"), Chance(In, EBossBand::Medium), 0.4f, 0.011f);
+	TestEqual(TEXT("far: 75%"), Chance(In, EBossBand::Far), 0.75f, 0.011f);
+	FSoulVolleyInputs Keeping = In;
+	Keeping.HabitScale = 1.2f;
+	TestEqual(TEXT("keeping away raises it (mid range: 48%)"), Chance(Keeping, EBossBand::Medium), 0.48f, 0.011f);
+	FSoulVolleyInputs End = In;
+	End.bStringEnd = true;
+	TestEqual(TEXT("a string ends with you close: never"), Chance(End, EBossBand::Close), 0.f, 0.001f);
+	TestEqual(TEXT("a string ends with you backed off: as usual"), Chance(End, EBossBand::Medium), 0.4f, 0.011f);
+	FSoulVolleyInputs X = In;
+	X.Band = EBossBand::Far;
+	X.Roll = 0.f;
+	TestEqual(TEXT("a sure roll: one"), PlanSoulVolley(X), 1);
+	X.PairRoll = 0.2f;
+	TestEqual(TEXT("under the pair chance: two"), PlanSoulVolley(X), 2);
+	X.Ready = 1;
+	TestEqual(TEXT("only one ready: one"), PlanSoulVolley(X), 1);
+	X.Ready = 0;
+	TestEqual(TEXT("none ready: none"), PlanSoulVolley(X), 0);
+	X.Ready = 4;
+	X.bPlayerDown = true;
+	TestEqual(TEXT("you're down: none"), PlanSoulVolley(X), 0);
+	X.bPlayerDown = false;
+	X.CooldownLeft = 1.f;
+	TestEqual(TEXT("on cooldown: none"), PlanSoulVolley(X), 0);
+	X.CooldownLeft = 0.f;
+	X.SinceOwnHit = 0.f;
+	X.Arrival = 0.5f;
+	TestEqual(TEXT("his hit just ended and a soul would land 0.5 s later: none"), PlanSoulVolley(X), 0);
+	X.Arrival = 0.8f;
+	TestTrue(TEXT("landing 0.8 s after it: fine"), PlanSoulVolley(X) > 0);
+	return true;
+}
+
 #endif

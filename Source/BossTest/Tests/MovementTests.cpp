@@ -280,22 +280,20 @@ bool FMovementRelations::RunTest(const FString& Parameters)
 			Mark->DeliveryLeadMax >= Sprinted);
 	}
 
-	// Harvested Souls hang, then strike: they cruise faster than you sprint, their strike from the hang arrives inside a
-	// dodge's invulnerability yet not quicker than you can react to its flash, it turns fast enough to follow a sideways
-	// sprinter, and they fly further than the arena is wide, so running can't outlast them.
+	// Harvested Souls fly faster than you sprint, turn fast enough to follow a sideways sprinter right up to where they
+	// commit, then fly straight for less than a dodge's invulnerability (so a dodge there beats them) yet not quicker than
+	// you can react, and they fly further than the arena is wide, so running can't outlast them.
 	const UAttackDefinition* Souls = LoadObject<UAttackDefinition>(nullptr, TEXT("/Game/BossTest/Attacks/Boss/DA_HarvestedSouls.DA_HarvestedSouls"));
-	if (TestNotNull(TEXT("DA_HarvestedSouls"), Souls) && TestTrue(TEXT("souls hang before they strike"), Souls->SoulHangDistance > 0.f))
+	if (TestNotNull(TEXT("DA_HarvestedSouls"), Souls))
 	{
-		TestTrue(FString::Printf(TEXT("souls cruise at %.1f m/s, faster than your %.1f m/s sprint"), Souls->DeliverySpeed / 100.f, You->SprintSpeed / 100.f),
+		TestTrue(FString::Printf(TEXT("souls fly at %.1f m/s, faster than your %.1f m/s sprint"), Souls->DeliverySpeed / 100.f, You->SprintSpeed / 100.f),
 			Souls->DeliverySpeed > You->SprintSpeed);
-		const float Strike = (Souls->SoulHangDistance - Souls->DeliveryRadius - You->GetCapsuleComponent()->GetScaledCapsuleRadius()) / Souls->SoulStrikeSpeed;
-		TestTrue(FString::Printf(TEXT("a strike reaches you %.2f s after its flash: inside a dodge's %.2f s, and 0.15 s or more to react"), Strike, R.DodgeIFrames),
-			Strike <= R.DodgeIFrames && Strike >= 0.15f);
-		const float Crossing = FMath::RadiansToDegrees(You->SprintSpeed / Souls->SoulHangDistance);
-		TestTrue(FString::Printf(TEXT("a strike turns %.0f deg/s; a sideways sprinter at %.1f m crosses its view at %.0f deg/s"), Souls->SoulStrikeTurnRate,
-			Souls->SoulHangDistance / 100.f, Crossing), Souls->SoulStrikeTurnRate >= Crossing);
-		TestTrue(FString::Printf(TEXT("its hang (%.2f-%.2f s) is longer than its strike, so a dodge started as it stops is over before it arrives"),
-			Souls->SoulHangMin, Souls->SoulHangMax), Souls->SoulHangMin + Strike > R.DodgeIFrames);
+		const float Straight = (Souls->SoulCommitDistance - Souls->DeliveryRadius - You->GetCapsuleComponent()->GetScaledCapsuleRadius()) / Souls->DeliverySpeed;
+		TestTrue(FString::Printf(TEXT("its straight last stretch takes %.2f s: inside a dodge's %.2f s, and 0.10 s or more"), Straight, R.DodgeIFrames),
+			Straight <= R.DodgeIFrames && Straight >= 0.10f);
+		const float Crossing = FMath::RadiansToDegrees(You->SprintSpeed / Souls->SoulCommitDistance);
+		TestTrue(FString::Printf(TEXT("a soul turns %.0f deg/s; a sideways sprinter %.1f m away crosses its view at %.0f deg/s"), Souls->SoulHomingRate,
+			Souls->SoulCommitDistance / 100.f, Crossing), Souls->SoulHomingRate >= Crossing);
 		TestTrue(FString::Printf(TEXT("souls fly %.0f m; the arena is %.0f m across"), Souls->DeliveryReach / 100.f, 2.f * Him->ArenaRadius / 100.f),
 			Souls->DeliveryReach >= 2.f * Him->ArenaRadius);
 	}

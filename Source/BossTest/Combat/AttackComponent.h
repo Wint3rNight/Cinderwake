@@ -49,9 +49,10 @@ public:
 	void QueueNextAt(UAttackDefinition* Next, float ExtraHold, float ChainIntoRecovery);
 	// Queues a decision instead of a set follow-up (a string): this far into the running attack's recovery, ChooseNext is
 	// asked what comes next, in the same tick, so there's no frame without armour. It can answer nothing: then the attack
-	// plays its full recovery.
+	// plays its full recovery. It can also answer a later start (OutChainAt, seconds into the recovery): then it's queued
+	// for then, like QueueNextAt.
 	void QueueDecisionAt(float ChainIntoRecovery);
-	TFunction<UAttackDefinition*(float& OutExtraHold)> ChooseNext;
+	TFunction<UAttackDefinition*(float& OutExtraHold, float& OutChainAt)> ChooseNext;
 	void ClearQueue();
 	// Swaps the running attack for one on the same clip with the same windup and hit window but a different recovery
 	// (when your guard breaks on his first hit, he stops). Only before the hit window ends; clears the queue.

@@ -37,12 +37,22 @@ public:
 	bool HasTether() const { return bTether; }
 	int32 GetDrainsLanded() const { return DrainsLanded; }
 
-	// Harvested Souls: the attack's souls appear circling his delivery socket and fly at Target one at a time, the first
-	// FirstFlightIn seconds from now, then one every Soul Interval. Each brightens Soul Tell seconds before it flies.
-	void SummonSouls(const UAttackDefinition& Definition, uint32 AttackInstance, AActor* Target, float FirstFlightIn);
-	// The attack that summoned them ended early (a stagger, a reset): souls still circling fade away without flying.
+	// Harvested Souls: souls appear circling his delivery socket, topping his souls up to the attack's Soul Count. Until
+	// BindIn seconds from now (the cast's hit window) they belong to the cast, and fade if it's cut short (DismissSouls).
+	// After that they're his: they circle him through everything else he does until he lets them go (ReleaseSouls).
+	void SummonSouls(const UAttackDefinition& Definition, uint32 AttackInstance, float BindIn);
 	void DismissSouls(uint32 AttackInstance);
-	int32 GetCirclingSouls() const;
+	// Lets up to Count of his souls go at Target: the one nearest it flies after its tell, the next a rolled gap later
+	// (GapRoll 0 to 1 picks it between the souls' Soul Interval and Soul Interval Max), curving in from its side.
+	// Returns how many it let go.
+	int32 ReleaseSouls(int32 Count, AActor* Target, float GapRoll);
+	int32 GetCirclingSouls() const;  // every soul still circling him, his or still the cast's, about to fly or not
+	int32 GetReadySouls() const;     // his souls that are circling and not about to fly
+	// Seconds until every soul he's let go has reached its target or passed it for good (0: none on the way).
+	float GetSoulsBusyFor() const;
+	// Seconds a soul let go at Target right now would take to reach it: its tell, then its flight from the nearest one.
+	// Below 0 if he has none ready.
+	float GetSoulArrival(const AActor* Target) const;
 	int32 GetSoulsReleased() const { return SoulsReleased; }
 
 	// The attack's sweep met this target (hit, dodged, blocked or deflected): its ring will skip them.
@@ -84,30 +94,30 @@ private:
 
 	struct FLiveSoul
 	{
-		uint32 AttackInstance = 0;
+		uint32 AttackInstance = 0;  // the cast that summoned it, until it's bound (then 0: it's his)
+		float BindIn = 0.f;         // seconds until it's his
 		uint32 Id = 0;
-		int32 Index = 0;            // 0 flies at you, 1 where you're heading, the rest curve in from the side
-		int32 Count = 3;
+		int32 Order = 0;            // when it was summoned: its place round the circle follows this
+		float Offset = 0.f;         // degrees round the circle from the shared angle, easing to its place as others leave
+		bool bPlaced = false;       // it has a place round the circle (a new one starts right there)
+		bool bScheduled = false;    // he's letting it go: it brightens, then flies
 		bool bFlying = false;
 		bool bTold = false;
-		float FlyIn = 0.f;          // seconds until it flies
-		float Angle = 0.f;          // degrees round the circle, shared by the whole group
+		bool bArc = false;          // it curves in from its side
+		float FlyIn = 0.f;          // seconds until it flies, once scheduled
 		FSoulFlight Flight;
 		TWeakObjectPtr<AActor> Target;
 		FName Socket;
 		float OrbitRadius = 90.f;
 		float OrbitHeight = 60.f;
 		float OrbitSpeed = 200.f;
+		float Interval = 0.75f;
+		float IntervalMax = 0.f;
 		float Tell = 0.25f;
 		float TellScale = 1.6f;
 		float ArcDegrees = 50.f;
 		float HomingRate = 0.f;     // degrees per second it turns toward you in flight (0: aimed once)
 		float CommitDistance = 0.f; // it stops turning once this close to you
-		float HangDistance = 0.f;   // it stops this close to you, hangs, then strikes (0: no hang)
-		float HangTime = 0.f;       // seconds it hangs (rolled per soul)
-		float StrikeSpeed = 0.f;
-		float StrikeTurnRate = 0.f; // degrees per second
-		bool bStruck = false;       // its strike's flash has played
 		float Speed = 1400.f;
 		float Reach = 1600.f;
 		float LeadMax = 0.f;
@@ -130,6 +140,8 @@ private:
 		float HitStop, const TArray<UCombatantComponent*>& Victims);
 	void TickSouls(float DeltaTime, const TArray<UCombatantComponent*>& Victims, bool bDraw);
 	FVector SoulPosition(const FLiveSoul& Soul) const; // where a circling soul is now
+	FVector SoulCentre(const FLiveSoul& Soul) const;   // the middle of the circle it's on
+	void SpaceSouls(float DeltaTime);                  // turns the circle and eases each soul to its place round it
 	void ReleaseSoul(FLiveSoul& Soul);
 	void DestroyEffect(TWeakObjectPtr<UParticleSystemComponent>& Effect);
 
@@ -137,6 +149,8 @@ private:
 	TArray<FLiveProjectile> Projectiles;
 	TArray<FLiveSoul> Souls;
 	int32 SoulsReleased = 0;
+	int32 SoulsSummoned = 0;
+	float SoulAngle = 0.f; // degrees: the circle's turn, shared by every soul on it
 	TMap<uint32, TSet<int32>> DirectResults;
 
 	struct FLiveTether
@@ -166,4 +180,5 @@ private:
 	TArray<TObjectPtr<UStaticMeshComponent>> OwnedEdges;
 
 	static constexpr float RingLinger = 1.0f; // seconds the ring's look stays after it stops hitting
+	static constexpr float SoulEaseRate = 120.f; // degrees per second a soul slides round the circle to its new place
 };

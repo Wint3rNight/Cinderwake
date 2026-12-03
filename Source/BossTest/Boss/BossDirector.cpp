@@ -157,7 +157,7 @@ bool FBossDirector::IsValidNow(int32 Action, const FBossPerception& InP, bool bA
 {
 	const FBossPerception P = Touching(InP);
 	const FBossOption* O = Find(Action);
-	if (!O || P.EdgeCm < O->MinRange || P.EdgeCm > O->MaxRange)
+	if (!O || P.EdgeCm < O->MinRange || P.EdgeCm > O->MaxRange || !SoulsFit(*O, P))
 	{
 		return false;
 	}
@@ -171,6 +171,17 @@ bool FBossDirector::IsValidNow(int32 Action, const FBossPerception& InP, bool bA
 		return false;
 	}
 	return GetCooldownLeft(Action) <= 0.f && (!O->bNeedsPunishTrigger || P.bPunishTrigger);
+}
+
+bool FBossDirector::SoulsFit(const FBossOption& O, const FBossPerception& P) const
+{
+	// He summons only when he's nearly out. While souls he let go are on their way, nothing of his can land within the
+	// hit gap after the last one arrives, so one dodge never has to cover a soul and a swing.
+	if (O.bSummonsSouls && P.SoulsReady >= Tuning.SummonBelow)
+	{
+		return false;
+	}
+	return P.SoulsBusyFor <= 0.f || O.FirstHit >= P.SoulsBusyFor + Tuning.SoulHitGap;
 }
 
 bool FBossDirector::StepFits(const FBossOption& O, const FBossPerception& P) const
@@ -203,7 +214,7 @@ bool FBossDirector::StepFits(const FBossOption& O, const FBossPerception& P) con
 	return false;
 }
 
-int32 FBossDirector::PickChain(int32 From, int32 Length, const FBossPerception& InP, FRandomStream& Rng) const
+int32 FBossDirector::PickChain(int32 From, int32 Length, const FBossPerception& InP, FRandomStream& Rng, int32* OutLink) const
 {
 	const FBossPerception P = Touching(InP);
 	const FBossOption* O = Find(From);
@@ -219,10 +230,16 @@ int32 FBossDirector::PickChain(int32 From, int32 Length, const FBossPerception& 
 	}
 	TArray<TPair<int32, float>, TInlineAllocator<8>> Choices;
 	float Total = 0.f;
-	for (const FBossChainOption& L : O->Chains)
+	for (int32 i = 0; i < O->Chains.Num(); ++i)
 	{
+		const FBossChainOption& L = O->Chains[i];
 		const FBossOption* Next = Find(L.Action);
 		if (!Next || L.Action == From || GetCooldownLeft(L.Action) > 0.f || !IsValidNow(L.Action, P, true))
+		{
+			continue;
+		}
+		// In phase one a string only goes on into moves you've met, so every new move first comes on its own.
+		if (Tuning.bChainOnlySeen && !Seen.Contains(L.Action))
 		{
 			continue;
 		}
@@ -236,7 +253,7 @@ int32 FBossDirector::PickChain(int32 From, int32 Length, const FBossPerception& 
 			* HabitScale(Next->Habits, P.Habits, Tuning.HabitCaps);
 		if (W > 0.f)
 		{
-			Choices.Add({ L.Action, W });
+			Choices.Add({ i, W });
 			Total += W;
 		}
 	}
@@ -245,15 +262,21 @@ int32 FBossDirector::PickChain(int32 From, int32 Length, const FBossPerception& 
 		return -1;
 	}
 	float Pick = Rng.FRand() * Total;
+	int32 Chosen = Choices.Last().Key;
 	for (const TPair<int32, float>& C : Choices)
 	{
 		Pick -= C.Value;
 		if (Pick <= 0.f)
 		{
-			return C.Key;
+			Chosen = C.Key;
+			break;
 		}
 	}
-	return Choices.Last().Key;
+	if (OutLink)
+	{
+		*OutLink = O->Chains[Chosen].Link >= 0 ? O->Chains[Chosen].Link : Chosen;
+	}
+	return O->Chains[Chosen].Action;
 }
 
 void FBossDirector::NoteChained(int32 Action)
@@ -386,7 +409,7 @@ FBossDecision FBossDirector::Decide(const FBossPerception& InP, FRandomStream& R
 			continue;
 		}
 		const bool bInRange = P.EdgeCm >= O.MinRange && P.EdgeCm <= O.MaxRange;
-		const bool bAvailable = GetCooldownLeft(O.Id) <= 0.f && (!O.bNeedsPunishTrigger || P.bPunishTrigger) && StepFits(O, P);
+		const bool bAvailable = GetCooldownLeft(O.Id) <= 0.f && (!O.bNeedsPunishTrigger || P.bPunishTrigger) && StepFits(O, P) && SoulsFit(O, P);
 		if (!bInRange || !bAvailable)
 		{
 			continue;
@@ -591,4 +614,21 @@ bool ShouldPosture(const FPostureInputs& In, const FPostureRules& Rules)
 		&& (In.Angle == EBossAngleBand::Front || In.Angle == EBossAngleBand::Side);
 	const bool bQuiet = In.SincePlayerAttack >= Rules.QuietFor && !In.bPursuit && !In.bBeatBroken;
 	return bEarned && bSpace && bQuiet && In.SinceLastPosture >= Rules.Cooldown && In.Roll < Rules.Chance;
+}
+
+int32 PlanSoulVolley(const FSoulVolleyInputs& In)
+{
+	if (In.Ready <= 0 || In.bPlayerDown || In.CooldownLeft > 0.f || (In.bStringEnd && In.Band == EBossBand::Close))
+	{
+		return 0;
+	}
+	if (In.SinceOwnHit + In.Arrival < In.HitGap)
+	{
+		return 0; // it would land too soon after his own hit for a second dodge
+	}
+	if (In.Roll >= FMath::Clamp(In.Chances.Get(In.Band) * In.HabitScale, 0.f, 1.f))
+	{
+		return 0;
+	}
+	return In.Ready >= 2 && In.PairRoll < In.PairChance ? 2 : 1;
 }

@@ -35,48 +35,6 @@ FSoulFlight FSoulFlight::Aimed(const FVector& Start, const FVector& Aim, float S
 
 void FSoulFlight::Home(const FVector& Target, const FVector& Aim, float Dt)
 {
-	if (HangDistance > 0.f)
-	{
-		// Hang and strike: it closes in, stops near you aimed at you, then strikes, still turning a little.
-		if (Stage == EStage::Cruise && FVector::Dist2D(Position, Target) <= HangDistance)
-		{
-			Stage = EStage::Hang;
-			HangLeft = HangTime;
-		}
-		if (Stage == EStage::Hang)
-		{
-			// It keeps its distance while it hangs (following at its cruising speed if you run), so every strike starts
-			// from the same distance and its flash always means the same thing: dodge now.
-			const FVector2D Away(Position.X - Target.X, Position.Y - Target.Y);
-			const float Gap = Away.Size();
-			if (Gap > HangDistance && Gap > 1.f)
-			{
-				const float Close = FMath::Min(Gap - HangDistance, Speed * FMath::Max(0.f, Dt));
-				Position.X -= Away.X / Gap * Close;
-				Position.Y -= Away.Y / Gap * Close;
-				Travelled += Close;
-			}
-			TurnToward(Aim, UE_PI);
-			HangLeft -= FMath::Max(0.f, Dt);
-			if (HangLeft <= 0.f)
-			{
-				Stage = EStage::Strike;
-				Speed = FMath::Max(1.f, StrikeSpeed);
-				HomingRate = StrikeTurnRate;
-			}
-			return;
-		}
-		if (Stage == EStage::Strike && FVector::Dist2D(Position, Target) <= CommitDistance)
-		{
-			bCommitted = true; // the last stretch is straight: a dodge now takes you out of its line, and a miss never loops back
-			return;
-		}
-		if (HomingRate > 0.f)
-		{
-			TurnToward(Aim, HomingRate * FMath::Max(0.f, Dt));
-		}
-		return;
-	}
 	if (bCommitted || HomingRate <= 0.f)
 	{
 		return;
@@ -110,11 +68,6 @@ void FSoulFlight::TurnToward(const FVector& Aim, float MaxTurnIn)
 
 FVector FSoulFlight::Advance(float Dt)
 {
-	if (Stage == EStage::Hang)
-	{
-		Age += FMath::Max(0.f, Dt); // hanging: it waits where it is
-		return Position;
-	}
 	float Left = FMath::Max(0.f, Dt);
 	// Small steps along the curve, each moving along the direction halfway through its turn, so it stays on the circle.
 	while (Left > 0.f && !IsSpent())

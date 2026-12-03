@@ -86,7 +86,11 @@ ABossCharacter::ABossCharacter(const FObjectInitializer& ObjectInitializer)
 
 	Combatant = CreateDefaultSubobject<UCombatantComponent>(TEXT("Combatant")); // saved levels look this up by name, so don't rename it
 	Combatant->MaxHealth = 4500.f;
-	Combatant->StaggerDuration = 1.8f; // long enough to land a charged heavy
+	Combatant->StaggerDuration = 2.4f; // long enough to land a charged heavy and a little more
+	SoulVolleyChances.Close = 0.1f;
+	SoulVolleyChances.Medium = 0.4f;
+	SoulVolleyChances.Far = 0.75f;
+	SoulVolleyChances.Extreme = 0.75f;
 	Combatant->PoiseThreshold = 1100.f;
 	Attacks = CreateDefaultSubobject<UAttackComponent>(TEXT("Attacks"));
 	Attacks->MontageSlot = MontageSlot;
@@ -175,6 +179,7 @@ void ABossCharacter::BeginPlay()
 
 	// His actions. A sequence chains its steps inside the attack component; a waiting stagger stops the chain.
 	Rng.Initialize(Seed != 0 ? Seed : FMath::Rand());
+	VolleyRng.Initialize(Rng.GetInitialSeed() * 31 + 7);
 	UE_LOG(LogBossTest, Log, TEXT("Sevarog: seed %d"), Rng.GetInitialSeed());
 	Delivery->AddTickPrerequisiteComponent(Attacks); // a ring sees this frame's sweep results before it checks
 	PhaseOneActions = Actions;
@@ -182,7 +187,7 @@ void ABossCharacter::BeginPlay()
 	InitDirector();
 	Analyzer.Init(FAnalyzerTuning());
 	Attacks->CanContinue = [this]() { return CanContinuePlan(); };
-	Attacks->ChooseNext = [this](float& OutExtraHold) { return ChooseChain(OutExtraHold); };
+	Attacks->ChooseNext = [this](float& OutExtraHold, float& OutChainAt) { return ChooseChain(OutExtraHold, OutChainAt); };
 	Attacks->OnStepStarted.AddUObject(this, &ABossCharacter::OnStepStarted);
 	Attacks->OnSweepResolved.AddUObject(this, &ABossCharacter::OnOwnSweep);
 	if (Actions.Num() == 0)
@@ -681,9 +686,12 @@ bool ABossCharacter::BeginFinisher(const AActor* Who)
 		return false;
 	}
 	bFinisherTaken = true;
-	// He stands up at the same moment wherever in the window the finisher started, so a late one can't buy extra time.
-	Combatant->State.Poise.SetStaggerLength(FinisherStaggerLength);
-	States.SetTimeout(FinisherStaggerLength + 1.f);
+	// He stands up at the same moment wherever in the window the finisher started, so a late one can't buy extra time,
+	// and never sooner than the stagger would have ended anyway.
+	const FPoiseModel& Poise = Combatant->State.Poise;
+	const float Length = FMath::Max(FinisherStaggerLength, Poise.StaggerElapsed() + Poise.StaggerRemaining());
+	Combatant->State.Poise.SetStaggerLength(Length);
+	States.SetTimeout(Length + 1.f);
 	UE_LOG(LogBossTest, Log, TEXT("Sevarog: FINISHER at %.2f s into the stagger"), Combatant->State.Poise.StaggerElapsed());
 	return true;
 }
@@ -718,6 +726,7 @@ void ABossCharacter::Evaluate()
 	}
 	if (Actions.Num() > 0)
 	{
+		TrySoulVolley(false); // his souls go on their own; his body still decides what to do
 		const FBossDecision D = Director.Decide(Perception(true), Rng);
 		LastWhy = D.Why;
 		// A circle picked again after a band change keeps its direction and remaining time, so standing on an edge can't
@@ -1003,6 +1012,10 @@ void ABossCharacter::TickAttack()
 	{
 		GetCharacterMovement()->MaxWalkSpeed = LiveGlideSpeed;
 		AddMovementInput((Player()->GetActorLocation() - GetActorLocation()).GetSafeNormal2D(), 1.f); // no glide clip: the swing owns the slot
+	}
+	if (Attacks->GetSample().Phase == EAttackPhase::Active)
+	{
+		LastOwnHitTime = GetWorld()->GetTimeSeconds(); // a soul never lands right after this
 	}
 	// A cast can only be broken during its windup, or the first part of it.
 	const float CastUntil = Actions.IsValidIndex(CurrentAction) ? Actions[CurrentAction].CastBreakUntil : 0.f;
@@ -1344,15 +1357,31 @@ void ABossCharacter::InitDirector()
 		O.Habits = A.Counters.Mask();
 		O.bIsStep = A.bIsStep;
 		O.Majors = FMath::Max(1, A.Majors);
-		for (const FBossChainLink& L : A.Chains)
+		// The soonest any version's first step goes active, and whether it's the souls' cast.
+		O.FirstHit = -1.f;
+		for (const FBossActionVariant& V : A.Variants)
 		{
+			if (V.Steps.Num() > 0 && V.Steps[0])
+			{
+				const float W = V.Steps[0]->GetTiming().Windup;
+				O.FirstHit = O.FirstHit < 0.f ? W : FMath::Min(O.FirstHit, W);
+			}
+			for (const UAttackDefinition* Step : V.Steps)
+			{
+				O.bSummonsSouls |= Step && Step->Delivery == EAttackDelivery::Souls;
+			}
+		}
+		O.FirstHit = FMath::Max(0.f, O.FirstHit);
+		for (int32 l = 0; l < A.Chains.Num(); ++l)
+		{
+			const FBossChainLink& L = A.Chains[l];
 			const int32 To = IndexOf(L.Action);
 			if (To == INDEX_NONE)
 			{
 				UE_LOG(LogBossTest, Error, TEXT("%s: %s's string names an action he doesn't have: %s"), *GetName(), *A.Name.ToString(), *L.Action.ToString());
 				continue;
 			}
-			O.Chains.Add({ To, L.Weight });
+			O.Chains.Add({ To, L.Weight, l });
 		}
 	}
 	TArray<FBossComboOption> ComboOptions;
@@ -1390,6 +1419,9 @@ void ABossCharacter::InitDirector()
 	Tuning.CommitPause = CommitPause;
 	Tuning.Breather = Breather;
 	Tuning.StopShare = ComboStopShare;
+	// Phase one's strings are short and only use moves you've already seen.
+	Tuning.ChainChances = PhaseOneChainChances;
+	Tuning.bChainOnlySeen = true;
 	if (Phase == 2)
 	{
 		Tuning.ApproachWeights = { 0.f, 0.6f, 0.8f, 1.0f }; // section 10's phase-two approach row
@@ -1400,6 +1432,7 @@ void ABossCharacter::InitDirector()
 		Tuning.Breather = PhaseTwoBreather;
 		Tuning.MajorsBeforeBreather = FMath::Max(1, PhaseTwoMovesBeforeRest);
 		Tuning.ChainChances = PhaseTwoChainChances;
+		Tuning.bChainOnlySeen = false;
 	}
 	Director.Init(MoveTemp(Options), MoveTemp(ComboOptions), Tuning);
 }
@@ -1417,6 +1450,8 @@ FBossPerception ABossCharacter::Perception(bool bForDecision) const
 	P.bPlayerAttacking = GetWorld()->GetTimeSeconds() - LastPlayerAttackTime <= 0.25;
 	P.bStepRoom = !bForDecision || !HasStepAction() || StepChoices().Num() > 0;
 	P.Habits = bHabitOverride ? HabitOverride : Analyzer.GetSnapshot();
+	P.SoulsReady = Delivery->GetReadySouls();
+	P.SoulsBusyFor = Delivery->GetSoulsBusyFor();
 	return P;
 }
 
@@ -1533,7 +1568,7 @@ bool ABossCharacter::CanContinuePlan() const
 		if (!Director.IsValidNow(Next.Action, Perception(), true))
 		{
 			UE_LOG(LogBossTest, Log, TEXT("Sevarog: %s ends: %s doesn't fit at the chain point (%.1f m, %.0f deg)"),
-				ComboNames.IsValidIndex(CurrentCombo) ? *ComboNames[CurrentCombo].ToString() : TEXT("the combo"),
+				ComboNames.IsValidIndex(CurrentCombo) ? *ComboNames[CurrentCombo].ToString() : TEXT("the string"),
 				*Actions[Next.Action].Name.ToString(), EdgeDistanceToPlayer() / 100.f, AngleToPlayer());
 			return false;
 		}
@@ -1699,6 +1734,7 @@ int32 ABossCharacter::AppendAction(TArray<FPlannedStep>& Into, int32 ActionIndex
 		FPlannedStep& Step = Into.AddDefaulted_GetRef();
 		Step.Attack = Own;
 		Step.Action = ActionIndex;
+		Step.Variant = Pick;
 		Step.bFirstOfAction = true;
 		Step.ChainIntoRecovery = ChainIntoRecovery;
 		return Pick;
@@ -1708,6 +1744,7 @@ int32 ABossCharacter::AppendAction(TArray<FPlannedStep>& Into, int32 ActionIndex
 		FPlannedStep& Step = Into.AddDefaulted_GetRef();
 		Step.Attack = V.Steps[s];
 		Step.Action = ActionIndex;
+		Step.Variant = Pick;
 		Step.bFirstOfAction = s == 0;
 		Step.ChainIntoRecovery = s == 0 ? ChainIntoRecovery : -1.f;
 		Step.ExtraHold = s == V.Steps.Num() - 1 ? Hold : 0.f;
@@ -1789,23 +1826,39 @@ bool ABossCharacter::StartAction(int32 Index, const FString& Reason, EBossPriori
 	return true;
 }
 
-UAttackDefinition* ABossCharacter::ChooseChain(float& OutExtraHold)
+UAttackDefinition* ABossCharacter::ChooseChain(float& OutExtraHold, float& OutChainAt)
 {
 	// At the chain point of a string's latest move: go on with whatever fits right now, or stop. A waiting stagger stops
-	// it. With his AI off (a forced move) only a step goes on, since a step alone means nothing.
+	// it, and so does a version that ends the move alone. With his AI off (a forced move) only a step goes on, since a
+	// step alone means nothing, or a link a test asked for.
+	OutChainAt = -1.f;
 	if (States.GetState() != EBossState::Attack || States.HasPendingSafePoint() || !Actions.IsValidIndex(CurrentAction)
-		|| (!bAIEnabled && !Actions[CurrentAction].bIsStep))
+		|| (!bAIEnabled && !Actions[CurrentAction].bIsStep && ForcedLink.IsNone()))
 	{
 		return nullptr;
 	}
-	const int32 Next = Director.PickChain(CurrentAction, StringLength, Perception(true), Rng);
+	const FBossAction& From = Actions[CurrentAction];
+	const int32 Variant = Plan.IsValidIndex(StepIndex) ? Plan[StepIndex].Variant : -1;
+	int32 Link = -1;
+	int32 Next = From.Variants.IsValidIndex(Variant) && From.Variants[Variant].bEndsAlone ? -1
+		: Director.PickChain(CurrentAction, StringLength, Perception(true), Rng, &Link);
+	if (!ForcedLink.IsNone())
+	{
+		// A test asked for this link: it goes on into it if it fits right now, whatever the roll.
+		Link = From.Chains.IndexOfByPredicate([this](const FBossChainLink& L) { return L.Action == ForcedLink; });
+		const int32 To = From.Chains.IsValidIndex(Link) ? Actions.IndexOfByPredicate([this](const FBossAction& A) { return A.Name == ForcedLink; }) : INDEX_NONE;
+		Next = To != INDEX_NONE && Director.IsValidNow(To, Perception(true), true) ? To : -1;
+		ForcedLink = NAME_None;
+	}
 	if (!Actions.IsValidIndex(Next))
 	{
-		UE_LOG(LogBossTest, Log, TEXT("Sevarog: the string ends after %d moves, on %s"), StringLength, *Actions[CurrentAction].Name.ToString());
+		UE_LOG(LogBossTest, Log, TEXT("Sevarog: the string ends after %d moves, on %s"), StringLength, *From.Name.ToString());
+		TrySoulVolley(true); // backed off as it ends: a soul may follow you
 		return nullptr;
 	}
+	const FBossChainLink* Chosen = From.Chains.IsValidIndex(Link) ? &From.Chains[Link] : nullptr;
 	const int32 First = Plan.Num();
-	if (AppendAction(Plan, Next, -1.f, -1) < 0 || !Plan.IsValidIndex(First) || !Plan[First].Attack)
+	if (AppendAction(Plan, Next, -1.f, -1, Chosen ? Chosen->Attack.Get() : nullptr) < 0 || !Plan.IsValidIndex(First) || !Plan[First].Attack)
 	{
 		Plan.SetNum(First);
 		return nullptr;
@@ -1818,9 +1871,27 @@ UAttackDefinition* ABossCharacter::ChooseChain(float& OutExtraHold)
 	}
 	++StringLength;
 	OutExtraHold = Plan[First].ExtraHold;
-	UE_LOG(LogBossTest, Log, TEXT("Sevarog: the string goes on, %s into %s (move %d)"), *Actions[CurrentAction].Name.ToString(),
-		*Actions[Next].Name.ToString(), StringLength);
+	if (Chosen && Chosen->At > ChainDecisionAt(CurrentAction))
+	{
+		OutChainAt = Chosen->At; // this link starts a little later in the recovery
+	}
+	UE_LOG(LogBossTest, Log, TEXT("Sevarog: the string goes on, %s into %s (move %d)"), *From.Name.ToString(), *Actions[Next].Name.ToString(), StringLength);
 	return Plan[First].Attack;
+}
+
+float ABossCharacter::ChainDecisionAt(int32 Action) const
+{
+	// At the move's chain point, or sooner if one of its links starts sooner.
+	if (!Actions.IsValidIndex(Action))
+	{
+		return 0.f;
+	}
+	float At = Actions[Action].ChainAt;
+	for (const FBossChainLink& L : Actions[Action].Chains)
+	{
+		At = L.At >= 0.f ? FMath::Min(At, L.At) : At;
+	}
+	return FMath::Max(0.f, At);
 }
 
 void ABossCharacter::QueueAfterStep()
@@ -1839,8 +1910,46 @@ void ABossCharacter::QueueAfterStep()
 	}
 	else if (Actions.IsValidIndex(CurrentAction) && Actions[CurrentAction].Chains.Num() > 0)
 	{
-		Attacks->QueueDecisionAt(Actions[CurrentAction].ChainAt); // the action's last step: the string goes on, or not, there
+		Attacks->QueueDecisionAt(ChainDecisionAt(CurrentAction)); // the action's last step: the string goes on, or not, there
 	}
+}
+
+int32 ABossCharacter::ReleaseSoulsNow(int32 Count)
+{
+	return Player() ? Delivery->ReleaseSouls(Count, Player(), 0.5f) : 0;
+}
+
+bool ABossCharacter::TrySoulVolley(bool bStringEnd)
+{
+	ACharacter* You = Player();
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (!bAIEnabled || !You || PlayerIsDead() || Now < NextVolleyTime || Delivery->GetReadySouls() <= 0)
+	{
+		return false; // nothing to roll
+	}
+	FSoulVolleyInputs In;
+	In.Ready = Delivery->GetReadySouls();
+	In.Band = Director.GetBand();
+	In.bStringEnd = bStringEnd;
+	In.bPlayerDown = PlayerDown();
+	In.Arrival = FMath::Max(0.f, Delivery->GetSoulArrival(You));
+	In.SinceOwnHit = static_cast<float>(Now - LastOwnHitTime);
+	In.Chances = { SoulVolleyChances.Close, SoulVolleyChances.Medium, SoulVolleyChances.Far, SoulVolleyChances.Extreme };
+	In.HabitScale = HabitScale(static_cast<uint8>(HabitBit(EBossHabit::Disengaged) | HabitBit(EBossHabit::HealingAtRange)),
+		bHabitOverride ? HabitOverride : Analyzer.GetSnapshot(), FHabitCaps());
+	In.PairChance = SoulPairChance;
+	In.Roll = VolleyRng.FRand();
+	In.PairRoll = VolleyRng.FRand();
+	const float GapRoll = VolleyRng.FRand();
+	const int32 Count = PlanSoulVolley(In);
+	if (Count <= 0 || Delivery->ReleaseSouls(Count, You, GapRoll) <= 0)
+	{
+		return false;
+	}
+	NextVolleyTime = Now + VolleyRng.FRandRange(SoulVolleyCooldownMin, FMath::Max(SoulVolleyCooldownMin, SoulVolleyCooldownMax));
+	UE_LOG(LogBossTest, Log, TEXT("Sevarog: SOULS %d let go (%s, %.1f m away%s)"), Count, bStringEnd ? TEXT("as a string ends") : TEXT("deciding"),
+		EdgeDistanceToPlayer() / 100.f, In.HabitScale > 1.01f ? *FString::Printf(TEXT(", x%.2f for keeping away"), In.HabitScale) : TEXT(""));
+	return true;
 }
 
 void ABossCharacter::OnStepStarted(const UAttackDefinition* Step, uint32 InstanceId)
@@ -2007,6 +2116,11 @@ TArray<FString> ABossCharacter::DebugLines() const
 			Director.PursuitActive() ? TEXT(", PURSUING") : TEXT(""), *GetSelectedActionName().ToString(),
 			PunishReady() ? TEXT("  [punish ready]") : TEXT("")));
 		Lines.Add(FString::Printf(TEXT("  last decision: %s"), *LastWhy.Left(110)));
+		if (Delivery->GetCirclingSouls() > 0 || Delivery->GetSoulsBusyFor() > 0.f)
+		{
+			Lines.Add(FString::Printf(TEXT("  souls: %d ready, %d circling, on the way for %.1f s, next release in %.1f s"), Delivery->GetReadySouls(),
+				Delivery->GetCirclingSouls(), Delivery->GetSoulsBusyFor(), FMath::Max(0.0, NextVolleyTime - GetWorld()->GetTimeSeconds())));
+		}
 		const FHabitSnapshot& H = Analyzer.GetSnapshot();
 		Lines.Add(FString::Printf(TEXT("  habits: dodging %.2f  attacking %.2f  keeping away %.2f  circling %.2f  healing far %.2f  hit and run %.2f%s"),
 			H.Get(EBossHabit::Dodging), H.Get(EBossHabit::Attacking), H.Get(EBossHabit::Disengaged), H.Get(EBossHabit::Circling),
@@ -2154,6 +2268,9 @@ void ABossCharacter::ResetBoss(bool bDormant)
 	PlayerHitTimes.Reset();
 	ClearCombat();
 	Rng.Initialize(Seed != 0 ? Seed : FMath::Rand()); // a retry starts its own rolls (the same ones with a fixed seed)
+	VolleyRng.Initialize(Rng.GetInitialSeed() * 31 + 7);
+	NextVolleyTime = 0.0;
+	LastOwnHitTime = -100.0;
 	UE_LOG(LogBossTest, Log, TEXT("Sevarog: seed %d"), Rng.GetInitialSeed());
 	bRecoveringSent = false;
 	Combatant->ResetCombatant();

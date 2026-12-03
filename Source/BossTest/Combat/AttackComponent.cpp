@@ -186,10 +186,17 @@ bool UAttackComponent::StartQueued()
 	if (bQueuedDecision)
 	{
 		// A string: the owner picks the follow-up now, from what fits at this moment, or ends it here.
-		Next = ChooseNext ? ChooseNext(NextHold) : nullptr;
+		float Later = -1.f;
+		Next = ChooseNext ? ChooseNext(NextHold, Later) : nullptr;
 		if (!Next)
 		{
 			ClearQueue();
+			return false;
+		}
+		if (Later > QueuedChainAt)
+		{
+			QueueNextAt(Next, NextHold, Later); // picked now, starts a little further into the recovery
+			bQueuedDecision = false;
 			return false;
 		}
 	}
@@ -433,7 +440,7 @@ void UAttackComponent::EndAttack()
 		{
 			Delivery->EndTether(); // an interrupted drain lets go
 		}
-		Delivery->DismissSouls(InstanceId); // souls still circling when the attack is cut short never fly
+		Delivery->DismissSouls(InstanceId); // souls the cast hadn't made his yet fade when it's cut short
 	}
 	EndRise();
 	bDeliveryDone = false;
@@ -830,8 +837,8 @@ void UAttackComponent::Deliver()
 	}
 	else if (Def->Delivery == EAttackDelivery::Souls)
 	{
-		// The first flies as the hit window opens, so it keeps time with the attack even when a hold was added.
-		Delivery->SummonSouls(*Def, InstanceId, Target.Get(), FMath::Max(0.f, Timing.Windup - Elapsed));
+		// They're his once the hit window opens, so a cast cut short before then summons nothing.
+		Delivery->SummonSouls(*Def, InstanceId, FMath::Max(0.f, Timing.Windup - Elapsed));
 	}
 	else if (Def->Delivery == EAttackDelivery::Projectile)
 	{
