@@ -1,5 +1,5 @@
 # Builds the borrowed clips: retargets attacks from Kwang and Aurora onto Feng Mao, then mirrors them (both swing
-# right-handed; Feng Mao's sword is in his left hand). Also mirrors three of Sevarog's own clips for Double Execution.
+# right-handed; Feng Mao's sword is in his left hand). Also mirrors some of Sevarog's own clips (Double Execution, the Harvest).
 # The results go in /Game/Retargeted, which is git-ignored because it's made from Fab content: anyone with the
 # Feng Mao, Kwang and Aurora packs can rebuild it with this script.
 #
@@ -40,60 +40,65 @@ def make_rig(hero):
     EAL.save_asset(path)
     return rig
 
-# Retarget.
-target = make_rig("FengMao")
-made_all = []
-for hero in ("Kwang", "Aurora"):
-    source = make_rig(hero)
-    name = "RTG_%s_to_FengMao" % hero
-    path = RIGS + "/" + name
-    rtg = unreal.load_asset(path) if EAL.does_asset_exist(path) else unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, RIGS, unreal.IKRetargeter, unreal.IKRetargetFactory())
-    rc = unreal.IKRetargeterController.get_controller(rtg)
-    rc.set_ik_rig(unreal.RetargetSourceOrTarget.SOURCE, source)
-    rc.set_ik_rig(unreal.RetargetSourceOrTarget.TARGET, target)
-    # Since 5.6 a retargeter runs a stack of ops (pelvis, FK chains, IK...). One made from a script starts empty,
-    # which transfers no motion at all, so add the default stack and point every op at the two rigs.
-    rc.remove_all_ops()
-    rc.add_default_ops()
-    rc.assign_ik_rig_to_all_ops(unreal.RetargetSourceOrTarget.SOURCE, source)
-    rc.assign_ik_rig_to_all_ops(unreal.RetargetSourceOrTarget.TARGET, target)
-    rc.auto_map_chains(unreal.AutoMapChainType.FUZZY, True)
-    rc.auto_align_all_bones(unreal.RetargetSourceOrTarget.TARGET)  # the target only, so reruns don't drift
-    EAL.save_asset(path)
-    inputs = unreal.IKRetargetBatchOperationInputs()
-    inputs.assets_to_retarget = [EAL.find_asset_data(ANIMS[hero] + c) for c in CLIPS[hero]]
-    inputs.source_mesh = unreal.load_asset(MESHES[hero])
-    inputs.target_mesh = unreal.load_asset(MESHES["FengMao"])
-    inputs.ik_retarget_asset = rtg
-    inputs.prefix = hero + "_"
-    inputs.target_path = OUT
-    inputs.include_referenced_assets = False
-    inputs.overwrite_existing_files = True
-    made = unreal.IKRetargetBatchOperation.run_batch_retarget(inputs)
-    for a in made:
-        EAL.save_asset(str(a.package_name))  # the batch creates them in memory only
-    made_all += [str(a.asset_name) for a in made]
-    out.append("%s: %d ops, retargeted %s" % (name, rc.get_num_retarget_ops(), ", ".join(str(a.asset_name) for a in made)))
+def build_feng_mao():
+    # Retarget.
+    target = make_rig("FengMao")
+    made_all = []
+    for hero in ("Kwang", "Aurora"):
+        source = make_rig(hero)
+        name = "RTG_%s_to_FengMao" % hero
+        path = RIGS + "/" + name
+        rtg = unreal.load_asset(path) if EAL.does_asset_exist(path) else unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, RIGS, unreal.IKRetargeter, unreal.IKRetargetFactory())
+        rc = unreal.IKRetargeterController.get_controller(rtg)
+        rc.set_ik_rig(unreal.RetargetSourceOrTarget.SOURCE, source)
+        rc.set_ik_rig(unreal.RetargetSourceOrTarget.TARGET, target)
+        # Since 5.6 a retargeter runs a stack of ops (pelvis, FK chains, IK...). One made from a script starts empty,
+        # which transfers no motion at all, so add the default stack and point every op at the two rigs.
+        rc.remove_all_ops()
+        rc.add_default_ops()
+        rc.assign_ik_rig_to_all_ops(unreal.RetargetSourceOrTarget.SOURCE, source)
+        rc.assign_ik_rig_to_all_ops(unreal.RetargetSourceOrTarget.TARGET, target)
+        rc.auto_map_chains(unreal.AutoMapChainType.FUZZY, True)
+        rc.auto_align_all_bones(unreal.RetargetSourceOrTarget.TARGET)  # the target only, so reruns don't drift
+        EAL.save_asset(path)
+        inputs = unreal.IKRetargetBatchOperationInputs()
+        inputs.assets_to_retarget = [EAL.find_asset_data(ANIMS[hero] + c) for c in CLIPS[hero]]
+        inputs.source_mesh = unreal.load_asset(MESHES[hero])
+        inputs.target_mesh = unreal.load_asset(MESHES["FengMao"])
+        inputs.ik_retarget_asset = rtg
+        inputs.prefix = hero + "_"
+        inputs.target_path = OUT
+        inputs.include_referenced_assets = False
+        inputs.overwrite_existing_files = True
+        made = unreal.IKRetargetBatchOperation.run_batch_retarget(inputs)
+        for a in made:
+            EAL.save_asset(str(a.package_name))  # the batch creates them in memory only
+        made_all += [str(a.asset_name) for a in made]
+        out.append("%s: %d ops, retargeted %s" % (name, rc.get_num_retarget_ops(), ", ".join(str(a.asset_name) for a in made)))
 
-# Mirror, from a fresh copy of each retargeted clip (mirroring a clip twice would flip it back). An existing mirrored
-# clip is kept: the attack assets reference it, so the engine won't delete it. To rebuild, delete Content/Retargeted
-# with the editor closed, then run this again.
-mesh = unreal.load_asset(MESHES["FengMao"])
-TABLE = RIGS + "/MT_FengMao"
-table = unreal.load_asset(TABLE) if EAL.does_asset_exist(TABLE) else unreal.BossTestEditorTools.create_mirror_table(mesh.skeleton, RIGS, "MT_FengMao")
-EAL.save_asset(TABLE)
-for name in made_all:
-    src, dst = OUT + "/" + name, OUT + "/" + name + "_Mirrored"
-    if EAL.does_asset_exist(dst):
-        out.append("%s_Mirrored: already built, kept" % name)
-        continue
-    copy = EAL.duplicate_asset(src, dst)
-    if not unreal.BossTestEditorTools.mirror_animation(copy, table):
-        raise RuntimeError("mirroring %s failed (see the log)" % name)
-    EAL.save_asset(dst)
-    out.append("%s_Mirrored: mirrored" % name)
+    # Mirror, from a fresh copy of each retargeted clip (mirroring a clip twice would flip it back). An existing mirrored
+    # clip is kept: the attack assets reference it, so the engine won't delete it. To rebuild, delete Content/Retargeted
+    # with the editor closed, then run this again.
+    mesh = unreal.load_asset(MESHES["FengMao"])
+    TABLE = RIGS + "/MT_FengMao"
+    table = unreal.load_asset(TABLE) if EAL.does_asset_exist(TABLE) else unreal.BossTestEditorTools.create_mirror_table(mesh.skeleton, RIGS, "MT_FengMao")
+    EAL.save_asset(TABLE)
+    for name in made_all:
+        src, dst = OUT + "/" + name, OUT + "/" + name + "_Mirrored"
+        if EAL.does_asset_exist(dst):
+            out.append("%s_Mirrored: already built, kept" % name)
+            continue
+        copy = EAL.duplicate_asset(src, dst)
+        if not unreal.BossTestEditorTools.mirror_animation(copy, table):
+            raise RuntimeError("mirroring %s failed (see the log)" % name)
+        EAL.save_asset(dst)
+        out.append("%s_Mirrored: mirrored" % name)
 
-# Sevarog's own clips, mirrored, so Double Execution starts from his other side as a tell. Copied into
+# BOSSTEST_SEVAROG_ONLY=1 skips Feng Mao's clips and only mirrors Sevarog's (nothing of Feng Mao's is touched).
+if os.environ.get("BOSSTEST_SEVAROG_ONLY") != "1":
+    build_feng_mao()
+
+# Sevarog's own clips, mirrored, so Double Execution and the Harvest start from his other side as a tell. Copied into
 # /Game/Retargeted/Sevarog (made from Fab content, git-ignored) and mirrored there; the originals are never touched.
 SEV_ANIMS = "/Game/ParagonSevarog/Characters/Heroes/Sevarog/Animations/"
 SEV_OUT = "/Game/Retargeted/Sevarog"
@@ -129,7 +134,8 @@ def fix_hammer(original, mirrored):
         scl.append(local.scale3d)
     if not mirrored.controller.set_bone_track_keys("weapon_r", pos, rot, scl, False):
         raise RuntimeError("couldn't rewrite weapon_r on %s" % mirrored.get_name())
-for name in ("Swing1_Slow", "Swing2_Slow", "Swing2_Return2Idle_120fps"):
+for name in ("Swing1_Slow", "Swing2_Slow", "Swing2_Return2Idle_120fps", "Swing1_FAST_v2", "Swing2_FAST_v2", "Swing3_FAST_v2",
+             "Swing2_Return2Idle", "Swing3_Return2Idle_Medium", "Swing1_Return2Idle"):
     dst = SEV_OUT + "/" + name + "_Mirrored"
     if EAL.does_asset_exist(dst):
         out.append("%s_Mirrored: already built, kept" % name)

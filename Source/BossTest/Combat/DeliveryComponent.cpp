@@ -332,6 +332,9 @@ bool UDeliveryComponent::StepShot(const FVector& From, FVector& To, float Radius
 void UDeliveryComponent::SummonSouls(const UAttackDefinition& Definition, uint32 AttackInstance, AActor* Target, float FirstFlightIn)
 {
 	const int32 Count = FMath::Max(1, Definition.SoulCount);
+	// Uneven gaps and hang times, rolled per cast from the attack's own id, so a replay with the same seed matches.
+	FRandomStream Rolls(static_cast<int32>(AttackInstance * 7919u + 17u));
+	float Next = FMath::Max(0.f, FirstFlightIn);
 	for (int32 i = 0; i < Count; ++i)
 	{
 		FLiveSoul& S = Souls.AddDefaulted_GetRef();
@@ -339,7 +342,13 @@ void UDeliveryComponent::SummonSouls(const UAttackDefinition& Definition, uint32
 		S.Id = UAttackComponent::AllocateInstanceId();
 		S.Index = i;
 		S.Count = Count;
-		S.FlyIn = FMath::Max(0.f, FirstFlightIn) + Definition.SoulInterval * i;
+		S.FlyIn = Next;
+		Next += Definition.SoulIntervalMax > Definition.SoulInterval ? Rolls.FRandRange(Definition.SoulInterval, Definition.SoulIntervalMax)
+			: Definition.SoulInterval;
+		S.HangDistance = Definition.SoulHangDistance;
+		S.HangTime = Definition.SoulHangMax > Definition.SoulHangMin ? Rolls.FRandRange(Definition.SoulHangMin, Definition.SoulHangMax) : Definition.SoulHangMin;
+		S.StrikeSpeed = Definition.SoulStrikeSpeed;
+		S.StrikeTurnRate = Definition.SoulStrikeTurnRate;
 		S.Target = Target;
 		S.Socket = Definition.DeliverySocket;
 		S.OrbitRadius = Definition.SoulOrbitRadius;
@@ -431,6 +440,10 @@ void UDeliveryComponent::ReleaseSoul(FLiveSoul& Soul)
 	Soul.Flight = FSoulFlight::Aimed(Here, Aim, Soul.Speed, Soul.Reach, Arc);
 	Soul.Flight.HomingRate = FMath::DegreesToRadians(FMath::Max(0.f, Soul.HomingRate));
 	Soul.Flight.CommitDistance = Soul.CommitDistance;
+	Soul.Flight.HangDistance = Soul.HangDistance;
+	Soul.Flight.HangTime = Soul.HangTime;
+	Soul.Flight.StrikeSpeed = Soul.StrikeSpeed;
+	Soul.Flight.StrikeTurnRate = FMath::DegreesToRadians(FMath::Max(0.f, Soul.StrikeTurnRate));
 	Soul.bFlying = true;
 	++SoulsReleased;
 	if (UParticleSystemComponent* Look = Soul.Effect.Get())
@@ -476,13 +489,32 @@ void UDeliveryComponent::TickSouls(float DeltaTime, const TArray<UCombatantCompo
 			}
 			continue;
 		}
-		if (const AActor* Target = S.Target.Get(); Target && S.Flight.HomingRate > 0.f && !S.Flight.bCommitted)
+		if (const AActor* Target = S.Target.Get(); Target && (S.Flight.HomingRate > 0.f || S.Flight.HangDistance > 0.f) && !S.Flight.bCommitted)
 		{
 			// It turns toward where you'll be when it gets there. A dodge is never led (your velocity reads zero during
 			// one), so dodging early just moves the point it turns to; once it's close it stops turning.
 			const FVector At = Target->GetActorLocation();
-			const float Flight = FVector::Dist2D(S.Flight.Position, At) / FMath::Max(1.f, S.Speed);
+			const float Flight = FVector::Dist2D(S.Flight.Position, At) / FMath::Max(1.f, S.Flight.Speed);
 			S.Flight.Home(At, InterceptPoint(At, UCombatantComponent::LeadVelocityOf(Target), Flight, S.LeadMax), DeltaTime);
+		}
+		if (UParticleSystemComponent* Look = S.Effect.Get(); Look && S.Flight.Stage == FSoulFlight::EStage::Hang)
+		{
+			// Hanging: it swells, like its tell before it left him...
+			const float Grow = S.HangTime > 0.f ? FMath::Clamp(1.f - S.Flight.HangLeft / S.HangTime, 0.f, 1.f) : 1.f;
+			Look->SetWorldScale3D(FVector(S.EffectScale * FMath::Lerp(1.f, S.TellScale, Grow)));
+		}
+		if (!S.bStruck && S.Flight.Stage == FSoulFlight::EStage::Strike)
+		{
+			// ...and flashes as it strikes: dodge now.
+			S.bStruck = true;
+			if (UParticleSystem* Flash = S.TellEffect.Get())
+			{
+				UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Flash, S.Flight.Position, FRotator::ZeroRotator, FVector(S.EffectScale), true);
+			}
+			if (UParticleSystemComponent* Look = S.Effect.Get())
+			{
+				Look->SetWorldScale3D(FVector(S.EffectScale));
+			}
 		}
 		const FVector From = S.Flight.Position;
 		FVector To = S.Flight.Advance(DeltaTime);

@@ -461,6 +461,12 @@ bool FAttackDataPhaseTwoAttacks::RunTest(const FString& Parameters)
 		{ TEXT("DA_ReapingCross2"), 40.f, false }, { TEXT("DA_SoulSiphon"), 0.f, false }, { TEXT("DA_PursuitDash"), 0.f, false },
 		{ TEXT("DA_PursuitSwing"), 45.f, false }, { TEXT("DA_ExecutionersFinale"), 65.f, true }, { TEXT("DA_SoulMarkPhaseTwo"), 0.f, false },
 		{ TEXT("DA_AerialExecution"), 0.f, false }, { TEXT("DA_SoulEruption"), 0.f, false }, { TEXT("DA_HarvestedSouls"), 0.f, false },
+		{ TEXT("DA_Harvest1"), 30.f, false }, { TEXT("DA_Harvest2"), 30.f, false }, { TEXT("DA_Harvest3"), 35.f, false },
+		{ TEXT("DA_Harvest4"), 35.f, false }, { TEXT("DA_Harvest4Delayed"), 35.f, false }, { TEXT("DA_Harvest5"), 55.f, true },
+		{ TEXT("DA_Harvest1Stop"), 30.f, false }, { TEXT("DA_Harvest2Stop"), 30.f, false }, { TEXT("DA_Harvest3Stop"), 35.f, false },
+		{ TEXT("DA_Harvest4Stop"), 35.f, false }, { TEXT("DA_Harvest4DelayedStop"), 35.f, false },
+		{ TEXT("DA_SoulStepLeft"), 0.f, false }, { TEXT("DA_SoulStepRight"), 0.f, false }, { TEXT("DA_SoulStepBack"), 0.f, false },
+		{ TEXT("DA_ReapingCross1Delayed"), 35.f, false }, { TEXT("DA_ReapingCross2Delayed"), 40.f, false },
 	};
 	for (const FExpect& E : All)
 	{
@@ -524,12 +530,64 @@ bool FAttackDataPhaseTwoAttacks::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataPhaseTwoCombos, "BossTest.Data.PhaseTwoCombos", AttackDataTestFlags)
-bool FAttackDataPhaseTwoCombos::RunTest(const FString& Parameters)
+namespace
 {
-	// Phase two's moves and combos on BP_Sevarog: section 7's set with section 10's weights, the Siphon's cast rules, and
-	// combos whose follow-ups go active at least 0.70 s after the previous hit, chain inside its recovery and can turn
-	// far enough to reach you.
+	// Whether an attack hits anything: a weapon sweep, a delivery, or damage of its own.
+	bool Hits(const UAttackDefinition* A)
+	{
+		return A && (!A->SocketStart.IsNone() || A->Delivery != EAttackDelivery::None || A->Damage > 0.f);
+	}
+
+	// The soonest any version of the action goes active with its first hit, from the action's start; below 0 if it never hits.
+	float SoonestFirstHit(const FBossAction& A)
+	{
+		float Best = -1.f;
+		for (const FBossActionVariant& V : A.Variants)
+		{
+			float T = 0.f;
+			for (const UAttackDefinition* Step : V.Steps)
+			{
+				if (Hits(Step))
+				{
+					Best = Best < 0.f ? T + Step->GetTiming().Windup : FMath::Min(Best, T + Step->GetTiming().Windup);
+					break;
+				}
+				T += Step ? Step->GetTiming().Total() : 0.f;
+			}
+		}
+		return Best;
+	}
+
+	// How far the action turns toward you before its first hit commits, at the least across its versions.
+	float LeastTurn(const FBossAction& A)
+	{
+		float Least = 1e9f;
+		for (const FBossActionVariant& V : A.Variants)
+		{
+			float Before = 0.f;
+			for (const UAttackDefinition* Step : V.Steps)
+			{
+				// A step with no hit before it (the dash) turns him too.
+				const float Turn = Step->TrackingRate * FMath::Max(0.f, Step->GetTiming().Windup - Step->TrackingStopsBeforeActive);
+				if (Hits(Step))
+				{
+					Least = FMath::Min(Least, Before + Turn);
+					break;
+				}
+				Before += Turn;
+			}
+		}
+		return Least;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataPhaseTwoChains, "BossTest.Data.PhaseTwoChains", AttackDataTestFlags)
+bool FAttackDataPhaseTwoChains::RunTest(const FString& Parameters)
+{
+	// Phase two's moves and strings on BP_Sevarog: section 10's weights and the moves' own rules, no fixed combos, and
+	// every link a string can take is fair: its follow-up's first hit comes at least your second dodge + 0.20 s after the
+	// move's hit, the chain point sits inside the move's recovery, the follow-up turns 90 degrees or more before it
+	// commits. The big moves end strings; Soul Step always goes on.
 	const ABossCharacter* Boss = BossDefaults();
 	if (!TestNotNull(TEXT("BP_Sevarog"), Boss))
 	{
@@ -541,8 +599,10 @@ bool FAttackDataPhaseTwoCombos::RunTest(const FString& Parameters)
 		{ TEXT("SoulCleave"), 1.0f, 0.3f, 0.f, 0.f }, { TEXT("ReapingCross"), 1.0f, 0.2f, 0.f, 0.f }, { TEXT("SoulSiphon"), 0.5f, 0.8f, 0.5f, 0.f },
 		{ TEXT("HarvestersPursuit"), 0.f, 0.6f, 1.0f, 1.2f }, { TEXT("ExecutionersFinale"), 0.3f, 0.7f, 0.f, 0.f }, { TEXT("SoulMark"), 0.f, 0.4f, 0.6f, 0.f },
 		{ TEXT("AerialExecution"), 0.5f, 0.8f, 0.4f, 0.f }, { TEXT("SoulEruption"), 0.7f, 0.8f, 0.f, 0.f }, { TEXT("HarvestedSouls"), 0.f, 0.7f, 1.0f, 0.8f },
+		{ TEXT("TheHarvest"), 0.6f, 0.3f, 0.f, 0.f }, { TEXT("SoulStep"), 0.5f, 0.5f, 0.f, 0.f },
 	};
-	TestEqual(TEXT("nine phase-two moves"), Boss->PhaseTwoActions.Num(), 9);
+	TestEqual(TEXT("eleven phase-two moves"), Boss->PhaseTwoActions.Num(), 11);
+	TestEqual(TEXT("no fixed combos in phase two: strings are decided as they go"), Boss->PhaseTwoCombos.Num(), 0);
 	for (const FWeights& W : Table)
 	{
 		const FBossAction* A = Find(W.Name);
@@ -565,71 +625,77 @@ bool FAttackDataPhaseTwoCombos::RunTest(const FString& Parameters)
 	const FBossAction* Souls = Find(TEXT("HarvestedSouls"));
 	TestTrue(TEXT("Harvested Souls: 4.5-16 m"), Souls && Souls->MinRange == 450.f && Souls->MaxRange == 1600.f);
 
-	struct FExpect { const TCHAR* Name; const TCHAR* Opener; const TCHAR* FollowUp; };
-	const FExpect Expected[] = {
-		{ TEXT("A"), TEXT("SoulCleave"), TEXT("ReapingCross") },
-		{ TEXT("B"), TEXT("ReapingCross"), TEXT("SoulCleave") },
-		{ TEXT("D"), TEXT("HarvestersPursuit"), TEXT("ReapingCross") },
-		{ TEXT("F"), TEXT("SoulCleave"), TEXT("SoulSiphon") },
-		{ TEXT("C"), TEXT("AerialExecution"), TEXT("SoulEruption") },
-		{ TEXT("E"), TEXT("HarvestedSouls"), TEXT("HarvestersPursuit") },
-	};
-	TestEqual(TEXT("six phase-two combos"), Boss->PhaseTwoCombos.Num(), 6);
-	for (const FExpect& E : Expected)
+	// The mix-ups: some Cleaves and Crosses are held late, with no tell.
+	const FBossAction* Cleave = Find(TEXT("SoulCleave"));
+	const FBossAction* Cross = Find(TEXT("ReapingCross"));
+	TestTrue(TEXT("Soul Cleave: 30% held late"), Cleave && Cleave->Variants.Num() == 2 && FMath::IsNearlyEqual(Cleave->Variants[1].Chance, 0.3f, 0.001f));
+	TestTrue(TEXT("Reaping Cross: a quarter with a late first hit, a quarter with a late second"), Cross && Cross->Variants.Num() == 3);
+	for (const FBossAction& A : Boss->PhaseTwoActions)
 	{
-		const FBossCombo* C = Boss->PhaseTwoCombos.FindByPredicate([&E](const FBossCombo& X) { return X.Name == FName(E.Name); });
-		if (!TestNotNull(FString::Printf(TEXT("combo %s"), E.Name), C) || !TestEqual(FString::Printf(TEXT("%s: its opener"), E.Name), C->Opener, FName(E.Opener))
-			|| !TestEqual(FString::Printf(TEXT("%s: one follow-up"), E.Name), C->FollowUps.Num(), 1))
+		for (const FBossActionVariant& V : A.Variants)
 		{
-			continue;
+			for (const UAttackDefinition* Step : V.Steps)
+			{
+				if (Step && Step->GetName().Contains(TEXT("Delayed")))
+				{
+					TestEqual(FString::Printf(TEXT("%s: no tell, you read the held pose"), *Step->GetName()), Step->Cues.Num(), 0);
+				}
+			}
 		}
-		const FBossComboLink& Link = C->FollowUps[0];
-		const FBossAction* Prev = Find(C->Opener);
-		const FBossAction* Next = Find(Link.Action);
-		if (!TestTrue(FString::Printf(TEXT("%s: %s follows"), E.Name, E.FollowUp), Prev && Next && Link.Action == FName(E.FollowUp)))
-		{
-			continue;
-		}
-		const FAttackTiming Opener = Prev->Variants[0].Steps.Last()->GetTiming();
-		TestTrue(FString::Printf(TEXT("%s: chain point %.2f inside the %.2f s recovery"), E.Name, Link.ChainIntoRecovery, Opener.Recovery),
-			Link.ChainIntoRecovery >= 0.f && Link.ChainIntoRecovery < Opener.Recovery);
-		const UAttackDefinition* Own = Link.Attack;
-		const UAttackDefinition* First = Own ? Own : Next->Variants[0].Steps[0].Get();
-		const float Gap = Opener.Active + Link.ChainIntoRecovery + First->GetTiming().Windup;
-		TestTrue(FString::Printf(TEXT("%s: the follow-up goes active %.2f s after the opener (at least your second dodge + 0.20)"), E.Name, Gap), Gap >= MinHitGap() - 0.001f);
-		const float Turn = First->TrackingRate * FMath::Max(0.f, First->GetTiming().Windup - First->TrackingStopsBeforeActive);
-		TestTrue(FString::Printf(TEXT("%s: the follow-up tracks %.0f deg before its cutoff (at least 90)"), E.Name, Turn), Turn >= 90.f);
 	}
-	for (const FBossCombo& C : Boss->PhaseTwoCombos)
-	{
-		TestEqual(FString::Printf(TEXT("%s counts as two big attacks, so it ends in his breather"), *C.Name.ToString()), C.Majors, 2);
-	}
-	const FBossCombo* B = Boss->PhaseTwoCombos.FindByPredicate([](const FBossCombo& X) { return X.Name == FName(TEXT("B")); });
-	TestTrue(TEXT("B: its own delayed Soul Cleave, a 1.00 s windup with embers"), B && B->FollowUps.Num() == 1 && B->FollowUps[0].Attack
-		&& FMath::IsNearlyEqual(B->FollowUps[0].Attack->GetTiming().Windup, 1.0f, 0.001f) && B->FollowUps[0].Attack->Cues.Num() > 0);
 
-	// Combo E: the Pursuit only starts once the last soul has flown, and its swing lands at least 0.70 s after that soul could
-	// reach you from the Pursuit's farthest range (the last soul curves in, so it's the slowest).
-	const FBossCombo* E = Boss->PhaseTwoCombos.FindByPredicate([](const FBossCombo& X) { return X.Name == FName(TEXT("E")); });
-	const UAttackDefinition* SoulsAttack = Souls && Souls->Variants.Num() > 0 ? Souls->Variants[0].Steps[0].Get() : nullptr;
-	if (TestTrue(TEXT("E, its souls and the Pursuit exist"), E && E->FollowUps.Num() == 1 && SoulsAttack && Pursuit && Pursuit->Variants.Num() > 0))
+	// The strings.
+	const TCHAR* Enders[] = { TEXT("ExecutionersFinale"), TEXT("SoulEruption"), TEXT("HarvestedSouls"), TEXT("SoulSiphon"), TEXT("TheHarvest") };
+	for (const TCHAR* Name : Enders)
 	{
-		const FAttackTiming T = SoulsAttack->GetTiming();
-		const float PursuitStart = T.Windup + T.Active + E->FollowUps[0].ChainIntoRecovery;
-		const float LastSoul = SoulsAttack->SoulReleaseTime(SoulsAttack->SoulCount - 1);
-		TestTrue(FString::Printf(TEXT("E: the Pursuit starts at %.2f, after the last soul flies at %.2f"), PursuitStart, LastSoul), PursuitStart > LastSoul);
-		const float Far = Pursuit->MaxRange + 150.f; // his radius and yours, about
-		const float Flight = FSoulFlight::Aimed(FVector(0.f, 0.f, 400.f), FVector(Far, 0.f, 100.f), SoulsAttack->DeliverySpeed, SoulsAttack->DeliveryReach,
-			SoulsAttack->SoulArcDegrees).ArriveAfter;
-		float SwingActive = PursuitStart;
-		const TArray<TObjectPtr<UAttackDefinition>>& Steps = Pursuit->Variants[0].Steps;
-		for (int32 i = 0; i < Steps.Num(); ++i)
-		{
-			SwingActive += i + 1 < Steps.Num() ? Steps[i]->GetTiming().Total() : Steps[i]->GetTiming().Windup;
-		}
-		TestTrue(FString::Printf(TEXT("E: the swing lands %.2f s after the last soul arrives from %.1f m (at least your second dodge + 0.20)"), SwingActive - (LastSoul + Flight), Far / 100.f),
-			SwingActive - (LastSoul + Flight) >= MinHitGap() - 0.001f);
+		const FBossAction* A = Find(Name);
+		TestTrue(FString::Printf(TEXT("%s ends a string: it's an opening"), Name), A && A->Chains.Num() == 0);
 	}
+	const float Gap = MinHitGap();
+	int32 Links = 0;
+	for (const FBossAction& From : Boss->PhaseTwoActions)
+	{
+		if (From.Chains.Num() == 0)
+		{
+			continue;
+		}
+		const FString Name = From.Name.ToString();
+		for (const FBossActionVariant& V : From.Variants)
+		{
+			const FAttackTiming Last = V.Steps.Last()->GetTiming();
+			TestTrue(FString::Printf(TEXT("%s (%s): its chain point %.2f is inside the %.2f s recovery"), *Name, *V.Steps.Last()->GetName(), From.ChainAt, Last.Recovery),
+				From.ChainAt >= 0.f && From.ChainAt < Last.Recovery);
+		}
+		for (const FBossChainLink& L : From.Chains)
+		{
+			const FBossAction* To = Find(L.Action);
+			if (!TestNotNull(FString::Printf(TEXT("%s goes on into %s, one of his moves"), *Name, *L.Action.ToString()), To))
+			{
+				continue;
+			}
+			++Links;
+			TestTrue(FString::Printf(TEXT("%s into %s: never the same move twice"), *Name, *L.Action.ToString()), To != &From && L.Weight > 0.f);
+			const float FirstHit = SoonestFirstHit(*To);
+			if (From.bIsStep || FirstHit < 0.f)
+			{
+				continue; // no hit before or after: no spacing to keep
+			}
+			// From this move's hit (each version's last step) to the follow-up's first hit.
+			for (const FBossActionVariant& V : From.Variants)
+			{
+				const UAttackDefinition* LastStep = V.Steps.Last();
+				const float Between = LastStep->GetTiming().Active + From.ChainAt + FirstHit;
+				TestTrue(FString::Printf(TEXT("%s (%s) into %s: hits %.2f s apart (at least your second dodge + 0.20)"), *Name, *LastStep->GetName(),
+					*L.Action.ToString(), Between), Between >= Gap - 0.001f);
+			}
+			const float Turn = LeastTurn(*To);
+			TestTrue(FString::Printf(TEXT("%s into %s: it turns %.0f deg before it commits (at least 90)"), *Name, *L.Action.ToString(), Turn), Turn >= 90.f);
+		}
+	}
+	TestTrue(FString::Printf(TEXT("%d links in all"), Links), Links >= 20);
+	const FBossAction* Step = Find(TEXT("SoulStep"));
+	TestTrue(TEXT("Soul Step goes on at once, into a swing or the Harvest"), Step && Step->bIsStep && Step->ChainAt == 0.f && Step->Chains.Num() >= 2
+		&& Step->Chains.ContainsByPredicate([](const FBossChainLink& L) { return L.Action == FName(TEXT("TheHarvest")); }));
 	return true;
 }
 
@@ -648,13 +714,15 @@ bool FAttackDataSoulMoves::RunTest(const FString& Parameters)
 		&& Leap->DeliverySocket.IsNone() && Leap->SocketStart.IsNone()))
 	{
 		const FAttackTiming T = Leap->GetTiming();
-		const float StopsTurning = T.Windup - Leap->TrackingStopsBeforeActive;
 		TestTrue(TEXT("the leap: rises 2.5 m and is back on the floor as the hit window opens"),
 			Leap->RiseHeight == 250.f && RiseOffsetAt(T.Windup, T.Windup, Leap->RiseHeight, Leap->RiseUntil, Leap->DropTime) == 0.f);
-		TestTrue(FString::Printf(TEXT("the leap: turns toward you only on the way up (stops at %.2f, the top at %.2f)"), StopsTurning, Leap->RiseUntil),
-			StopsTurning <= Leap->RiseUntil + 0.001f);
-		TestTrue(TEXT("the leap: the dive starts after he commits and lands as the hit window opens"),
-			T.Windup - Leap->LungeStartsBeforeActive >= StopsTurning - 0.001f && Leap->LungeEndsIntoActive == 0.f);
+		const UClass* YouClass = LoadClass<APlayerCharacter>(nullptr, TEXT("/Game/BossTest/BP_FengMao.BP_FengMao_C"));
+		const APlayerCharacter* You = YouClass ? YouClass->GetDefaultObject<APlayerCharacter>() : nullptr;
+		const float Run = You ? You->RunSpeed : 480.f;
+		TestTrue(FString::Printf(TEXT("the leap: turns toward you until %.2f s before it lands, its dive following you at %.1f m/s (faster than your %.1f m/s run)"),
+			Leap->TrackingStopsBeforeActive, Leap->LungeFollowSpeed / 100.f, Run / 100.f),
+			Leap->TrackingStopsBeforeActive <= 0.20f && Leap->LungeFollowSpeed > Run && Leap->bEaseLunge);
+		TestTrue(TEXT("the leap: the dive lands as the hit window opens"), Leap->LungeEndsIntoActive == 0.f);
 		TestTrue(TEXT("the leap: the dive covers its range"), Leap->LungeCap >= Leap->Range - Leap->LungeStopDistance);
 	}
 	const UAttackDefinition* Eruption = Load(TEXT("DA_SoulEruption"));
@@ -669,21 +737,168 @@ bool FAttackDataSoulMoves::RunTest(const FString& Parameters)
 			&& Eruption->Cues[0].ClipFrom <= Eruption->ClipStartAt + 0.001f && Eruption->Cues[0].ClipTo >= Eruption->ClipActiveStart - 0.001f);
 	}
 	const UAttackDefinition* Souls = Load(TEXT("DA_HarvestedSouls"));
-	if (TestTrue(TEXT("Harvested Souls: three souls of 25 at 14 m/s from his head, no sweep"), Souls && Souls->Delivery == EAttackDelivery::Souls
-		&& Souls->SoulCount == 3 && Souls->DeliveryDamage == 25.f && Souls->DeliverySpeed == 1400.f && Souls->DeliverySocket == FName(TEXT("head"))
+	if (TestTrue(TEXT("Harvested Souls: three souls of 25 from his head, no sweep"), Souls && Souls->Delivery == EAttackDelivery::Souls
+		&& Souls->SoulCount == 3 && Souls->DeliveryDamage == 25.f && Souls->DeliverySocket == FName(TEXT("head"))
 		&& Souls->SocketStart.IsNone()))
 	{
 		const FAttackTiming T = Souls->GetTiming();
 		TestTrue(FString::Printf(TEXT("Harvested Souls: they fly %.2f s apart (at least your second dodge + 0.20), each brightening %.2f s first"), Souls->SoulInterval, Souls->SoulTell),
 			Souls->SoulInterval >= MinHitGap() - 0.001f && Souls->SoulTell > 0.f && Souls->SoulTell < Souls->SoulInterval);
-		TestTrue(TEXT("Harvested Souls: they fly at 0.85, 1.60 and 2.35 s"), FMath::IsNearlyEqual(Souls->SoulReleaseTime(0), 0.85f, 0.001f)
-			&& FMath::IsNearlyEqual(Souls->SoulReleaseTime(2), 2.35f, 0.001f));
+		TestTrue(TEXT("Harvested Souls: the first flies at 0.85 s, the others 0.70-1.05 s apart (rolled per cast)"),
+			FMath::IsNearlyEqual(Souls->SoulReleaseTime(0), 0.85f, 0.001f) && Souls->SoulInterval == 0.70f && Souls->SoulIntervalMax == 1.05f);
 		TestTrue(TEXT("Harvested Souls: they appear during the windup"), Souls->DeliveryClipAt >= Souls->ClipStartAt && Souls->DeliveryClipAt < Souls->ClipActiveStart);
-		TestTrue(FString::Printf(TEXT("Harvested Souls: the last flies before he can move again (%.2f of %.2f s)"), Souls->SoulReleaseTime(Souls->SoulCount - 1), T.Total()),
-			Souls->SoulReleaseTime(Souls->SoulCount - 1) < T.Total());
+		TestTrue(FString::Printf(TEXT("Harvested Souls: the last flies before he can move again, at the latest (%.2f of %.2f s)"),
+			Souls->SoulLatestReleaseTime(Souls->SoulCount - 1), T.Total()), Souls->SoulLatestReleaseTime(Souls->SoulCount - 1) < T.Total());
 		TestTrue(TEXT("Harvested Souls: the second leads, the third curves in"), Souls->DeliveryLeadMax > 0.f && Souls->SoulArcDegrees > 0.f);
-		TestTrue(TEXT("Harvested Souls: they home at 300 deg/s until 2.5 m from you, reaching 28 m"), Souls->SoulHomingRate == 300.f
-			&& Souls->SoulCommitDistance == 250.f && Souls->DeliveryReach == 2800.f);
+		TestTrue(TEXT("Harvested Souls: they cruise at 10 m/s homing at 300 deg/s, hang 0.15-0.45 s at 4.5 m, strike at 17 m/s, reach 28 m"),
+			Souls->DeliverySpeed == 1000.f && Souls->SoulHomingRate == 300.f && Souls->SoulHangDistance == 450.f && Souls->SoulHangMin == 0.15f
+			&& Souls->SoulHangMax == 0.45f && Souls->SoulStrikeSpeed == 1700.f && Souls->DeliveryReach == 2800.f);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataHarvest, "BossTest.Data.Harvest", AttackDataTestFlags)
+bool FAttackDataHarvest::RunTest(const FString& Parameters)
+{
+	// The Harvest as built (Step 9c): five versions rolled at commit with the gap study's chances, five mirrored swings
+	// whose hits go active 0.75 s apart (1.05 s for the late hit 4) and never closer than your second dodge + 0.20, a
+	// stop version for every hit a later one follows (so a broken guard stops him), five dodges inside your stamina, every
+	// hit pressing in, the hammer lit through the string, and a breather after it.
+	const ABossCharacter* Boss = BossDefaults();
+	const FBossAction* Harvest = Boss ? Boss->PhaseTwoActions.FindByPredicate([](const FBossAction& A) { return A.Name == FName(TEXT("TheHarvest")); }) : nullptr;
+	if (!TestNotNull(TEXT("the Harvest on BP_Sevarog's phase-two moves"), Harvest))
+	{
+		return false;
+	}
+	const USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/ParagonSevarog/Characters/Heroes/Sevarog/Meshes/Sevarog.Sevarog"));
+	TestEqual(TEXT("five versions"), Harvest->Variants.Num(), 5);
+	TestTrue(TEXT("0-3.8 m, front and sides, 25 s cooldown, answers dodging"), Harvest->MaxRange == 380.f && Harvest->MinRange == 0.f
+		&& Harvest->Angle == EBossActionAngle::FrontAndSides && Harvest->Cooldown == 25.f && Harvest->Counters.bDodging);
+	TestEqual(TEXT("it counts as two big attacks, so his breather follows"), Harvest->Majors, 2);
+	TestTrue(TEXT("the hammer stays lit through it"), Harvest->LastingEffect != nullptr && Harvest->LastingEffectSocket == FName(TEXT("Weapon_01"))
+		&& Mesh && Mesh->FindSocket(Harvest->LastingEffectSocket));
+
+	float Total = 0.f, StopAt3 = 0.f, ToHit4 = 0.f, Late = 0.f, Fifth = 0.f;
+	const float Gap = MinHitGap();
+	const UClass* PlayerClass = LoadClass<APlayerCharacter>(nullptr, TEXT("/Game/BossTest/BP_FengMao.BP_FengMao_C"));
+	const APlayerCharacter* You = PlayerClass ? PlayerClass->GetDefaultObject<APlayerCharacter>() : nullptr;
+	const FPlayerTuning Rules = You ? You->Rules : FPlayerTuning();
+	for (int32 v = 0; v < Harvest->Variants.Num(); ++v)
+	{
+		const FBossActionVariant& V = Harvest->Variants[v];
+		const TArray<TObjectPtr<UAttackDefinition>>& Steps = V.Steps;
+		const int32 N = Steps.Num();
+		TestTrue(FString::Printf(TEXT("version %d ends alone (no combo after the Harvest)"), v), V.bEndsAlone);
+		Total += V.Chance;
+		if (N == 3)
+		{
+			StopAt3 += V.Chance;
+		}
+		else if (N >= 4)
+		{
+			ToHit4 += V.Chance;
+			Late += Steps[3] && Steps[3]->GetName().Contains(TEXT("Delayed")) ? V.Chance : 0.f;
+			Fifth += N == 5 ? V.Chance : 0.f;
+		}
+		TestTrue(FString::Printf(TEXT("version %d: three to five hits"), v), N >= 3 && N <= 5);
+		TestTrue(FString::Printf(TEXT("version %d: five dodges or fewer fit in your stamina (%d x %.0f of %.0f)"), v, N, Rules.DodgeCost, Rules.StaminaMax),
+			N * Rules.DodgeCost <= Rules.StaminaMax);
+		for (int32 i = 0; i < N; ++i)
+		{
+			const UAttackDefinition* A = Steps[i];
+			if (!TestNotNull(FString::Printf(TEXT("version %d, hit %d"), v, i + 1), A) || !TestNotNull(TEXT("its clip"), A->Clip.Get()))
+			{
+				continue;
+			}
+			const FString Clip = A->Clip->GetPathName();
+			TestTrue(FString::Printf(TEXT("%s: a mirrored clip on his skeleton (%s)"), *A->GetName(), *Clip), Clip.Contains(TEXT("/Retargeted/Sevarog/"))
+				&& Clip.Contains(TEXT("_Mirrored")) && Mesh && A->Clip->GetSkeleton() == Mesh->GetSkeleton());
+			TestTrue(FString::Printf(TEXT("%s: presses in, leading a runner"), *A->GetName()), A->bPressesIn && A->LungeAim == ELungeAim::Intercept);
+			if (i + 1 < N)
+			{
+				const UAttackDefinition* Next = Steps[i + 1];
+				const FAttackTiming T = A->GetTiming();
+				const float Apart = T.Active + T.Recovery + Next->GetTiming().Windup;
+				const float Want = Next->GetName().Contains(TEXT("Delayed")) ? 1.05f : 0.75f;
+				TestEqual(FString::Printf(TEXT("%s to %s: actives %.2f s apart"), *A->GetName(), *Next->GetName(), Apart), Apart, Want, 0.005f);
+				TestTrue(FString::Printf(TEXT("%s to %s: at least your second dodge + 0.20 (%.2f)"), *A->GetName(), *Next->GetName(), Gap), Apart >= Gap - 0.001f);
+				TestEqual(FString::Printf(TEXT("%s: no recovery of its own, the next hit follows"), *A->GetName()), T.Recovery, 0.f, 0.001f);
+				// The stop version: same clip, windup and hit window (what SwapRecovery needs), with a recovery.
+				const UAttackDefinition* Stop = A->StopVersion;
+				if (TestNotNull(FString::Printf(TEXT("%s has a stop version, for a broken guard"), *A->GetName()), Stop))
+				{
+					const FAttackTiming S = Stop->GetTiming();
+					TestTrue(FString::Printf(TEXT("%s: %s can swap in (same clip, windup and hit window) and recovers"), *A->GetName(), *Stop->GetName()),
+						Stop->Clip == A->Clip && FMath::IsNearlyEqual(S.Windup, T.Windup, 0.001f) && FMath::IsNearlyEqual(S.Active, T.Active, 0.001f) && S.Recovery >= 1.0f);
+				}
+			}
+			else
+			{
+				TestTrue(FString::Printf(TEXT("%s ends the string with a long recovery (%.2f s)"), *A->GetName(), A->GetTiming().Recovery), A->GetTiming().Recovery >= 1.2f - 0.001f);
+			}
+		}
+		if (N == 5)
+		{
+			TestTrue(TEXT("hit 5 is the overhead: 55, knocking you down"), Steps[4] && Steps[4]->bKnockdown && Steps[4]->Damage == 55.f);
+		}
+	}
+	if (Total > 0.f)
+	{
+		TestEqual(TEXT("he stops after hit 3 30% of the time"), StopAt3 / Total, 0.30f, 0.001f);
+		TestEqual(TEXT("he waits before hit 4 (embers) 25% of the time"), Late / Total, 0.25f, 0.001f);
+		TestEqual(TEXT("he goes on at the beat 45% of the time"), (ToHit4 - Late) / Total, 0.45f, 0.001f);
+		TestEqual(TEXT("after hit 4, a fifth half the time"), ToHit4 > 0.f ? Fifth / ToHit4 : 0.f, 0.5f, 0.001f);
+	}
+	const UAttackDefinition* First = Harvest->Variants.Num() > 0 && Harvest->Variants[0].Steps.Num() > 0 ? Harvest->Variants[0].Steps[0].Get() : nullptr;
+	TestTrue(TEXT("hit 1 starts with a flash on the hammer and a longer windup than his other openers"), First && First->Cues.Num() > 0
+		&& First->Cues[0].Socket == FName(TEXT("Weapon_01")) && First->GetTiming().Windup >= 0.8f - 0.001f);
+	const UAttackDefinition* LateHit = LoadObject<UAttackDefinition>(nullptr, TEXT("/Game/BossTest/Attacks/Boss/DA_Harvest4Delayed.DA_Harvest4Delayed"));
+	TestTrue(TEXT("the late hit 4 has no tell: you read the held pose"), LateHit && LateHit->Cues.Num() == 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataSoulStep, "BossTest.Data.SoulStep", AttackDataTestFlags)
+bool FAttackDataSoulStep::RunTest(const FString& Parameters)
+{
+	// Soul Step as built: a step action whose versions are left, right and back, each a 0.35 s burst with no hit, held in
+	// its lean, that goes to the spot he picks (far enough for his step), leaves afterimages and keeps turning to face you
+	// through the burst.
+	const ABossCharacter* Boss = BossDefaults();
+	const FBossAction* Step = Boss ? Boss->PhaseTwoActions.FindByPredicate([](const FBossAction& A) { return A.Name == FName(TEXT("SoulStep")); }) : nullptr;
+	if (!TestNotNull(TEXT("Soul Step on BP_Sevarog's phase-two moves"), Step))
+	{
+		return false;
+	}
+	TestTrue(TEXT("a step: it only opens combos"), Step->bIsStep);
+	TestTrue(TEXT("0-3.8 m, front and sides, 8 s cooldown, answers circling"), Step->MaxRange == 380.f && Step->Angle == EBossActionAngle::FrontAndSides
+		&& Step->Cooldown == 8.f && Step->Counters.bCircling);
+	TestTrue(TEXT("the afterimage material is set"), Boss->AfterimageMaterial != nullptr);
+	const TCHAR* Names[] = { TEXT("DA_SoulStepLeft"), TEXT("DA_SoulStepRight"), TEXT("DA_SoulStepBack") };
+	if (!TestEqual(TEXT("three versions: left, right, back"), Step->Variants.Num(), 3))
+	{
+		return false;
+	}
+	const USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/ParagonSevarog/Characters/Heroes/Sevarog/Meshes/Sevarog.Sevarog"));
+	for (int32 i = 0; i < 3; ++i)
+	{
+		const UAttackDefinition* A = Step->Variants[i].Steps.Num() == 1 ? Step->Variants[i].Steps[0].Get() : nullptr;
+		if (!TestTrue(FString::Printf(TEXT("version %d is %s"), i, Names[i]), A && A->GetName() == Names[i] && A->Clip))
+		{
+			continue;
+		}
+		const FAttackTiming T = A->GetTiming();
+		const FLungeWindow Burst = LungeWindow(T, A->LungeStartsBeforeActive, A->LungeEndsIntoActive);
+		TestEqual(FString::Printf(TEXT("%s: a 0.35 s burst"), Names[i]), Burst.Duration, 0.35f, 0.001f);
+		TestTrue(FString::Printf(TEXT("%s: held in its lean while it bursts"), Names[i]), T.Hold >= Burst.Duration - 0.001f);
+		TestTrue(FString::Printf(TEXT("%s: no hit, no weapon"), Names[i]), A->Damage == 0.f && A->SocketStart.IsNone() && A->Delivery == EAttackDelivery::None);
+		TestTrue(FString::Printf(TEXT("%s: goes to his spot, as far as his step"), Names[i]), A->LungeAim == ELungeAim::Point && A->LungeCap >= Boss->StepDistance);
+		TestTrue(FString::Printf(TEXT("%s: afterimages"), Names[i]), A->bAfterimages);
+		TestTrue(FString::Printf(TEXT("%s: turns to face you through the whole burst"), Names[i]), A->TrackingRate > 0.f
+			&& T.Windup - A->TrackingStopsBeforeActive >= Burst.Start + Burst.Duration - 0.001f);
+		TestTrue(FString::Printf(TEXT("%s: on his skeleton, markers inside the clip"), Names[i]), Mesh && A->Clip->GetSkeleton() == Mesh->GetSkeleton()
+			&& A->ClipEnd <= A->Clip->GetPlayLength() + 0.01f);
+		const TArray<FString> Messages = ValidateTiming(T);
+		TestEqual(FString::Printf(TEXT("%s: timing valid (%s)"), Names[i], *FString::Join(Messages, TEXT(" "))), Messages.Num(), 0);
 	}
 	return true;
 }
@@ -696,7 +911,9 @@ bool FAttackDataBossHitStops::RunTest(const FString& Parameters)
 	const TCHAR* Names[] = {
 		TEXT("DA_ExecutionersSwing"), TEXT("DA_DelayedExecution"), TEXT("DA_ReverseSweep"), TEXT("DA_CrushingOverhead"), TEXT("DA_DoubleExecution1"),
 		TEXT("DA_DoubleExecution2Fast"), TEXT("DA_PunishmentSweep"), TEXT("DA_JudgmentSlam"), TEXT("DA_AdvanceSwing"), TEXT("DA_SoulCleave"),
-		TEXT("DA_ReapingCross1"), TEXT("DA_ReapingCross2"), TEXT("DA_PursuitSwing"), TEXT("DA_ExecutionersFinale"),
+		TEXT("DA_ReapingCross1"), TEXT("DA_ReapingCross2"), TEXT("DA_PursuitSwing"), TEXT("DA_ExecutionersFinale"), TEXT("DA_Harvest1"),
+		TEXT("DA_Harvest2"), TEXT("DA_Harvest3"), TEXT("DA_Harvest4"), TEXT("DA_Harvest4Delayed"), TEXT("DA_Harvest5"),
+		TEXT("DA_ReapingCross1Delayed"), TEXT("DA_ReapingCross2Delayed"), TEXT("DA_SoulCleaveDelayed"),
 	};
 	for (const TCHAR* Name : Names)
 	{
@@ -738,9 +955,10 @@ bool FAttackDataStaggerWindows::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataPhaseTwoPunishLadder, "BossTest.Data.PhaseTwoPunishLadder", AttackDataTestFlags)
 bool FAttackDataPhaseTwoPunishLadder::RunTest(const FString& Parameters)
 {
-	// Phase two's punish ladder: after a clean dodge (t = 0 at his last hit's active start), each opening's listed answer
-	// frees you a little before his fastest next attack can land: his hit window and recovery, the shortest pause (a hit
-	// ends his breather, so it never counts), then the windup of phase two's fastest opener.
+	// Phase two's punish ladder: when a string ends, after a clean dodge of its last hit (t = 0 at that hit's active start),
+	// the listed answer frees you a little before his fastest next attack can land: his hit window and recovery, the
+	// shortest pause (a hit ends his breather, so it never counts), then the windup of phase two's fastest opener. Ordinary
+	// moves leave room for a dodge light; the big ones that end strings pay more.
 	const ABossCharacter* Boss = BossDefaults();
 	if (!TestNotNull(TEXT("BP_Sevarog"), Boss))
 	{
@@ -778,17 +996,21 @@ bool FAttackDataPhaseTwoPunishLadder::RunTest(const FString& Parameters)
 		const FBossAction* A = Find(Name);
 		return A && A->Variants.Num() > 0 ? A->Variants[0].Steps.Last().Get() : nullptr;
 	};
-	const FBossCombo* ComboB = Boss->PhaseTwoCombos.FindByPredicate([](const FBossCombo& X) { return X.Name == FName(TEXT("B")); });
-	const UAttackDefinition* DelayedCleave = ComboB && ComboB->FollowUps.Num() > 0 ? ComboB->FollowUps[0].Attack.Get() : nullptr;
+	auto Attack = [](const TCHAR* Name) { return LoadObject<UAttackDefinition>(nullptr, *FString::Printf(TEXT("/Game/BossTest/Attacks/Boss/%s.%s"), Name, Name)); };
 	const FRung Ladder[] = {
-		{ TEXT("Soul Cleave alone"), LastOf(TEXT("SoulCleave")), TEXT("a dodge light"), DodgeLight },
-		{ TEXT("Harvester's Pursuit"), LastOf(TEXT("HarvestersPursuit")), TEXT("a dodge light"), DodgeLight },
-		{ TEXT("Reaping Cross (alone, or ending A or D)"), LastOf(TEXT("ReapingCross")), TEXT("a dodge light and its finisher"), DodgeLightFinisher },
-		{ TEXT("Combo B's delayed Cleave"), DelayedCleave, TEXT("a dodge light and its finisher"), DodgeLightFinisher },
-		{ TEXT("Soul Siphon (alone, or ending F)"), LastOf(TEXT("SoulSiphon")), TEXT("a dodge light and its finisher"), DodgeLightFinisher },
-		{ TEXT("Executioner's Finale"), LastOf(TEXT("ExecutionersFinale")), TEXT("dodge light, charged heavy, Light 1"), ChargedLine },
+		{ TEXT("a string ending on Soul Cleave"), LastOf(TEXT("SoulCleave")), TEXT("a dodge light"), DodgeLight },
+		{ TEXT("a string ending on the delayed Cleave"), Attack(TEXT("DA_SoulCleaveDelayed")), TEXT("a dodge light"), DodgeLight },
+		{ TEXT("a string ending on Reaping Cross"), LastOf(TEXT("ReapingCross")), TEXT("a dodge light"), DodgeLight },
+		{ TEXT("a string ending on its late second hit"), Attack(TEXT("DA_ReapingCross2Delayed")), TEXT("a dodge light"), DodgeLight },
+		{ TEXT("a string ending on Harvester's Pursuit"), LastOf(TEXT("HarvestersPursuit")), TEXT("a dodge light"), DodgeLight },
 		{ TEXT("Aerial Execution's landing"), LastOf(TEXT("AerialExecution")), TEXT("a dodge light and its finisher"), DodgeLightFinisher },
-		{ TEXT("Soul Eruption (alone, or ending C)"), LastOf(TEXT("SoulEruption")), TEXT("dodge light, charged heavy, Light 1"), ChargedLine },
+		{ TEXT("Soul Siphon"), LastOf(TEXT("SoulSiphon")), TEXT("a dodge light and its finisher"), DodgeLightFinisher },
+		{ TEXT("the Harvest stopping after hit 3"), Attack(TEXT("DA_Harvest3Stop")), TEXT("a dodge light and its finisher"), DodgeLightFinisher },
+		{ TEXT("the Harvest stopping after hit 4"), Attack(TEXT("DA_Harvest4Stop")), TEXT("a dodge light and its finisher"), DodgeLightFinisher },
+		{ TEXT("the Harvest stopping after a late hit 4"), Attack(TEXT("DA_Harvest4DelayedStop")), TEXT("a dodge light and its finisher"), DodgeLightFinisher },
+		{ TEXT("the Harvest's fifth hit"), Attack(TEXT("DA_Harvest5")), TEXT("a dodge light and its finisher"), DodgeLightFinisher },
+		{ TEXT("Executioner's Finale"), LastOf(TEXT("ExecutionersFinale")), TEXT("dodge light, charged heavy, Light 1"), ChargedLine },
+		{ TEXT("Soul Eruption"), LastOf(TEXT("SoulEruption")), TEXT("dodge light, charged heavy, Light 1"), ChargedLine },
 	};
 	for (const FRung& R : Ladder)
 	{

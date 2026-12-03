@@ -991,6 +991,15 @@ namespace
 		return FVector::Dist2D(A->GetActorLocation(), B->GetActorLocation()) - A->GetCapsuleComponent()->GetScaledCapsuleRadius() - B->GetCapsuleComponent()->GetScaledCapsuleRadius();
 	}
 
+	// Puts him back in the arena's middle facing +X, so a forced move never starts against the wall.
+	void CentreSmokeBoss(ABossCharacter* Boss, const FVector& Offset = FVector::ZeroVector)
+	{
+		const FVector Centre = Boss->GetArenaCentre();
+		Boss->SetActorLocation(FVector(Centre.X + Offset.X, Centre.Y + Offset.Y, Boss->GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+		Boss->SetActorRotation(FRotator::ZeroRotator);
+		Boss->GetCharacterMovement()->StopMovementImmediately();
+	}
+
 	// Past the intro with his AI off, so only forced actions run.
 	bool SmokeBossReady(ABossCharacter* Boss)
 	{
@@ -2734,14 +2743,16 @@ bool FHabitsAreRead::Update()
 			Next(1);
 		}
 		break;
-	case 1: // at Medium, wait for a movement, then heal
-		if (Now >= W.NextPress && S != EBossState::Attack)
+	case 1: // at Medium, in the arena's middle, wait for a movement to start, then heal
+		if (Now >= W.NextPress && S != EBossState::Attack && S != EBossState::Approach && S != EBossState::Circle && S != EBossState::Reposition)
 		{
+			CentreSmokeBoss(Boss); // so his movement doesn't end against the wall before he's seen the heal
 			PlaceSmokePlayer(Player, Boss, 450.f, 0.f);
 			W.NextPress = Now + 3.0;
 		}
+		// Early in the movement, so it's still going when he sees the heal a quarter second later.
 		if (Player->GetActions().GetState() == EPlayerState::Free && Player->GetActions().GetHealCharges() > 0
-			&& (S == EBossState::Approach || S == EBossState::Circle || S == EBossState::Reposition))
+			&& (S == EBossState::Approach || S == EBossState::Circle || S == EBossState::Reposition) && Boss->GetStates().GetStateTime() < 0.4f)
 		{
 			Key(EKeys::E, true);
 			W.bKeyDown = true;
@@ -3426,7 +3437,7 @@ struct FPhaseTwoWatch
 	int32 Timeouts = 0;
 };
 
-// After a forced transformation he has phase two's nine moves: each, forced with you placed in its range, reaches its
+// After a forced transformation he has phase two's eleven moves: each, forced with you placed in its range, reaches its
 // hit window and ends by itself. The Finale leaves the floor and leaves him exposed; Soul Siphon drains you up close,
 // and a second one finds its tether snapped when you run past 10 m. A reset brings phase one's moves back.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FWatchPhaseTwo, FAutomationTestBase*, Test, TSharedRef<FPhaseTwoWatch>, Watch);
@@ -3470,7 +3481,7 @@ bool FWatchPhaseTwo::Update()
 		{
 			return false;
 		}
-		Test->TestEqual(TEXT("phase two's nine moves"), Boss->GetActionCount(), 9);
+		Test->TestEqual(TEXT("phase two's eleven moves"), Boss->GetActionCount(), 11);
 		Test->TestEqual(TEXT("its first is Soul Cleave"), Boss->Actions.Num() > 0 ? Boss->Actions[0].Name : NAME_None, FName(TEXT("SoulCleave")));
 		Test->TestEqual(TEXT("phase two's poise"), Boss->GetCombatant()->State.Poise.Threshold, Boss->PhaseTwoPoiseThreshold);
 		W.Timeouts = Boss->GetStates().GetTimeoutCount();
@@ -3494,6 +3505,7 @@ bool FWatchPhaseTwo::Update()
 			}
 			const float Edge = Name == FName(TEXT("HarvestersPursuit")) ? 700.f : Name == FName(TEXT("SoulMark")) ? 600.f : bSiphon ? 400.f
 				: Name == FName(TEXT("AerialExecution")) ? 500.f : Name == FName(TEXT("HarvestedSouls")) ? 800.f : 150.f;
+			CentreSmokeBoss(Boss); // the moves before may have carried him to the wall, with you placed beyond it
 			PlaceSmokePlayer(Player, Boss, Edge, 0.f);
 			PlayerCombat->State.bImmune = !bSiphon; // the drain must be able to land
 			W.DrainsBefore = Boss->GetDelivery()->GetDrainsLanded();
@@ -3605,7 +3617,7 @@ struct FPhaseTwoFightWatch
 };
 
 // Phase two on his own: after the transformation he fights an immune player moved between the bands every few seconds,
-// and every one of phase two's nine moves comes up, at least one combo plays, and nothing times out. Logs how often he
+// and every one of phase two's eleven moves comes up, at least one combo plays, and nothing times out. Logs how often he
 // picked each move.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FPhaseTwoFights, FAutomationTestBase*, Test, TSharedRef<FPhaseTwoFightWatch>, Watch);
 bool FPhaseTwoFights::Update()
@@ -3656,22 +3668,23 @@ bool FPhaseTwoFights::Update()
 	if (Current && Current != W.Last)
 	{
 		const FString Name = Current->GetName();
-		const FString Move = Name.StartsWith(TEXT("DA_SoulCleave")) ? TEXT("SoulCleave") : Name == TEXT("DA_ReapingCross1") ? TEXT("ReapingCross")
+		const FString Move = Name.StartsWith(TEXT("DA_SoulCleave")) ? TEXT("SoulCleave") : Name.StartsWith(TEXT("DA_ReapingCross1")) ? TEXT("ReapingCross")
 			: Name == TEXT("DA_SoulSiphon") ? TEXT("SoulSiphon") : Name == TEXT("DA_PursuitDash") ? TEXT("HarvestersPursuit")
 			: Name == TEXT("DA_ExecutionersFinale") ? TEXT("ExecutionersFinale") : Name == TEXT("DA_SoulMarkPhaseTwo") ? TEXT("SoulMark")
 			: Name == TEXT("DA_AerialExecution") ? TEXT("AerialExecution") : Name == TEXT("DA_SoulEruption") ? TEXT("SoulEruption")
-			: Name == TEXT("DA_HarvestedSouls") ? TEXT("HarvestedSouls") : FString();
+			: Name == TEXT("DA_HarvestedSouls") ? TEXT("HarvestedSouls") : Name == TEXT("DA_Harvest1") ? TEXT("TheHarvest")
+			: Name.StartsWith(TEXT("DA_SoulStep")) ? TEXT("SoulStep") : FString();
 		if (!Move.IsEmpty())
 		{
 			++W.Uses.FindOrAdd(Move);
 		}
-		else if (Name != TEXT("DA_ReapingCross2") && Name != TEXT("DA_PursuitSwing"))
+		else if (!Name.StartsWith(TEXT("DA_ReapingCross2")) && Name != TEXT("DA_PursuitSwing") && !Name.StartsWith(TEXT("DA_Harvest")))
 		{
 			Test->AddError(FString::Printf(TEXT("a phase-one attack in phase two: %s"), *Name));
 		}
 	}
 	W.Last = Current;
-	W.bCombo |= Boss->GetCurrentCombo() >= 0 && Current != nullptr;
+	W.bCombo |= Boss->GetStringLength() >= 2 && Current != nullptr;
 	if (Now >= W.NextMove)
 	{
 		// Close, medium, far, close at his side, extreme, medium again: in front of him, so every band comes up.
@@ -3689,7 +3702,7 @@ bool FPhaseTwoFights::Update()
 		++W.Spot;
 		W.NextMove = Now + 4.0;
 	}
-	const bool bAll = W.Uses.Num() == 9;
+	const bool bAll = W.Uses.Num() == 11;
 	if (!bAll && Now - W.FightStart < 180.0)
 	{
 		return false;
@@ -3702,11 +3715,11 @@ bool FPhaseTwoFights::Update()
 	Test->AddInfo(FString::Printf(TEXT("phase two in %.0f s: %s"), Now - W.FightStart, *Counts));
 	UE_LOG(LogTemp, Display, TEXT("BossTest: phase two moves in %.0f s: %s"), Now - W.FightStart, *Counts);
 	for (const TCHAR* Move : { TEXT("SoulCleave"), TEXT("ReapingCross"), TEXT("SoulSiphon"), TEXT("HarvestersPursuit"), TEXT("ExecutionersFinale"), TEXT("SoulMark"),
-		TEXT("AerialExecution"), TEXT("SoulEruption"), TEXT("HarvestedSouls") })
+		TEXT("AerialExecution"), TEXT("SoulEruption"), TEXT("HarvestedSouls"), TEXT("TheHarvest"), TEXT("SoulStep") })
 	{
 		Test->TestTrue(FString::Printf(TEXT("he used %s on his own"), Move), W.Uses.Contains(Move));
 	}
-	Test->TestTrue(TEXT("at least one combo"), W.bCombo);
+	Test->TestTrue(TEXT("at least one string of two moves or more"), W.bCombo);
 	Test->TestEqual(TEXT("no state timed out"), Boss->GetStates().GetTimeoutCount(), W.Timeouts);
 	return true;
 }
@@ -3924,6 +3937,8 @@ struct FRunnerWatch
 	TMap<FString, int32> FairStarts;
 	TMap<FString, int32> FairLanded;
 	int32 PressFair = 0, PressLanded = 0, PlantedFair = 0, PlantedLanded = 0;
+	float TellGap = 0.f;           // edge gap when this attack's tell showed, cm
+	FString FairLog;               // each fair chance: the swing, the gap at its tell, caught or not
 };
 
 namespace
@@ -4009,6 +4024,7 @@ bool FRunnerIsCaught::Update()
 		W.FairLanded.Reset();
 		W.bTellSeen = W.bFairChance = W.bLandedThis = false;
 		W.PressFair = W.PressLanded = W.PlantedFair = W.PlantedLanded = 0;
+		W.FairLog.Reset();
 		W.Last = nullptr;
 		W.SoulsAtStart = Boss->GetDelivery()->GetSoulsReleased();
 		Combat->State.Health.Current = Combat->State.Health.Max();
@@ -4051,6 +4067,7 @@ bool FRunnerIsCaught::Update()
 		if (Kind == ERunnerLeg::Evade)
 		{
 			UE_LOG(LogTemp, Display, TEXT("BossTest runner:   hit / ran from it with a fair chance: %s"), *Fair);
+			UE_LOG(LogTemp, Display, TEXT("BossTest runner:   each, with your gap at its tell: %s"), *W.FairLog);
 			// Running from a swing that presses in doesn't work; running from a planted one does. Only judged on a few samples.
 			if (W.PressFair >= 3)
 			{
@@ -4127,6 +4144,7 @@ bool FRunnerIsCaught::Update()
 		{
 			++W.FairStarts.FindOrAdd(W.Last->GetName());
 			W.FairLanded.FindOrAdd(W.Last->GetName()) += W.bLandedThis ? 1 : 0;
+			W.FairLog += FString::Printf(TEXT("%s %.1f m %s, "), *W.Last->GetName(), W.TellGap / 100.f, W.bLandedThis ? TEXT("hit") : TEXT("ran"));
 			// Swings that press in, against planted swings slow enough to run from (not the dash swings).
 			if (W.Last->bPressesIn)
 			{
@@ -4151,9 +4169,16 @@ bool FRunnerIsCaught::Update()
 		// A fair chance: free to move when the tell showed (not still reeling from his last hit), at least 1.5 m from
 		// him, and not running into him.
 		W.bTellSeen = true;
+		W.TellGap = SmokeEdge(Player, Boss);
 		const FVector Away = (Player->GetActorLocation() - Boss->GetActorLocation()).GetSafeNormal2D();
 		W.bFairChance = Player->GetActions().GetState() == EPlayerState::Free && SmokeEdge(Player, Boss) >= 150.f
 			&& FVector::DotProduct(Player->GetVelocity(), Away) >= -50.f;
+	}
+	// A swing that reaches you while you can't be hit (still down from his last knockdown) says nothing about running.
+	if (Current && W.bFairChance && Attacks->GetSample().Phase == EAttackPhase::Active
+		&& (Combat->State.bImmune || Player->GetActions().IsInvulnerable()))
+	{
+		W.bFairChance = false;
 	}
 
 	const float Gap = SmokeEdge(Player, Boss);
@@ -4215,6 +4240,588 @@ bool FSmokeRunnerIsCaught::RunTest(const FString& Parameters)
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FRunnerIsCaught(this, MakeShared<FRunnerWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
+// ---- Step 9c: the Harvest and Soul Step ----
+
+namespace
+{
+	// Into phase two, with his AI off. True once he's ready for forced moves.
+	bool SmokePhaseTwoReady(ABossCharacter* Boss, int32& Step)
+	{
+		if (Step == 0)
+		{
+			if (SmokeBossReady(Boss))
+			{
+				Boss->ForceTransformation();
+				Step = 1;
+			}
+			return false;
+		}
+		return Boss->GetPhase() == 2 && !Boss->IsTransforming() && SmokeBossReady(Boss);
+	}
+}
+
+struct FHarvestWatch
+{
+	double Start = 0.0;
+	double Forced = 0.0;
+	int32 Setup = 0;
+	int32 Version = 0;
+	bool bForced = false;
+	bool bGuardRun = false;
+	TArray<FString> Played;        // each step's attack, in order
+	TArray<bool> SawActive;        // per step: reached its hit window
+	bool bGlowDuring = false;
+	bool bBroken = false;
+};
+
+// The Harvest, forced in each of its five versions with you in front of him: every planned hit plays in order and reaches
+// its hit window, the string ends by itself, and his hammer's glow is lit during it and gone after. Then your guard,
+// with too little stamina for a second block, breaks on hit 2: he swaps to its stop version and hit 3 never comes.
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FHarvestRun, FAutomationTestBase*, Test, TSharedRef<FHarvestWatch>, Watch);
+bool FHarvestRun::Update()
+{
+	FHarvestWatch& W = Watch.Get();
+	UWorld* World = PlayWorld();
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	APlayerCharacter* Player = SmokePlayer(World);
+	ABossCharacter* Boss = SmokeBoss(World);
+	if (!PC || !Player || !Boss)
+	{
+		Test->AddError(TEXT("no player or boss"));
+		return true;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (W.Start <= 0.0)
+	{
+		W.Start = Now;
+	}
+	if (Now - W.Start > 120.0)
+	{
+		Test->AddError(FString::Printf(TEXT("ran out of time at version %d"), W.Version));
+		return true;
+	}
+	if (!SmokePhaseTwoReady(Boss, W.Setup) && !W.bForced)
+	{
+		return false;
+	}
+	const int32 Harvest = Boss->Actions.IndexOfByPredicate([](const FBossAction& A) { return A.Name == FName(TEXT("TheHarvest")); });
+	if (Harvest == INDEX_NONE)
+	{
+		Test->AddError(TEXT("no Harvest in phase two"));
+		return true;
+	}
+	UCombatantComponent* PlayerCombat = Player->FindComponentByClass<UCombatantComponent>();
+	if (!W.bForced)
+	{
+		CentreSmokeBoss(Boss);
+		PlaceSmokePlayer(Player, Boss, 150.f, 0.f);
+		// Face him: the guard only stops what comes from in front, and he turns with the camera.
+		const FRotator ToHim = (Boss->GetActorLocation() - Player->GetActorLocation()).GetSafeNormal2D().Rotation();
+		Player->SetActorRotation(ToHim);
+		PC->SetControlRotation(ToHim);
+		W.Played.Reset();
+		W.SawActive.Reset();
+		W.bGlowDuring = false;
+		W.bBroken = false;
+		if (W.bGuardRun)
+		{
+			PlayerCombat->State.bImmune = false;
+			if (Now - W.Forced < 0.5)
+			{
+				return false; // the guard goes up first
+			}
+			// Enough for hit 1's block (45) and the guard's drain, too little for hit 2's: it overdraws and breaks.
+			Player->SetStaminaForTesting(70.f);
+		}
+		else
+		{
+			PlayerCombat->State.bImmune = true;
+		}
+		W.bForced = Boss->ForceAction(Harvest, W.bGuardRun ? 2 : W.Version);
+		W.Forced = Now;
+		return false;
+	}
+	const UAttackDefinition* Current = Boss->GetStates().GetState() == EBossState::Attack ? Boss->GetAttacks()->GetCurrent() : nullptr;
+	W.bBroken |= Player->GetActions().GetState() == EPlayerState::GuardBroken;
+	if (Current)
+	{
+		if (W.Played.Num() == 0 || W.Played.Last() != Current->GetName())
+		{
+			W.Played.Add(Current->GetName());
+			W.SawActive.Add(false);
+		}
+		W.SawActive.Last() |= Boss->GetAttacks()->GetSample().Phase == EAttackPhase::Active;
+		W.bGlowDuring |= Boss->IsLastingEffectOn();
+		if (Now - W.Forced > 8.0)
+		{
+			Test->AddError(FString::Printf(TEXT("version %d never ended"), W.Version));
+			return true;
+		}
+		return false;
+	}
+	if (Now - W.Forced < 0.2)
+	{
+		return false;
+	}
+	const FString Got = FString::Join(W.Played, TEXT(", "));
+	if (W.bGuardRun)
+	{
+		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Q, IE_Released, 0.f));
+		Test->TestTrue(TEXT("your guard broke"), W.bBroken);
+		// Hit 2 starts as itself, then swaps when the guard breaks.
+		Test->TestTrue(FString::Printf(TEXT("hit 2 swapped to its stop version (%s)"), *Got),
+			W.Played.Num() == 3 && W.Played[1] == TEXT("DA_Harvest2") && W.Played[2] == TEXT("DA_Harvest2Stop"));
+		Test->TestFalse(TEXT("hit 3 never came"), W.Played.Contains(TEXT("DA_Harvest3")));
+		PlayerCombat->State.bImmune = true;
+		return true;
+	}
+	const TArray<TObjectPtr<UAttackDefinition>>& Steps = Boss->Actions[Harvest].Variants[W.Version].Steps;
+	TArray<FString> Want;
+	for (const UAttackDefinition* A : Steps)
+	{
+		Want.Add(A ? A->GetName() : FString());
+	}
+	Test->TestEqual(FString::Printf(TEXT("version %d played its hits in order"), W.Version), Got, FString::Join(Want, TEXT(", ")));
+	for (int32 i = 0; i < W.SawActive.Num(); ++i)
+	{
+		Test->TestTrue(FString::Printf(TEXT("version %d, %s reached its hit window"), W.Version, *W.Played[i]), W.SawActive[i]);
+	}
+	Test->TestTrue(FString::Printf(TEXT("version %d: his hammer was lit"), W.Version), W.bGlowDuring);
+	Test->TestFalse(FString::Printf(TEXT("version %d: and isn't after"), W.Version), Boss->IsLastingEffectOn());
+	W.bForced = false;
+	W.Forced = Now;
+	if (++W.Version >= Boss->Actions[Harvest].Variants.Num())
+	{
+		W.bGuardRun = true;
+		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Q, IE_Pressed, 1.f));
+	}
+	return false;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeHarvest, "BossTest.Smoke.Harvest", SmokeTestFlags)
+bool FSmokeHarvest::RunTest(const FString& Parameters)
+{
+	SetSmokeStartAwake(true);
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FHarvestRun(this, MakeShared<FHarvestWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
+struct FSoulStepWatch
+{
+	double Start = 0.0;
+	double Forced = 0.0;
+	double StepEnd = 0.0;
+	int32 Setup = 0;
+	int32 Round = 0;               // 0 in the middle, 1 beside the wall
+	bool bForced = false;
+	bool bStepped = false;
+	FVector From = FVector::ZeroVector;
+	FVector RightAtStart = FVector::ZeroVector;
+	FVector To = FVector::ZeroVector;
+	int32 MostAfterimages = 0;
+	FString FollowUp;
+};
+
+// Soul Step forced with you in front of him: he bursts about 2.5 m to the side in about 0.4 s, leaving afterimages, ends
+// at least 1.5 m from you still facing you, and a combo's swing follows. Then beside the arena's wall, asked to step
+// toward it, he steps the other way.
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FSoulStepRun, FAutomationTestBase*, Test, TSharedRef<FSoulStepWatch>, Watch);
+bool FSoulStepRun::Update()
+{
+	FSoulStepWatch& W = Watch.Get();
+	UWorld* World = PlayWorld();
+	APlayerCharacter* Player = SmokePlayer(World);
+	ABossCharacter* Boss = SmokeBoss(World);
+	if (!Player || !Boss)
+	{
+		Test->AddError(TEXT("no player or boss"));
+		return true;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (W.Start <= 0.0)
+	{
+		W.Start = Now;
+	}
+	if (Now - W.Start > 90.0)
+	{
+		Test->AddError(FString::Printf(TEXT("ran out of time in round %d"), W.Round));
+		return true;
+	}
+	if (!W.bForced && !SmokePhaseTwoReady(Boss, W.Setup))
+	{
+		return false;
+	}
+	const int32 Step = Boss->Actions.IndexOfByPredicate([](const FBossAction& A) { return A.bIsStep; });
+	if (Step == INDEX_NONE)
+	{
+		Test->AddError(TEXT("no Soul Step in phase two"));
+		return true;
+	}
+	Player->FindComponentByClass<UCombatantComponent>()->State.bImmune = true;
+	if (!W.bForced)
+	{
+		// Round 1: 11.5 m out along +Y, facing +X, so his right is toward the wall (the arena's AI edge is 13 m).
+		CentreSmokeBoss(Boss, W.Round == 0 ? FVector::ZeroVector : FVector(0.f, Boss->ArenaRadius - 150.f, 0.f));
+		PlaceSmokePlayer(Player, Boss, 200.f, 0.f);
+		W.From = Boss->GetActorLocation();
+		W.RightAtStart = Boss->GetActorRightVector();
+		W.bStepped = false;
+		W.MostAfterimages = 0;
+		W.FollowUp.Reset();
+		W.bForced = Boss->ForceAction(Step, W.Round == 0 ? -1 : static_cast<int32>(ESoulStepSide::Right));
+		W.Forced = Now;
+		if (!W.bForced)
+		{
+			Test->AddError(FString::Printf(TEXT("round %d: Soul Step didn't start"), W.Round));
+			return true;
+		}
+		return false;
+	}
+	const UAttackDefinition* Current = Boss->GetStates().GetState() == EBossState::Attack ? Boss->GetAttacks()->GetCurrent() : nullptr;
+	if (Current && Current->bAfterimages)
+	{
+		W.MostAfterimages = FMath::Max(W.MostAfterimages, Boss->GetVisibleAfterimages());
+		return Now - W.Forced > 3.0 ? (Test->AddError(TEXT("the step never ended")), true) : false;
+	}
+	if (!W.bStepped)
+	{
+		W.bStepped = true;
+		W.StepEnd = Now;
+		W.To = Boss->GetActorLocation();
+		W.FollowUp = Current ? Current->GetName() : FString(TEXT("nothing"));
+		const float Moved = FVector::Dist2D(W.From, W.To);
+		if (W.Round == 0)
+		{
+			Test->TestTrue(FString::Printf(TEXT("he stepped %.0f cm (about 250)"), Moved), Moved >= 200.f && Moved <= 300.f);
+			Test->TestTrue(FString::Printf(TEXT("in %.2f s (0.48 planned, a little slack for frame times)"), W.StepEnd - W.Forced), W.StepEnd - W.Forced <= 0.75);
+			Test->TestTrue(FString::Printf(TEXT("%d afterimages showed (at least 3)"), W.MostAfterimages), W.MostAfterimages >= 3);
+			Test->TestTrue(FString::Printf(TEXT("he ends %.0f cm from you (at least about 1.5 m)"), SmokeEdge(Boss, Player)), SmokeEdge(Boss, Player) >= 130.f);
+			const FVector Facing = Boss->GetActorForwardVector().GetSafeNormal2D();
+			const FVector ToYou = (Player->GetActorLocation() - Boss->GetActorLocation()).GetSafeNormal2D();
+			const float Off = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Facing, ToYou), -1.f, 1.f)));
+			Test->TestTrue(FString::Printf(TEXT("still facing you (%.0f deg off, under 45)"), Off), Off < 45.f);
+			Test->TestTrue(FString::Printf(TEXT("his string goes on into a swing or the Harvest (%s)"), *W.FollowUp), W.FollowUp.StartsWith(TEXT("DA_SoulCleave"))
+				|| W.FollowUp.StartsWith(TEXT("DA_ReapingCross1")) || W.FollowUp == TEXT("DA_Harvest1"));
+		}
+		else
+		{
+			const float Sideways = FVector::DotProduct(W.To - W.From, W.RightAtStart);
+			Test->TestTrue(FString::Printf(TEXT("beside the wall, asked to go right, he went left (%.0f cm to his right)"), Sideways), Sideways < -100.f);
+			Test->TestTrue(TEXT("and stayed inside the arena"), FVector::Dist2D(W.To, Boss->GetArenaCentre()) <= Boss->ArenaRadius + 1.f);
+		}
+	}
+	if (Boss->GetStates().GetState() == EBossState::Attack)
+	{
+		// The string after a step can be the whole Harvest, about 6 s.
+		return Now - W.Forced > 10.0 ? (Test->AddError(TEXT("the string never ended")), true) : false;
+	}
+	W.bForced = false;
+	return ++W.Round >= 2;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeSoulStep, "BossTest.Smoke.SoulStep", SmokeTestFlags)
+bool FSmokeSoulStep::RunTest(const FString& Parameters)
+{
+	SetSmokeStartAwake(true);
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FSoulStepRun(this, MakeShared<FSoulStepWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
+// ---- Step 9d: a ruthless phase two ----
+
+struct FPressureWatch
+{
+	double Start = 0.0;
+	double FightStart = 0.0;
+	double NextPlace = 0.0;
+	int32 Setup = 0;
+	bool bFighting = false;
+	TArray<double> Starts;          // when each of his moves started
+	int32 LongestString = 0;
+	const UAttackDefinition* Last = nullptr;
+	TSet<const UAttackDefinition*> Firsts;
+	int32 Timeouts = 0;
+};
+
+// Phase two against you standing close in front of him (immune, re-placed every 3 s) for 40 s: he starts a move every
+// 2.5 s or less (the median), strings three moves or more, and nothing times out.
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FPressureRun, FAutomationTestBase*, Test, TSharedRef<FPressureWatch>, Watch);
+bool FPressureRun::Update()
+{
+	FPressureWatch& W = Watch.Get();
+	UWorld* World = PlayWorld();
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	APlayerCharacter* Player = SmokePlayer(World);
+	ABossCharacter* Boss = SmokeBoss(World);
+	if (!PC || !Player || !Boss)
+	{
+		Test->AddError(TEXT("no player or boss"));
+		return true;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (W.Start <= 0.0)
+	{
+		W.Start = Now;
+	}
+	if (Now - W.Start > 120.0)
+	{
+		Test->AddError(TEXT("ran out of time"));
+		return true;
+	}
+	Player->FindComponentByClass<UCombatantComponent>()->State.bImmune = true;
+	if (!W.bFighting)
+	{
+		if (!SmokePhaseTwoReady(Boss, W.Setup))
+		{
+			return false;
+		}
+		Boss->ToggleAI(); // ready leaves his AI off; this fight is his own
+		for (const FBossAction& A : Boss->Actions)
+		{
+			for (const FBossActionVariant& V : A.Variants)
+			{
+				if (V.Steps.Num() > 0)
+				{
+					W.Firsts.Add(V.Steps[0]);
+				}
+			}
+		}
+		W.bFighting = true;
+		W.FightStart = W.NextPlace = Now;
+		W.Timeouts = Boss->GetStates().GetTimeoutCount();
+		return false;
+	}
+	if (Now >= W.NextPlace)
+	{
+		CentreSmokeBoss(Boss);
+		PlaceSmokePlayer(Player, Boss, 200.f, 0.f);
+		const FRotator ToHim = (Boss->GetActorLocation() - Player->GetActorLocation()).GetSafeNormal2D().Rotation();
+		Player->SetActorRotation(ToHim);
+		PC->SetControlRotation(ToHim);
+		W.NextPlace = Now + 3.0;
+	}
+	const UAttackDefinition* Current = Boss->GetStates().GetState() == EBossState::Attack ? Boss->GetAttacks()->GetCurrent() : nullptr;
+	if (Current && Current != W.Last && W.Firsts.Contains(Current))
+	{
+		W.Starts.Add(Now);
+	}
+	W.Last = Current;
+	W.LongestString = FMath::Max(W.LongestString, Boss->GetStringLength());
+	if (Now - W.FightStart < 40.0)
+	{
+		return false;
+	}
+	TArray<double> Gaps;
+	for (int32 i = 1; i < W.Starts.Num(); ++i)
+	{
+		Gaps.Add(W.Starts[i] - W.Starts[i - 1]);
+	}
+	Gaps.Sort();
+	const double Median = Gaps.Num() > 0 ? Gaps[Gaps.Num() / 2] : 100.0;
+	UE_LOG(LogTemp, Display, TEXT("BossTest pressure: %d moves in 40 s, median %.2f s between starts, longest string %d"), W.Starts.Num(), Median, W.LongestString);
+	Test->TestTrue(FString::Printf(TEXT("he started %d moves in 40 s (10 or more)"), W.Starts.Num()), W.Starts.Num() >= 10);
+	Test->TestTrue(FString::Printf(TEXT("a move every %.2f s, the median (2.5 or less)"), Median), Median <= 2.5);
+	Test->TestTrue(FString::Printf(TEXT("his longest string: %d moves (3 or more)"), W.LongestString), W.LongestString >= 3);
+	Test->TestEqual(TEXT("no state timed out"), Boss->GetStates().GetTimeoutCount(), W.Timeouts);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokePhaseTwoPressure, "BossTest.Smoke.PhaseTwoPressure", SmokeTestFlags)
+bool FSmokePhaseTwoPressure::RunTest(const FString& Parameters)
+{
+	SetSmokeStartAwake(true);
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FPressureRun(this, MakeShared<FPressureWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
+struct FSidestepWatch
+{
+	double Start = 0.0;
+	double Pressed = -1.0;
+	int32 Setup = 0;
+	bool bFighting = false;
+	int32 Presses = 0;
+};
+
+// The sidestep, made certain for the test (chance 1, no cooldown): you heavy-attack in front of him while he's between
+// moves, and he Soul Steps aside within a moment of seeing it.
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FSidestepRun, FAutomationTestBase*, Test, TSharedRef<FSidestepWatch>, Watch);
+bool FSidestepRun::Update()
+{
+	FSidestepWatch& W = Watch.Get();
+	UWorld* World = PlayWorld();
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	APlayerCharacter* Player = SmokePlayer(World);
+	ABossCharacter* Boss = SmokeBoss(World);
+	if (!PC || !Player || !Boss)
+	{
+		Test->AddError(TEXT("no player or boss"));
+		return true;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (W.Start <= 0.0)
+	{
+		W.Start = Now;
+	}
+	if (Now - W.Start > 90.0)
+	{
+		Test->AddError(FString::Printf(TEXT("he never sidestepped (%d heavies)"), W.Presses));
+		return true;
+	}
+	Player->FindComponentByClass<UCombatantComponent>()->State.bImmune = true;
+	if (!W.bFighting)
+	{
+		if (!SmokePhaseTwoReady(Boss, W.Setup))
+		{
+			return false;
+		}
+		Boss->SidestepChance = 1.f;
+		Boss->SidestepCooldown = 0.f;
+		Boss->ToggleAI();
+		W.bFighting = true;
+		return false;
+	}
+	const UAttackDefinition* Current = Boss->GetStates().GetState() == EBossState::Attack ? Boss->GetAttacks()->GetCurrent() : nullptr;
+	if (W.Pressed > 0.0)
+	{
+		if (Current && Current->bAfterimages)
+		{
+			Test->TestTrue(FString::Printf(TEXT("he sidestepped %.2f s after your heavy started (seen 0.25 s late)"), Now - W.Pressed), Now - W.Pressed <= 0.8);
+			return true;
+		}
+		if (Now - W.Pressed > 1.5)
+		{
+			W.Pressed = -1.0; // he was busy when he saw it; try again
+		}
+		return false;
+	}
+	const EBossState S = Boss->GetStates().GetState();
+	const bool bFree = S == EBossState::Neutral || S == EBossState::Circle || S == EBossState::Approach || S == EBossState::Evaluate;
+	if (bFree && Player->GetActions().GetState() == EPlayerState::Free)
+	{
+		CentreSmokeBoss(Boss);
+		PlaceSmokePlayer(Player, Boss, 180.f, 0.f);
+		const FRotator ToHim = (Boss->GetActorLocation() - Player->GetActorLocation()).GetSafeNormal2D().Rotation();
+		Player->SetActorRotation(ToHim);
+		PC->SetControlRotation(ToHim);
+		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::F, IE_Pressed, 1.f));
+		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::F, IE_Released, 0.f));
+		W.Pressed = Now;
+		++W.Presses;
+	}
+	return false;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeSidestep, "BossTest.Smoke.Sidestep", SmokeTestFlags)
+bool FSmokeSidestep::RunTest(const FString& Parameters)
+{
+	SetSmokeStartAwake(true);
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FSidestepRun(this, MakeShared<FSidestepWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
+struct FLeapWatch
+{
+	double Start = 0.0;
+	int32 Setup = 0;
+	bool bForced = false;
+	double LastTick = 0.0;
+	FVector Side = FVector::ZeroVector;
+	float LandGap = -1.f;
+};
+
+// The leap follows you: forced with you 3 m in front, then you run sideways at 4.8 m/s from the moment he reaches the top
+// of his rise. Where he lands, his burst (1.65 m from his body) still reaches you.
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FLeapRun, FAutomationTestBase*, Test, TSharedRef<FLeapWatch>, Watch);
+bool FLeapRun::Update()
+{
+	FLeapWatch& W = Watch.Get();
+	UWorld* World = PlayWorld();
+	APlayerCharacter* Player = SmokePlayer(World);
+	ABossCharacter* Boss = SmokeBoss(World);
+	if (!Player || !Boss)
+	{
+		Test->AddError(TEXT("no player or boss"));
+		return true;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (W.Start <= 0.0)
+	{
+		W.Start = Now;
+	}
+	if (Now - W.Start > 60.0)
+	{
+		Test->AddError(TEXT("ran out of time"));
+		return true;
+	}
+	Player->FindComponentByClass<UCombatantComponent>()->State.bImmune = true;
+	if (!W.bForced)
+	{
+		if (!SmokePhaseTwoReady(Boss, W.Setup))
+		{
+			return false;
+		}
+		const int32 Leap = Boss->Actions.IndexOfByPredicate([](const FBossAction& A) { return A.Name == FName(TEXT("AerialExecution")); });
+		CentreSmokeBoss(Boss);
+		PlaceSmokePlayer(Player, Boss, 300.f, 0.f);
+		W.Side = Boss->GetActorRightVector().GetSafeNormal2D();
+		W.bForced = Leap != INDEX_NONE && Boss->ForceAction(Leap);
+		W.LastTick = Now;
+		if (!W.bForced)
+		{
+			Test->AddError(TEXT("the leap didn't start"));
+			return true;
+		}
+		return false;
+	}
+	const UAttackComponent* Attacks = Boss->GetAttacks();
+	const UAttackDefinition* Current = Attacks->IsAttacking() ? Attacks->GetCurrent() : nullptr;
+	const float Dt = static_cast<float>(Now - W.LastTick);
+	W.LastTick = Now;
+	if (Current && Current->GetName() == TEXT("DA_AerialExecution"))
+	{
+		if (Attacks->GetElapsed() >= Current->RiseUntil && Attacks->GetSample().Phase < EAttackPhase::Active)
+		{
+			Player->SetActorLocation(Player->GetActorLocation() + W.Side * 480.f * Dt, false, nullptr, ETeleportType::TeleportPhysics);
+		}
+		if (W.LandGap < 0.f && Attacks->GetSample().Phase == EAttackPhase::Active)
+		{
+			W.LandGap = SmokeEdge(Boss, Player);
+		}
+		return false;
+	}
+	Test->TestTrue(FString::Printf(TEXT("he landed %.0f cm from you, edge to edge (his burst reaches 165)"), W.LandGap), W.LandGap >= 0.f && W.LandGap <= 165.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeLeapFollows, "BossTest.Smoke.LeapFollows", SmokeTestFlags)
+bool FSmokeLeapFollows::RunTest(const FString& Parameters)
+{
+	SetSmokeStartAwake(true);
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FLeapRun(this, MakeShared<FLeapWatch>()));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	return true;
 }

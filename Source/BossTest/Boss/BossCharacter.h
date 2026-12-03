@@ -7,7 +7,9 @@
 #include "GameFramework/Character.h"
 #include "Boss/BossDirector.h"
 #include "Boss/BossStateMachine.h"
+#include "Boss/SoulStep.h"
 #include "Boss/Transformation.h"
+#include "Combat/Afterimages.h"
 #include "Combat/WeaponSounds.h"
 #include "BossCharacter.generated.h"
 
@@ -17,6 +19,7 @@ class UAttackComponent;
 class UAttackDefinition;
 class UCombatantComponent;
 class UDeliveryComponent;
+class UMaterialInterface;
 struct FHitOutcome;
 
 // Where the player has to be for an action to be allowed (the editor version of EBossAngleRule).
@@ -121,6 +124,19 @@ struct FBossComboLink
 	TObjectPtr<UAttackDefinition> Attack;
 };
 
+// A move a string can go on into, decided at the chain point (phase two).
+USTRUCT()
+struct FBossChainLink
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Chain")
+	FName Action;
+
+	UPROPERTY(EditAnywhere, Category = "Chain", meta = (ToolTip = "How much he wants it here, compared to the other links (his distance weights count too)"))
+	float Weight = 1.f;
+};
+
 // A combo: a first attack and its follow-ups.
 USTRUCT()
 struct FBossCombo
@@ -202,6 +218,24 @@ struct FBossAction
 
 	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "If your guard breaks on the first hit, he switches to this and stops, so the second hit can't land while you're stunned"))
 	TObjectPtr<UAttackDefinition> GuardBreakRecovery;
+
+	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "A quick step (Soul Step): it only ever opens one of its combos, never while you're attacking, and only with somewhere clear to go. Its versions are left, right and back, in that order"))
+	bool bIsStep = false;
+
+	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "How many big attacks it counts as, toward his next breather. A long string counts as two", ClampMin = "1"))
+	int32 Majors = 1;
+
+	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "On him from the action's first step until its last one ends (the Harvest's lit hammer)"))
+	TObjectPtr<class UParticleSystem> LastingEffect;
+
+	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "Where the lasting effect sits (a socket or bone on his mesh)"))
+	FName LastingEffectSocket;
+
+	UPROPERTY(EditAnywhere, Category = "Action|Strings", meta = (ToolTip = "What a string can go on into after this move; at the chain point he picks what fits right then, or stops. Empty: it ends the string"))
+	TArray<FBossChainLink> Chains;
+
+	UPROPERTY(EditAnywhere, Category = "Action|Strings", meta = (ToolTip = "Seconds into this move's recovery where he decides whether the string goes on"))
+	float ChainAt = 0.2f;
 };
 
 // The aura circle's rules, editable in the editor.
@@ -291,6 +325,37 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Attacks", meta = (ToolTip = "Seconds he recoils when a cast is broken"))
 	float CastBrokenTime = 0.8f;
+
+	// ---- Soul Step: a burst to his side that opens a combo (phase two) ----
+	UPROPERTY(EditAnywhere, Category = "Boss|Soul Step", meta = (ToolTip = "cm he steps"))
+	float StepDistance = 250.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Soul Step", meta = (ToolTip = "cm, edge to edge: a sideways step ends at least this far from you"))
+	float StepMinGap = 150.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Soul Step", meta = (ToolTip = "cm, edge to edge: closer than this and he steps straight back"))
+	float StepHugGap = 60.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Soul Step", meta = (ToolTip = "cm/s across his view that counts as you circling: he steps the way you're going, so you stay in front of him"))
+	float StepCirclingSpeed = 150.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Soul Step", meta = (ToolTip = "Translucent, works on skeletal meshes, with Opacity and Color parameters (the evade's material). None: no afterimages"))
+	TObjectPtr<UMaterialInterface> AfterimageMaterial;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Soul Step", meta = (ToolTip = "How many afterimages a step leaves"))
+	int32 AfterimageCount = 5;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Soul Step", meta = (ToolTip = "Seconds between them, counted from the start of the burst"))
+	float AfterimageInterval = 0.07f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Soul Step", meta = (ToolTip = "Seconds each one takes to fade"))
+	float AfterimageLife = 0.30f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Soul Step")
+	float AfterimageOpacity = 0.35f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Soul Step")
+	FLinearColor AfterimageColor = FLinearColor(0.4f, 1.f, 0.55f);
 
 	// ---- The finishing blow ----
 	UPROPERTY(EditAnywhere, Category = "Boss|Finisher", meta = (ToolTip = "Seconds into his stagger the finisher window opens"))
@@ -558,6 +623,27 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "While exposed, his poise takes this many times the usual damage"))
 	float ExposurePoiseScale = 1.5f;
 
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Strings: the chance he goes on after the string's first move, second, third... Past the last: he stops"))
+	TArray<float> PhaseTwoChainChances = { 0.95f, 0.8f, 0.6f, 0.4f };
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Seconds of breather once he's done this many moves (a hit cuts it short)"))
+	float PhaseTwoBreather = 0.6f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Moves before his breather"))
+	int32 PhaseTwoMovesBeforeRest = 4;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Seconds without attacking after which an attack that fits always beats moving"))
+	float PhaseTwoMustAttackAfter = 1.2f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "The chance he sidesteps one of your slow attacks he sees starting (Soul Step), then his string follows. Phase two only"))
+	float SidestepChance = 0.3f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Seconds before he can sidestep your attack again"))
+	float SidestepCooldown = 15.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Your attacks this slow to land (seconds from the press) are ones he may sidestep: heavies, not lights"))
+	float SidestepMinWindup = 0.4f;
+
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Phase two", meta = (ToolTip = "On his chest while he's exposed"))
 	TObjectPtr<class UParticleSystem> ExposureEffect;
 
@@ -582,6 +668,7 @@ public:
 	void OverrideHabitsForTesting(const FHabitSnapshot& Habits) { HabitOverride = Habits; bHabitOverride = true; }
 	bool ForceCombo(int32 ComboIndex);                  // tests and debugging: its opener, then its follow-ups
 	int32 GetCurrentCombo() const { return CurrentCombo; }
+	int32 GetStringLength() const { return StringLength; }   // moves in the string he's in (phase two)
 	float GetPauseLength() const { return PauseLength; }
 	FVector GetArenaCentre() const { return ArenaCentre; } // the ArenaBounds' centre, or his spawn point without one
 	int32 GetActionCount() const { return Actions.Num(); }
@@ -594,6 +681,8 @@ public:
 	float GetLiveGlideSpeed() const { return LiveGlideSpeed; }  // this phase's glide (phase two swaps in its own)
 	bool IsExposed() const { return bExposed; }
 	bool IsPostureFXActive() const { return PostureFX.Num() > 0; }
+	bool IsLastingEffectOn() const { return bActionEffectOn; }      // an action's lasting effect (the Harvest's lit hammer)
+	int32 GetVisibleAfterimages() const { return StepAfterimages.NumVisible(); }
 	void SetHealthForTesting(float Value);
 	void RemoveHealthFloorForTesting();
 	// Back to the start: dormant (hidden, waiting to be woken) or, with bDormant false, straight into the intro.
@@ -664,7 +753,19 @@ private:
 	bool HasStunClips() const { return StunStartClip && StunLoopClip && StunEndClip; }
 	UAnimMontage* PlayClipEased(UAnimSequenceBase* Clip, float Rate, float BlendIn, float BlendOut, int32 Loops = 1);
 	void InitDirector();
-	FBossPerception Perception() const;
+	// What he sees for the director. bForDecision adds what only a decision needs and costs a little more (whether a
+	// step has somewhere clear to go).
+	FBossPerception Perception(bool bForDecision = false) const;
+	// Where a step could go now, best first, each path clear of anything in the way.
+	TArray<FSoulStepChoice, TInlineAllocator<3>> StepChoices() const;
+	bool HasStepAction() const;
+	// At a string's chain point: the next move's first attack, added to the plan, or null to stop.
+	UAttackDefinition* ChooseChain(float& OutExtraHold);
+	// After a step starts: queue the plan's next step, or the string's chain decision after the action's last step.
+	void QueueAfterStep();
+	void TrySidestep();
+	void StartActionEffect(int32 Action);
+	void EndActionEffect();
 	bool PunishTriggered() const;
 	bool PunishReady() const;     // whether Punishment Sweep is allowed right now
 	void ObservePlayer(float Dt); // tells the analyzer what he can see, and answers a heal he just saw
@@ -704,9 +805,16 @@ private:
 		float ChainIntoRecovery = -1.f; // below 0: starts right when the previous step ends
 		int32 Action = -1;
 		bool bFirstOfAction = false;
+		bool bChained = false;           // a string went on into it at a chain point
 	};
 	TArray<FPlannedStep> Plan;
+	// Adds an action's steps to Into (its version rolled now, or Forced; a step's side from where it can go, its spot kept
+	// for the lunge). The index of the version, or -1 if it can't play.
+	int32 AppendAction(TArray<FPlannedStep>& Into, int32 ActionIndex, float ChainIntoRecovery, int32 Forced, UAttackDefinition* Own = nullptr);
 	int32 StepIndex = 0;
+	int32 StringLength = 0;            // moves in the string he's in (phase two)
+	double LastSidestepTime = -1000.0;
+	uint32 SidestepSeenAttack = 0;     // your attack he last considered sidestepping
 	int32 CurrentCombo = -1;
 	FBossDirector Director;
 	FBehaviourAnalyzer Analyzer;
@@ -789,6 +897,17 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<class UParticleSystemComponent>> PostureFX;
+
+	UPROPERTY()
+	TObjectPtr<class UParticleSystemComponent> ActionFX;  // the running action's lasting effect
+	bool bActionEffectOn = false;      // it should be showing (headless runs spawn no effects, so ActionFX can be empty)
+
+	UPROPERTY()
+	FAfterimagePool StepAfterimages;
+	uint32 AfterimageInstance = 0;     // the step whose afterimages are showing
+	FVector PendingStepPoint = FVector::ZeroVector;
+	bool bPendingStepPoint = false;    // a step was picked: its spot goes to the lunge as the attack starts
+	bool bStepPreferRight = false;     // alternates, for steps where neither side is better
 	TArray<double> HitsOnPlayerTimes;      // world seconds his hits landed on you
 	double LastKnockdownOnPlayer = -100.0;
 	double LastPostureTime = -1000.0;

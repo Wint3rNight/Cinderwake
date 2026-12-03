@@ -32,6 +32,13 @@ struct FBossBandWeights
 	}
 };
 
+// A move a string can go on into after another, and how much he wants it there.
+struct FBossChainOption
+{
+	int32 Action = 0;
+	float Weight = 1.f;
+};
+
 // One action as the director sees it. Id is its index in the character's action list.
 struct FBossOption
 {
@@ -44,6 +51,9 @@ struct FBossOption
 	float Cooldown = 0.f;
 	bool bNeedsPunishTrigger = false;   // only when he wants to punish you, and only to start a combo
 	uint8 Habits = 0;                   // the habits it answers (HabitBit)
+	bool bIsStep = false;               // a quick step (Soul Step): only ever opens one of its combos, needs room, never while you attack
+	int32 Majors = 1;                   // how many big attacks it counts as, toward his next breather
+	TArray<FBossChainOption> Chains;    // what a string can go on into after it (none: it ends the string)
 };
 
 // A combo: the first attack and its follow-ups, by action id.
@@ -68,6 +78,8 @@ struct FBossPerception
 	bool bPunishTrigger = false;        // you keep landing hits, or keep attacking while he's idle
 	bool bAnswerHeal = false;           // he can see you healing: he attacks, or chases if you're far
 	float AwaySpeed = 0.f;              // cm/s you're moving away from him (negative: toward him)
+	bool bPlayerAttacking = false;      // you're attacking, or were a quarter second ago (what he has seen)
+	bool bStepRoom = true;              // a step has somewhere clear to go
 	FHabitSnapshot Habits;              // the player's habit scores
 };
 
@@ -117,6 +129,7 @@ struct FBossDirectorTuning
 	float ReadingCooldown = 20.f;       // seconds before he shows he's noticed the same habit again
 	float PursuitHabit = 0.6f;          // if keeping away is this strong a habit, he chases as soon as you're far
 	float HealChaseFrom = 800.f;        // if you heal further away than this (cm), he may chase instead of attacking
+	TArray<float> ChainChances;         // strings: the chance he goes on after move 1, 2, 3... (past the end: he stops)
 };
 
 // The aura circle: a rare moment where he circles you instead of taking a breather. He only does it when he's been winning.
@@ -161,6 +174,11 @@ public:
 	FBossDecision Decide(const FBossPerception& P, FRandomStream& Rng);
 	// When an attack starts: pick one of its combos, or -1 to stop after it.
 	int32 RollCombo(int32 Opener, FRandomStream& Rng) const;
+	// At a string's chain point, after From, the Length-th move of the string: what he goes on into, or -1 to stop.
+	// Only moves that fit right now (in reach, roughly in front, off cooldown, not From again), by link weight and
+	// his distance weights. The less likely the longer the string; a step always goes on if anything fits.
+	int32 PickChain(int32 From, int32 Length, const FBossPerception& P, FRandomStream& Rng) const;
+	void NoteChained(int32 Action);                  // a move a string went on into: it counts toward repeats and his breather
 	// Whether the action fits right now: range, angle, and for a first attack its cooldown.
 	bool IsValidNow(int32 Action, const FBossPerception& P, bool bAsFollowUp) const;
 
@@ -189,6 +207,7 @@ private:
 	bool AngleFits(const FBossOption& O) const;
 	float AngleScale(const FBossOption& O) const;
 	bool ComboValid(const FBossComboOption& C) const;
+	bool StepFits(const FBossOption& O, const FBossPerception& P) const; // a step's own rules (always true for other actions)
 	EBossBand RawBand(float Edge) const;
 	EBossAngleBand RawAngleBand(float Angle) const;
 

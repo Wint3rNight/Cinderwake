@@ -9,8 +9,6 @@
 #include "Combat/AttackDefinition.h"
 #include "Combat/CombatantComponent.h"
 #include "Components/CapsuleComponent.h"
-#include "Components/PoseableMeshComponent.h"
-#include "Materials/MaterialInstanceDynamic.h"
 #include "Curves/CurveFloat.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -99,7 +97,7 @@ void APlayerCharacter::BeginPlay()
 	BaseSocketOffset = Arm->SocketOffset;
 	BaseArmLength = Arm->TargetArmLength;
 	Attacks->SetWeaponSounds(WeaponSounds);
-	MakeAfterimagePool();
+	Afterimages.Make(this, GetMesh(), AfterimageMaterial, AfterimageCount, AfterimageColor);
 	GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
 	Attacks->MontageSlot = MontageSlot;
 
@@ -640,7 +638,7 @@ void APlayerCharacter::StartDodge(bool bBackstep)
 	}
 	ClipMontage = nullptr; // the evade replaced whatever clip was on the slot
 
-	AfterimagesShown = 0; // copies follow the dodge's clock, from its next tick (this tick's pose is still the old one)
+	Afterimages.Restart(); // copies follow the dodge's clock, from its next tick (this tick's pose is still the old one)
 	const FVector Feet = GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
 	if (EvadeStartEffect)
 	{
@@ -674,7 +672,7 @@ void APlayerCharacter::StartDodge(bool bBackstep)
 void APlayerCharacter::TickEvadeVisuals(float DeltaSeconds)
 {
 	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
-	TickAfterimages(DeltaSeconds);
+	Afterimages.Tick(DeltaSeconds, Actions.GetStateTime(), Actions.GetState() == EPlayerState::Dodging, AfterimageInterval, AfterimageLife, AfterimageOpacity);
 	TickDodgeStop();
 	if (Actions.GetState() == EPlayerState::Dodging)
 	{
@@ -719,109 +717,6 @@ void APlayerCharacter::TickEvadeVisuals(float DeltaSeconds)
 	EndEvadeVisuals(0.15f);
 }
 
-void APlayerCharacter::MakeAfterimagePool()
-{
-	if (!AfterimageMaterial || !GetMesh()->GetSkeletalMeshAsset() || Afterimages.Num() > 0)
-	{
-		return;
-	}
-	const int32 Slots = GetMesh()->GetNumMaterials();
-	for (int32 i = 0; i < FMath::Clamp(AfterimageCount, 0, 8); ++i)
-	{
-		UPoseableMeshComponent* Copy = NewObject<UPoseableMeshComponent>(this);
-		Copy->SetSkinnedAssetAndUpdate(GetMesh()->GetSkeletalMeshAsset());
-		Copy->SetUsingAbsoluteLocation(true);
-		Copy->SetUsingAbsoluteRotation(true);
-		Copy->SetUsingAbsoluteScale(true);
-		Copy->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Copy->SetCastShadow(false);
-		Copy->SetVisibility(false);
-		Copy->SetupAttachment(GetRootComponent());
-		Copy->RegisterComponent();
-		UMaterialInstanceDynamic* Mat = UMaterialInstanceDynamic::Create(AfterimageMaterial, this);
-		Mat->SetVectorParameterValue(TEXT("Color"), AfterimageColor);
-		for (int32 Slot = 0; Slot < Slots; ++Slot)
-		{
-			Copy->SetMaterial(Slot, Mat);
-		}
-		Afterimages.Add(Copy);
-		AfterimageMaterials.Add(Mat);
-		AfterimageAge.Add(-1.f);
-	}
-}
-
-void APlayerCharacter::SpawnAfterimage()
-{
-	// The oldest copy (or a hidden one) takes his pose where he is now.
-	int32 Pick = INDEX_NONE;
-	for (int32 i = 0; i < Afterimages.Num(); ++i)
-	{
-		if (Pick == INDEX_NONE || AfterimageAge[i] < 0.f || (AfterimageAge[Pick] >= 0.f && AfterimageAge[i] > AfterimageAge[Pick]))
-		{
-			Pick = i;
-			if (AfterimageAge[i] < 0.f)
-			{
-				break;
-			}
-		}
-	}
-	if (Pick == INDEX_NONE)
-	{
-		return;
-	}
-	UPoseableMeshComponent* Copy = Afterimages[Pick];
-	Copy->SetWorldTransform(GetMesh()->GetComponentTransform());
-	Copy->CopyPoseFromSkeletalComponent(GetMesh());
-	Copy->SetVisibility(true);
-	AfterimageMaterials[Pick]->SetScalarParameterValue(TEXT("Opacity"), AfterimageOpacity);
-	AfterimageAge[Pick] = 0.f;
-}
-
-void APlayerCharacter::TickAfterimages(float DeltaSeconds)
-{
-	if (Afterimages.Num() == 0)
-	{
-		return;
-	}
-	if (Actions.GetState() == EPlayerState::Dodging)
-	{
-		// Copy i appears once the dodge's clock passes i x the interval, counting from its first tick after the press, so
-		// at any frame rate every copy appears inside the invulnerable window.
-		const float T = Actions.GetStateTime();
-		while (T > 0.f && AfterimagesShown < Afterimages.Num() && T >= AfterimagesShown * AfterimageInterval - KINDA_SMALL_NUMBER)
-		{
-			++AfterimagesShown;
-			SpawnAfterimage();
-		}
-	}
-	for (int32 i = 0; i < Afterimages.Num(); ++i)
-	{
-		if (AfterimageAge[i] < 0.f)
-		{
-			continue;
-		}
-		AfterimageAge[i] += DeltaSeconds;
-		const float Left = 1.f - AfterimageAge[i] / FMath::Max(AfterimageLife, 0.01f);
-		if (Left <= 0.f)
-		{
-			Afterimages[i]->SetVisibility(false);
-			AfterimageAge[i] = -1.f;
-			continue;
-		}
-		AfterimageMaterials[i]->SetScalarParameterValue(TEXT("Opacity"), AfterimageOpacity * Left * Left); // fades fast, then lingers
-	}
-}
-
-void APlayerCharacter::HideAfterimages()
-{
-	for (int32 i = 0; i < Afterimages.Num(); ++i)
-	{
-		Afterimages[i]->SetVisibility(false);
-		AfterimageAge[i] = -1.f;
-	}
-	AfterimagesShown = 0;
-}
-
 bool APlayerCharacter::IsLockedOn() const
 {
 	return LockOn && LockOn->IsLocked();
@@ -829,12 +724,7 @@ bool APlayerCharacter::IsLockedOn() const
 
 int32 APlayerCharacter::GetVisibleAfterimages() const
 {
-	int32 N = 0;
-	for (const float Age : AfterimageAge)
-	{
-		N += Age >= 0.f ? 1 : 0;
-	}
-	return N;
+	return Afterimages.NumVisible();
 }
 
 void APlayerCharacter::EndEvadeVisuals(float BlendOut)
@@ -1530,7 +1420,7 @@ void APlayerCharacter::ResetPlayer()
 	Attacks->StopAttack(0.1f);
 	SetLegsRate(1.f);
 	SnapLeft = 0.f;
-	HideAfterimages();
+	Afterimages.HideAll();
 	EndDodgePush();
 	EndEvadeVisuals(0.1f);
 	SetSprinting(false);

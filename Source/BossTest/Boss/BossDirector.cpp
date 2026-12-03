@@ -166,11 +166,106 @@ bool FBossDirector::IsValidNow(int32 Action, const FBossPerception& InP, bool bA
 		// He can't turn while recovering, so a follow-up only needs you roughly in front. Never while you're knocked down.
 		return !P.bPlayerDown && P.AngleDeg <= 90.f;
 	}
-	if (!AngleFits(*O))
+	if (!AngleFits(*O) || !StepFits(*O, P))
 	{
 		return false;
 	}
 	return GetCooldownLeft(Action) <= 0.f && (!O->bNeedsPunishTrigger || P.bPunishTrigger);
+}
+
+bool FBossDirector::StepFits(const FBossOption& O, const FBossPerception& P) const
+{
+	// A step only ever opens one of its combos, so it needs a combo that can play with its follow-up in reach. Never while
+	// you're attacking (it would look like he reads your buttons), never right after a hit broke his beat (that gets an
+	// answer), and only with room to go.
+	if (!O.bIsStep)
+	{
+		return true;
+	}
+	if (P.bPlayerAttacking || bJustHit || !P.bStepRoom)
+	{
+		return false;
+	}
+	for (const FBossComboOption& C : Combos)
+	{
+		if (C.Opener == O.Id && ComboValid(C) && C.FollowUps.Num() > 0 && IsValidNow(C.FollowUps[0], P, true))
+		{
+			return true;
+		}
+	}
+	for (const FBossChainOption& L : O.Chains)
+	{
+		if (GetCooldownLeft(L.Action) <= 0.f && IsValidNow(L.Action, P, true))
+		{
+			return true; // or a move its string can go on into
+		}
+	}
+	return false;
+}
+
+int32 FBossDirector::PickChain(int32 From, int32 Length, const FBossPerception& InP, FRandomStream& Rng) const
+{
+	const FBossPerception P = Touching(InP);
+	const FBossOption* O = Find(From);
+	const float Roll = Rng.FRand(); // rolled every time, so what fits never shifts his later rolls
+	if (!O || O->Chains.Num() == 0 || P.bPlayerDown)
+	{
+		return -1;
+	}
+	const float Go = O->bIsStep ? 1.f : Tuning.ChainChances.IsValidIndex(Length - 1) ? Tuning.ChainChances[Length - 1] : 0.f;
+	if (Roll >= Go)
+	{
+		return -1;
+	}
+	TArray<TPair<int32, float>, TInlineAllocator<8>> Choices;
+	float Total = 0.f;
+	for (const FBossChainOption& L : O->Chains)
+	{
+		const FBossOption* Next = Find(L.Action);
+		if (!Next || L.Action == From || GetCooldownLeft(L.Action) > 0.f || !IsValidNow(L.Action, P, true))
+		{
+			continue;
+		}
+		// A step in a string keeps the step's own rules: room to go, and never in answer to your attack.
+		if (Next->bIsStep && (!P.bStepRoom || P.bPlayerAttacking))
+		{
+			continue;
+		}
+		// His distance weight steers it (a gap closer when you're far), but anything that fits can come up.
+		const float W = FMath::Max(0.f, L.Weight) * (0.25f + Next->Weights.Get(Band)) * RepetitionScale(ActionKey(L.Action))
+			* HabitScale(Next->Habits, P.Habits, Tuning.HabitCaps);
+		if (W > 0.f)
+		{
+			Choices.Add({ L.Action, W });
+			Total += W;
+		}
+	}
+	if (Total <= 0.f)
+	{
+		return -1;
+	}
+	float Pick = Rng.FRand() * Total;
+	for (const TPair<int32, float>& C : Choices)
+	{
+		Pick -= C.Value;
+		if (Pick <= 0.f)
+		{
+			return C.Key;
+		}
+	}
+	return Choices.Last().Key;
+}
+
+void FBossDirector::NoteChained(int32 Action)
+{
+	History.Add(ActionKey(Action));
+	while (History.Num() > Tuning.RepetitionWindow)
+	{
+		History.RemoveAt(0);
+	}
+	const FBossOption* O = Find(Action);
+	Majors += O ? FMath::Max(1, O->Majors) : 1;
+	NeutralTime = 0.f;
 }
 
 float FBossDirector::RepetitionScale(int32 Key) const
@@ -248,7 +343,8 @@ int32 FBossDirector::RollCombo(int32 Opener, FRandomStream& Rng) const
 	{
 		return -1; // nothing valid to chain
 	}
-	Choices[0].Value = Tuning.StopShare * Base;
+	const FBossOption* First = Find(Opener);
+	Choices[0].Value = First && First->bIsStep ? 0.f : Tuning.StopShare * Base; // a step never stops alone
 	Total += Choices[0].Value;
 	float Roll = Rng.FRand() * Total;
 	for (const TPair<int32, float>& Choice : Choices)
@@ -290,7 +386,7 @@ FBossDecision FBossDirector::Decide(const FBossPerception& InP, FRandomStream& R
 			continue;
 		}
 		const bool bInRange = P.EdgeCm >= O.MinRange && P.EdgeCm <= O.MaxRange;
-		const bool bAvailable = GetCooldownLeft(O.Id) <= 0.f && (!O.bNeedsPunishTrigger || P.bPunishTrigger);
+		const bool bAvailable = GetCooldownLeft(O.Id) <= 0.f && (!O.bNeedsPunishTrigger || P.bPunishTrigger) && StepFits(O, P);
 		if (!bInRange || !bAvailable)
 		{
 			continue;
@@ -440,7 +536,9 @@ void FBossDirector::NoteCommitted(int32 Opener, int32 Combo)
 	}
 	LastCombo = Combo >= 0 ? Combo : LastCombo;
 	const FBossComboOption* C = Combo >= 0 ? Combos.FindByPredicate([Combo](const FBossComboOption& X) { return X.Id == Combo; }) : nullptr;
-	Majors += C ? FMath::Max(1, C->Majors) : 1;
+	const FBossOption* O = Find(Opener);
+	const int32 Own = O ? FMath::Max(1, O->Majors) : 1; // a long action (the Harvest) counts as more than one
+	Majors += C ? FMath::Max(Own, C->Majors) : Own;
 	if (C && C->Cooldown > 0.f)
 	{
 		Cooldowns.Add(ComboKey(Combo), C->Cooldown);

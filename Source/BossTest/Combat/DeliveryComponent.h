@@ -103,6 +103,11 @@ private:
 		float ArcDegrees = 50.f;
 		float HomingRate = 0.f;     // degrees per second it turns toward you in flight (0: aimed once)
 		float CommitDistance = 0.f; // it stops turning once this close to you
+		float HangDistance = 0.f;   // it stops this close to you, hangs, then strikes (0: no hang)
+		float HangTime = 0.f;       // seconds it hangs (rolled per soul)
+		float StrikeSpeed = 0.f;
+		float StrikeTurnRate = 0.f; // degrees per second
+		bool bStruck = false;       // its strike's flash has played
 		float Speed = 1400.f;
 		float Reach = 1600.f;
 		float LeadMax = 0.f;

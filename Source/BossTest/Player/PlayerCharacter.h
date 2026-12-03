@@ -8,6 +8,7 @@
 #include "Player/DodgeProfile.h"
 #include "Player/LegsRate.h"
 #include "Player/PlayerActions.h"
+#include "Combat/Afterimages.h"
 #include "Combat/WeaponSounds.h"
 #include "PlayerCharacter.generated.h"
 
@@ -389,10 +390,6 @@ private:
 	bool HasStrafeClips() const { return StrafeForward && StrafeBack && StrafeLeft && StrafeRight; }
 	void ReleaseDodgePush();
 	void EndEvadeVisuals(float BlendOut);
-	void MakeAfterimagePool();
-	void SpawnAfterimage();
-	void TickAfterimages(float DeltaSeconds);
-	void HideAfterimages();
 	void SetSprinting(bool bOn);
 	void TickGuardVisuals();
 	void PushBack(float Distance, float Duration);
@@ -453,13 +450,7 @@ private:
 	TArray<TObjectPtr<UParticleSystemComponent>> EvadeTrails;
 
 	UPROPERTY()
-	TArray<TObjectPtr<class UPoseableMeshComponent>> Afterimages;
-
-	UPROPERTY()
-	TArray<TObjectPtr<class UMaterialInstanceDynamic>> AfterimageMaterials;
-
-	TArray<float> AfterimageAge;    // per copy, seconds since it appeared; below 0 when hidden
-	int32 AfterimagesShown = 0;     // copies spawned in this evade so far
+	FAfterimagePool Afterimages;    // copies follow the dodge's clock
 	int32 EvadePhase = 0;           // 0 the creeping lean, 1 the push-off, 2 the plant
 	bool bEvadeBackstep = false;
 

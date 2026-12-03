@@ -51,6 +51,40 @@ namespace
 		}
 		return -1.f;
 	}
+
+	// Flies a hanging soul the way Harvested Souls fly: 10 m/s homing until 4.5 m from the target, a Hang-second hang,
+	// then a 17 m/s strike turning up to 120 deg/s until 2.5 m away. Returns when it hit, -2 if it touched the target while
+	// it was invulnerable (dodged), or -1 if it missed. StrikeAt gets the moment it struck.
+	float FlyHangingSoulAt(const FSoulTarget& Target, float Hang, float* StrikeAt = nullptr)
+	{
+		FSoulFlight F = FSoulFlight::Aimed(FVector(0.f, 0.f, 400.f), Target.At(0.f), 1000.f, 2800.f, 0.f);
+		F.HomingRate = FMath::DegreesToRadians(300.f);
+		F.CommitDistance = 250.f;
+		F.HangDistance = 450.f;
+		F.HangTime = Hang;
+		F.StrikeSpeed = 1700.f;
+		F.StrikeTurnRate = FMath::DegreesToRadians(120.f);
+		const float Dt = 1.f / 120.f;
+		for (float T = 0.f; !F.IsSpent(); T += Dt)
+		{
+			const FVector At = Target.At(T);
+			if (!F.bCommitted)
+			{
+				F.Home(At, InterceptPoint(At, Target.Lead(T), FVector::Dist2D(F.Position, At) / F.Speed, 300.f), Dt);
+			}
+			if (StrikeAt && *StrikeAt < 0.f && F.Stage == FSoulFlight::EStage::Strike)
+			{
+				*StrikeAt = T;
+			}
+			const FVector From = F.Position;
+			const FVector To = F.Advance(Dt);
+			if (SegmentHitsCapsule(From, To, 30.f, Target.At(T + Dt), 38.f, 100.f))
+			{
+				return Target.Invulnerable(T + Dt) ? -2.f : T + Dt;
+			}
+		}
+		return -1.f;
+	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeliveryRingPasses, "BossTest.Combat.Delivery.RingPassesOnce", DeliveryTestFlags)
@@ -265,6 +299,49 @@ bool FDeliverySoulHoming::RunTest(const FString& Parameters)
 	FSoulFlight Unhomed = FSoulFlight::Aimed(FVector::ZeroVector, FVector(1000.f, 0.f, 0.f), 1400.f, 2800.f, 0.f);
 	Unhomed.Home(FVector(1000.f, 0.f, 0.f), FVector(0.f, 1000.f, 0.f), 0.1f);
 	TestTrue(TEXT("no homing rate: Home changes nothing"), Unhomed.Heading.Equals(FVector2D(1.f, 0.f), 1e-4f) && !Unhomed.bCommitted);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeliverySoulHangAndStrike, "BossTest.Combat.Delivery.SoulHangAndStrike", DeliveryTestFlags)
+bool FDeliverySoulHangAndStrike::RunTest(const FString& Parameters)
+{
+	// A hanging soul closes in, hangs 4.5 m from you (following if you run), then strikes. Standing, running away or
+	// sprinting sideways, it hits, 0.12-0.30 s after it strikes (its flash) standing and no more than 0.35 s moving. A
+	// dodge started as it strikes beats it; one started as it begins to hang is over before it arrives.
+	struct FCase { const TCHAR* Name; FVector Start; FVector Velocity; };
+	const FCase Cases[] = {
+		{ TEXT("standing at 10 m"), FVector(1000.f, 0.f, 90.f), FVector::ZeroVector },
+		{ TEXT("running away from 8 m"), FVector(800.f, 0.f, 90.f), FVector(480.f, 0.f, 0.f) },
+		{ TEXT("sprinting sideways at 8 m"), FVector(800.f, 0.f, 90.f), FVector(0.f, 720.f, 0.f) },
+	};
+	for (const FCase& C : Cases)
+	{
+		FSoulTarget Target;
+		Target.Start = C.Start;
+		Target.Velocity = C.Velocity;
+		float StrikeAt = -1.f;
+		const float Hit = FlyHangingSoulAt(Target, 0.3f, &StrikeAt);
+		if (TestTrue(FString::Printf(TEXT("%s: it strikes, then hits"), C.Name), StrikeAt > 0.f && Hit > 0.f))
+		{
+			const float Most = C.Velocity.IsNearlyZero() ? 0.30f : 0.35f;
+			TestTrue(FString::Printf(TEXT("%s: %.2f s from its flash to you"), C.Name, Hit - StrikeAt), Hit - StrikeAt >= 0.12f && Hit - StrikeAt <= Most);
+		}
+	}
+	FSoulTarget Still;
+	Still.Start = FVector(1000.f, 0.f, 90.f);
+	float StrikeAt = -1.f;
+	FlyHangingSoulAt(Still, 0.3f, &StrikeAt);
+	FSoulTarget OnFlash = Still;
+	OnFlash.DodgeAt = StrikeAt;
+	OnFlash.DodgeDir = FVector(0.f, 1.f, 0.f);
+	TestTrue(TEXT("a sideways dodge as it strikes: it doesn't hit"), FlyHangingSoulAt(OnFlash, 0.3f) < 0.f);
+	FSoulTarget Back = OnFlash;
+	Back.DodgeDir = FVector(-1.f, 0.f, 0.f);
+	TestTrue(TEXT("a dodge toward it as it strikes: it doesn't hit"), FlyHangingSoulAt(Back, 0.3f) < 0.f);
+	FSoulTarget Early = Still;
+	Early.DodgeAt = StrikeAt - 0.3f; // as it starts to hang
+	Early.DodgeDir = FVector(0.f, 1.f, 0.f);
+	TestTrue(TEXT("a dodge as it starts to hang: over before it strikes, so it hits"), FlyHangingSoulAt(Early, 0.3f) > 0.f);
 	return true;
 }
 

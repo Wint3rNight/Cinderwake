@@ -143,8 +143,17 @@ void UAttackComponent::QueueNextAt(UAttackDefinition* Next, float ExtraHold, flo
 	QueuedChainAt = FMath::Max(0.f, ChainIntoRecovery);
 }
 
+void UAttackComponent::QueueDecisionAt(float ChainIntoRecovery)
+{
+	QueuedNext = nullptr;
+	bQueuedDecision = true;
+	QueuedHold = 0.f;
+	QueuedChainAt = FMath::Max(0.f, ChainIntoRecovery);
+}
+
 void UAttackComponent::ClearQueue()
 {
+	bQueuedDecision = false;
 	QueuedNext = nullptr;
 	QueuedHold = 0.f;
 	QueuedChainAt = -1.f;
@@ -173,12 +182,22 @@ bool UAttackComponent::StartQueued()
 {
 	// Asked once: a refusal (a pending stagger, or the follow-up no longer fits) clears the queue for good.
 	UAttackDefinition* Next = QueuedNext;
-	const float NextHold = QueuedHold;
-	if (!Next)
+	float NextHold = QueuedHold;
+	if (bQueuedDecision)
+	{
+		// A string: the owner picks the follow-up now, from what fits at this moment, or ends it here.
+		Next = ChooseNext ? ChooseNext(NextHold) : nullptr;
+		if (!Next)
+		{
+			ClearQueue();
+			return false;
+		}
+	}
+	else if (!Next)
 	{
 		return false;
 	}
-	if (CanContinue && !CanContinue())
+	else if (CanContinue && !CanContinue())
 	{
 		UE_LOG(LogTemp, Log, TEXT("BossTest: %s doesn't continue into %s"), *GetOwner()->GetName(), *Next->GetName());
 		ClearQueue();
@@ -260,6 +279,7 @@ bool UAttackComponent::StartAttack(UAttackDefinition* Definition, AActor* InTarg
 	CueComponents.SetNum(Definition->Cues.Num());
 	PrevPoints.Reset();
 	bLungeDone = false;
+	bHasLungePoint = false;
 	bAtBranch = false;
 	// A branch whose variant can't play (no clip) counts as already decided, so the attack never waits there.
 	bBranchResolved = !(Definition->BranchVariant && Definition->BranchVariant->Clip);
@@ -400,8 +420,10 @@ void UAttackComponent::EndAttack()
 			Character->GetCharacterMovement()->RemoveRootMotionSourceByID(LungeId);
 		}
 		LungeId = 0;
+		FollowingLunge.Reset();
 	}
 	SetOwnerArmor(EArmor::None); // an interrupted attack mustn't leave its armour behind
+	bHasLungePoint = false;
 	ClearQueue();
 	ClearEffects();
 	if (UDeliveryComponent* Delivery = GetOwner()->FindComponentByClass<UDeliveryComponent>())
@@ -524,6 +546,7 @@ bool UAttackComponent::SwitchTo(UAttackDefinition* Definition)
 			Character->GetCharacterMovement()->RemoveRootMotionSourceByID(LungeId);
 		}
 		LungeId = 0;
+		FollowingLunge.Reset();
 	}
 	bLungeDone = Elapsed >= LungeWindow(Timing, Definition->LungeStartsBeforeActive, Definition->LungeEndsIntoActive).Start;
 	SetOwnerArmor(ArmorAt(EvaluateAttack(Timing, Elapsed).Phase, Definition->GetWindupArmor(), Definition->GetActiveArmor()));
@@ -589,10 +612,11 @@ void UAttackComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 	}
 	const float Before = Elapsed;
 	TrackTarget(Step); // before advancing: tracking covers every moment up to the cutoff
+	FollowTarget(Step);
 	Elapsed += Step;
 	const FAttackSample Sample = EvaluateAttack(Timing, Elapsed);
 	// A combo's follow-up at its chain point in this attack's recovery: same tick, so no frame without armour.
-	if (QueuedNext && QueuedChainAt >= 0.f && Elapsed >= Timing.Windup + Timing.Active + QueuedChainAt && StartQueued())
+	if ((QueuedNext || bQueuedDecision) && QueuedChainAt >= 0.f && Elapsed >= Timing.Windup + Timing.Active + QueuedChainAt && StartQueued())
 	{
 		return;
 	}
@@ -853,6 +877,7 @@ void UAttackComponent::Pose(const FAttackSample& Sample)
 
 void UAttackComponent::ApplyLunge(float Duration)
 {
+	FollowingLunge.Reset();
 	ACharacter* Character = Cast<ACharacter>(GetOwner());
 	if (!Character || CurrentDefinition->LungeCap <= 0.f)
 	{
@@ -862,7 +887,18 @@ void UAttackComponent::ApplyLunge(float Duration)
 	// ahead. An intercepting lunge (the Advance's dash) aims at where the target will be instead.
 	FVector Forward = Character->GetActorForwardVector().GetSafeNormal2D();
 	TOptional<float> Edge;
-	if (const AActor* TargetActor = Target.Get())
+	if (CurrentDefinition->LungeAim == ELungeAim::Point)
+	{
+		// A spot its owner picked (a sidestep): straight there, as far as the cap allows. No spot, no lunge.
+		if (!bHasLungePoint)
+		{
+			return;
+		}
+		const FVector To = LungePoint - Character->GetActorLocation();
+		Forward = To.GetSafeNormal2D();
+		Edge = To.Size2D() + CurrentDefinition->LungeStopDistance; // LungeDistance stops short by the stop distance
+	}
+	else if (const AActor* TargetActor = Target.Get())
 	{
 		float TargetRadius = 0.f;
 		if (const ACharacter* TargetCharacter = Cast<ACharacter>(TargetActor))
@@ -909,6 +945,10 @@ void UAttackComponent::ApplyLunge(float Duration)
 		Move->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::SetVelocity;
 		Move->FinishVelocityParams.SetVelocity = FVector::ZeroVector;
 		Source = Move;
+		if (CurrentDefinition->LungeFollowSpeed > 0.f)
+		{
+			FollowingLunge = Move; // its end can still move toward the target (FollowTarget)
+		}
 	}
 	else
 	{
@@ -926,6 +966,36 @@ void UAttackComponent::ApplyLunge(float Duration)
 	Source->Duration = FMath::Max(0.05f, Duration);
 	Source->Settings.SetFlag(ERootMotionSourceSettingsFlags::IgnoreZAccumulate);
 	LungeId = Character->GetCharacterMovement()->ApplyRootMotionSource(Source);
+}
+
+void UAttackComponent::FollowTarget(float Step)
+{
+	// A lunge that follows (the leap's dive): while the attacker still turns toward the target, its end moves toward
+	// where the target is now, at most Lunge Follow Speed, never past the lunge's cap or the arena. Walking away doesn't
+	// take you out of it; a dodge timed to the landing still beats it.
+	ACharacter* Character = Cast<ACharacter>(GetOwner());
+	const ACharacter* TargetCharacter = Cast<ACharacter>(Target.Get());
+	if (!FollowingLunge || LungeId == 0 || !Character || !TargetCharacter || !CurrentDefinition || CurrentDefinition->LungeFollowSpeed <= 0.f
+		|| !IsTrackingAt(Timing, CurrentDefinition->TrackingStopsBeforeActive, Elapsed))
+	{
+		return;
+	}
+	const FVector From = FollowingLunge->StartLocation;
+	const FVector To = TargetCharacter->GetActorLocation();
+	const FVector Dir = (To - From).GetSafeNormal2D();
+	const float Short = Character->GetCapsuleComponent()->GetScaledCapsuleRadius() + TargetCharacter->GetCapsuleComponent()->GetScaledCapsuleRadius()
+		+ CurrentDefinition->LungeStopDistance;
+	FVector Want(To.X - Dir.X * Short, To.Y - Dir.Y * Short, LungeTarget.Z);
+	if (FVector::Dist2D(Want, From) > CurrentDefinition->LungeCap)
+	{
+		Want = FVector(From.X + Dir.X * CurrentDefinition->LungeCap, From.Y + Dir.Y * CurrentDefinition->LungeCap, LungeTarget.Z);
+	}
+	if (ArenaRadius > 0.f)
+	{
+		Want = ClampToArena(Want, ArenaCentre, ArenaRadius);
+	}
+	LungeTarget += (Want - LungeTarget).GetClampedToMaxSize2D(CurrentDefinition->LungeFollowSpeed * FMath::Max(0.f, Step));
+	FollowingLunge->SetTargetLocation(LungeTarget);
 }
 
 void UAttackComponent::SweepWeapon()

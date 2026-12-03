@@ -96,6 +96,16 @@ struct FSoulFlight
 	float HomingRate = 0.f;                  // radians per second Home may turn it (0: it never homes)
 	float CommitDistance = 0.f;              // once this close to its target (cm, seen from above) it stops homing for good
 	bool bCommitted = false;
+	// Hang and strike: with HangDistance set it homes until it's that close to its target, hangs HangTime seconds aimed at
+	// it (keeping that distance if the target moves away), then strikes at StrikeSpeed, still turning at up to StrikeTurnRate (radians per second) until it's
+	// within CommitDistance, then straight.
+	enum class EStage : uint8 { Cruise, Hang, Strike };
+	EStage Stage = EStage::Cruise;
+	float HangDistance = 0.f;
+	float HangTime = 0.f;
+	float HangLeft = 0.f;
+	float StrikeSpeed = 1700.f;
+	float StrikeTurnRate = 0.f;
 
 	// ArcDegrees 0 flies straight at Aim. Otherwise it leaves that many degrees off the straight line (positive turns
 	// its start direction counter-clockwise seen from above) and curves back onto Aim. Capped at 80 degrees.
@@ -105,6 +115,8 @@ struct FSoulFlight
 	// HomingRate * Dt, and sets its drop so it reaches Aim's height on the way. Its arc's own curve stops, since the
 	// homing does the turning now. Once Target (where the target is now) is within CommitDistance it stops for good.
 	void Home(const FVector& Target, const FVector& Aim, float Dt);
+	// Turns its heading toward Aim by at most MaxTurn radians and sets its drop so it reaches Aim's height on arrival.
+	void TurnToward(const FVector& Aim, float MaxTurn);
 
 	// Moves it Dt seconds along its path, never past its range. Returns the new position (the step ran from the old one).
 	FVector Advance(float Dt);

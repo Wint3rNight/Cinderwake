@@ -30,12 +30,13 @@ enum class EAttackArmor : uint8
 	Full
 };
 
-// Where a lunge aims: straight ahead, or at where a moving target will be.
+// Where a lunge aims: straight ahead, at where a moving target will be, or at a spot its owner picks.
 UENUM(BlueprintType)
 enum class ELungeAim : uint8
 {
 	Facing,
-	Intercept
+	Intercept,
+	Point       // the owner sets the spot just before the attack (Soul Step's sidestep); no spot, no lunge
 };
 
 // Something the attack launches besides the weapon swing, like a shockwave or a projectile.
@@ -228,7 +229,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Ease the lunge in and out instead of a constant speed"))
 	bool bEaseLunge = false;
 
-	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Facing: straight ahead. Intercept: at where a moving target will be when the lunge ends"))
+	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Facing: straight ahead. Intercept: at where a moving target will be when the lunge ends. Point: a spot its owner picks (a sidestep)"))
 	ELungeAim LungeAim = ELungeAim::Facing;
 
 	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Boss swings: until the lunge starts, he glides toward you at his glide speed whenever you're further than the lunge's stop distance, so walking away from the windup doesn't get you out of reach. Off: he stays planted and you can outrun it"))
@@ -236,6 +237,9 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Intercept: how far ahead of the target it may aim, at most (cm), so a dodge can't fling him past you"))
 	float InterceptLeadMax = 200.f;
+
+	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "An eased lunge whose end follows you (cm/s): while the attacker still turns toward you, it moves toward where you are at most this fast, so walking away doesn't escape it but a dodge does. 0 = it goes where it aimed when it started"))
+	float LungeFollowSpeed = 0.f;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "How far ahead of a moving target a projectile may aim (cm), never ahead of a dodge. 0 = where it stands"))
 	float DeliveryLeadMax = 0.f;
@@ -246,6 +250,12 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Tracking", meta = (ToolTip = "Real seconds before the hit window that tracking stops, so a late sidestep works"))
 	float TrackingStopsBeforeActive = 0.f;
+
+	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "While this runs, fading copies of its owner are left behind (Soul Step), like the player's evade"))
+	bool bAfterimages = false;
+
+	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "The same swing ending in a recovery (same clip, windup and hit window). If its owner has to stop here, for example because your guard broke, he switches to it so the next hit can't land while you're stunned"))
+	TObjectPtr<UAttackDefinition> StopVersion;
 
 	// ---- Branch: a held version of the attack (the charged heavy) ----
 	UPROPERTY(EditAnywhere, Category = "Branch", meta = (ToolTip = "Real second where the attack waits for its owner to pick this or Branch Variant (the charge). -1 = no branch"))
@@ -320,8 +330,11 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "How many souls circle him"))
 	int32 SoulCount = 3;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Real seconds between one soul flying and the next"))
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Real seconds between one soul flying and the next (the shortest gap when Soul Interval Max is set)"))
 	float SoulInterval = 0.75f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Above Soul Interval: each gap is rolled between the two, per cast, so the rhythm can't be learned. 0 = every gap is Soul Interval"))
+	float SoulIntervalMax = 0.f;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Real seconds a soul brightens before it flies: its tell"))
 	float SoulTell = 0.25f;
@@ -341,8 +354,23 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Degrees per second a flying soul turns toward where you'll be. 0: aimed once at release. Keep it fast enough to follow a sprint at Soul Commit Distance (BossTest.Data.MovementRelations)"))
 	float SoulHomingRate = 0.f;
 
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "cm. Once a soul is this close to you it stops turning and flies straight, so a dodge from here on beats it and an earlier one doesn't"))
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "cm. Once a soul is this close to you it stops turning and flies straight, so a dodge from here on beats it and an earlier one doesn't. Not used when it hangs"))
 	float SoulCommitDistance = 250.f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "cm. Once a soul is this close to you it stops, hangs aimed at you, then strikes. 0 = no hang"))
+	float SoulHangDistance = 0.f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Seconds it hangs, rolled between min and max per soul"))
+	float SoulHangMin = 0.15f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls")
+	float SoulHangMax = 0.45f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "cm/s of its strike, after the hang. From the hang distance it must arrive inside your dodge's invulnerability, and not much quicker than you can react"))
+	float SoulStrikeSpeed = 1700.f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Degrees per second it still turns toward you during the strike, so walking or sprinting sideways doesn't beat it"))
+	float SoulStrikeTurnRate = 120.f;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "Played on a soul as it starts to brighten"))
 	TObjectPtr<UParticleSystem> SoulTellEffect;
@@ -350,8 +378,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "How much bigger a soul grows while it brightens"))
 	float SoulTellScale = 1.6f;
 
-	// Real seconds from the attack's start to when soul Index flies.
+	// Real seconds from the attack's start to when soul Index flies, at the earliest and the latest (rolled gaps).
 	float SoulReleaseTime(int32 Index) const { return Windup + SoulInterval * Index; }
+	float SoulLatestReleaseTime(int32 Index) const { return Windup + FMath::Max(SoulInterval, SoulIntervalMax) * Index; }
 
 	// ---- Rise: lifting the attacker during the windup (the Finale) ----
 	UPROPERTY(EditAnywhere, Category = "Rise", meta = (ToolTip = "How high he lifts during the windup (cm); only his mesh moves, his capsule stays on the floor. 0 = none"))

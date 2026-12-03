@@ -915,4 +915,217 @@ bool FDirectorHealAnswer::RunTest(const FString& Parameters)
 	return true;
 }
 
+namespace
+{
+	// Phase one plus a step (id 9) whose combos lead into the Swing (combo 6) and Crushing Overhead (combo 7).
+	constexpr int32 Step = 9;
+	FBossDirector MakeWithStep()
+	{
+		TArray<FBossOption> O = PhaseOne();
+		FBossOption S = Opt(Step, 0.f, 380.f, EBossAngleRule::FrontAndSides, { 5.f, 5.f, 0.f, 0.f }, 8.f);
+		S.bIsStep = true;
+		O.Add(S);
+		TArray<FBossComboOption> C = CombosAF();
+		C.Add(Combo(6, Step, { Swing }));
+		C.Add(Combo(7, Step, { Crushing }));
+		FBossDirector D;
+		D.Init(MoveTemp(O), MoveTemp(C), FBossDirectorTuning());
+		return D;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorStepOnlyOpens, "BossTest.Boss.Director.StepOnlyOpens", DirectorTestFlags)
+bool FDirectorStepOnlyOpens::RunTest(const FString& Parameters)
+{
+	// Soul Step's rules: it only ever opens one of its combos, so its roll never stops; it's never picked while you're
+	// attacking (or were a quarter second ago), right after a hit broke his beat, with nowhere clear to go, or when none of
+	// its combos can play.
+	FBossDirector D = MakeWithStep();
+	FBossPerception P = See(150.f);
+	D.Observe(P, true, 0.1f);
+	TestTrue(TEXT("fits when you're not attacking and there's room"), D.IsValidNow(Step, P, false));
+	TestTrue(TEXT("and gets picked often with its big weight"), Picks(D, P, 600).FindRef(Step) > 100);
+
+	FBossPerception Attacking = P;
+	Attacking.bPlayerAttacking = true;
+	TestFalse(TEXT("never while you're attacking"), D.IsValidNow(Step, Attacking, false));
+	TestEqual(TEXT("never picked while you're attacking"), Picks(D, Attacking, 600).FindRef(Step), 0);
+	TestTrue(TEXT("other attacks still fit"), D.IsValidNow(Swing, Attacking, false));
+
+	FBossPerception NoRoom = P;
+	NoRoom.bStepRoom = false;
+	TestEqual(TEXT("never picked with nowhere clear to go"), Picks(D, NoRoom, 600).FindRef(Step), 0);
+
+	{
+		FBossDirector Hit = D;
+		Hit.NoteBeatBroken();
+		FRandomStream Rng(5);
+		bool bStepped = false;
+		for (int32 i = 0; i < 200; ++i)
+		{
+			FBossDirector Copy = Hit;
+			const FBossDecision R = Copy.Decide(P, Rng);
+			bStepped |= R.Move == EBossMove::Attack && R.Action == Step;
+		}
+		TestFalse(TEXT("never right after a hit broke his beat"), bStepped);
+	}
+
+	FRandomStream Rng(11);
+	bool bStopped = false;
+	for (int32 i = 0; i < 500; ++i)
+	{
+		bStopped |= D.RollCombo(Step, Rng) < 0;
+	}
+	TestFalse(TEXT("its combo roll never stops after it"), bStopped);
+
+	// Both follow-ups cooling down: none of its combos can play, so it doesn't fit.
+	{
+		TArray<FBossOption> O = PhaseOne();
+		O[Swing].Cooldown = 5.f;
+		O[Crushing].Cooldown = 5.f;
+		FBossOption S = Opt(Step, 0.f, 380.f, EBossAngleRule::FrontAndSides, { 5.f, 5.f, 0.f, 0.f }, 8.f);
+		S.bIsStep = true;
+		O.Add(S);
+		TArray<FBossComboOption> C = CombosAF();
+		C.Add(Combo(6, Step, { Swing }));
+		C.Add(Combo(7, Step, { Crushing }));
+		FBossDirector Busy;
+		Busy.Init(MoveTemp(O), MoveTemp(C), FBossDirectorTuning());
+		Busy.Observe(P, true, 0.1f);
+		Busy.NoteStepStarted(Swing);
+		Busy.NoteStepStarted(Crushing);
+		TestFalse(TEXT("with both follow-ups cooling down it doesn't fit"), Busy.IsValidNow(Step, P, false));
+		Busy.Observe(P, true, 6.f);
+		TestTrue(TEXT("once they're ready it fits again"), Busy.IsValidNow(Step, P, false));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorActionMajors, "BossTest.Boss.Director.ActionMajors", DirectorTestFlags)
+bool FDirectorActionMajors::RunTest(const FString& Parameters)
+{
+	// A long action (the Harvest) can count as two big attacks on its own, so his breather follows it at once; an
+	// ordinary one counts as one, and a combo counts as the bigger of its own count and its opener's.
+	TArray<FBossOption> O = PhaseOne();
+	O[Double].Majors = 2;
+	FBossDirector D;
+	D.Init(O, CombosAF(), FBossDirectorTuning());
+	D.NoteCommitted(Double, -1);
+	TestEqual(TEXT("a two-major action: the breather right after it"), D.PauseAfterAttack(), FBossDirectorTuning().Breather);
+	D.NoteCommitted(Swing, -1);
+	TestEqual(TEXT("an ordinary one: the short pause"), D.PauseAfterAttack(), FBossDirectorTuning().CommitPause);
+	D.NoteCommitted(Swing, -1);
+	TestEqual(TEXT("two ordinary ones: the breather"), D.PauseAfterAttack(), FBossDirectorTuning().Breather);
+	return true;
+}
+
+namespace
+{
+	// Phase one's moves with strings: the Swing can go on into Reverse Sweep, Crushing Overhead, the Advance or a step
+	// (id 9, which goes on into the Swing); Reverse Sweep ends a string. Phase two's chances: 95%, 80%, 60%, 40%.
+	FBossDirector MakeChained(bool bCrushingCools = false)
+	{
+		TArray<FBossOption> O = PhaseOne();
+		O[Crushing].Cooldown = bCrushingCools ? 5.f : 0.f;
+		O[Swing].Chains = { { Reverse, 1.f }, { Crushing, 1.f }, { Advance, 1.f }, { Swing, 1.f }, { Step, 1.f } };
+		FBossOption S = Opt(Step, 0.f, 380.f, EBossAngleRule::FrontAndSides, { 0.5f, 0.5f, 0.f, 0.f });
+		S.bIsStep = true;
+		S.Chains = { { Swing, 1.f } };
+		O.Add(S);
+		FBossDirectorTuning T;
+		T.ChainChances = { 0.95f, 0.8f, 0.6f, 0.4f };
+		FBossDirector D;
+		D.Init(MoveTemp(O), TArray<FBossComboOption>(), T);
+		return D;
+	}
+
+	// How often each result comes up over many chain points (the director's state is copied for each).
+	TMap<int32, int32> ChainPicks(const FBossDirector& Base, int32 From, int32 Length, const FBossPerception& P, int32 Count = 2000)
+	{
+		FRandomStream Rng(31);
+		TMap<int32, int32> Out;
+		for (int32 i = 0; i < Count; ++i)
+		{
+			Out.FindOrAdd(Base.PickChain(From, Length, P, Rng))++;
+		}
+		return Out;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorChainPicksWhatFits, "BossTest.Boss.Director.ChainPicksWhatFits", DirectorTestFlags)
+bool FDirectorChainPicksWhatFits::RunTest(const FString& Parameters)
+{
+	// Strings: at each chain point he goes on less often the longer the string is, only into moves that fit right then
+	// (in reach, off cooldown, not the same move again), a step always goes on, and never while you're down.
+	FBossDirector D = MakeChained();
+	const FBossPerception Close = See(150.f);
+	D.Observe(Close, false, 0.1f);
+	const int32 N = 2000;
+	auto GoesOn = [&](int32 Length) { const TMap<int32, int32> R = ChainPicks(D, Swing, Length, Close, N); return 1.f - R.FindRef(-1) / static_cast<float>(N); };
+	TestEqual(TEXT("after move 1 he goes on 95% of the time"), GoesOn(1), 0.95f, 0.02f);
+	TestEqual(TEXT("after move 2, 80%"), GoesOn(2), 0.8f, 0.03f);
+	TestEqual(TEXT("after move 4, 40%"), GoesOn(4), 0.4f, 0.03f);
+	TestEqual(TEXT("never past 5 moves"), GoesOn(5), 0.f, 0.001f);
+
+	const TMap<int32, int32> AtClose = ChainPicks(D, Swing, 1, Close, N);
+	TestTrue(TEXT("up close: Reverse Sweep and Crushing Overhead come up"), AtClose.FindRef(Reverse) > 0 && AtClose.FindRef(Crushing) > 0);
+	TestEqual(TEXT("never the Advance, which only fits from 4 m"), AtClose.FindRef(Advance), 0);
+	TestEqual(TEXT("never the same move again"), AtClose.FindRef(Swing), 0);
+	TestTrue(TEXT("a step comes up when you're not attacking"), AtClose.FindRef(Step) > 0);
+
+	FBossPerception Attacking = Close;
+	Attacking.bPlayerAttacking = true;
+	TestEqual(TEXT("never a step while you're attacking"), ChainPicks(D, Swing, 1, Attacking, N).FindRef(Step), 0);
+	FBossPerception NoRoom = Close;
+	NoRoom.bStepRoom = false;
+	TestEqual(TEXT("never a step with nowhere to go"), ChainPicks(D, Swing, 1, NoRoom, N).FindRef(Step), 0);
+
+	FBossDirector Far = MakeChained();
+	const FBossPerception At7m = See(700.f);
+	Far.Observe(At7m, false, 0.1f);
+	const TMap<int32, int32> FromFar = ChainPicks(Far, Swing, 1, At7m, N);
+	TestTrue(TEXT("you backed off to 7 m: only the Advance fits, so that's what he goes on into"),
+		FromFar.FindRef(Advance) > 0 && FromFar.FindRef(Reverse) == 0 && FromFar.FindRef(Crushing) == 0);
+
+	FBossDirector Cooling = MakeChained(true);
+	Cooling.Observe(Close, false, 0.1f);
+	Cooling.NoteStepStarted(Crushing);
+	TestEqual(TEXT("not a move that's cooling down"), ChainPicks(Cooling, Swing, 1, Close, N).FindRef(Crushing), 0);
+
+	FBossPerception Down = Close;
+	Down.bPlayerDown = true;
+	TestEqual(TEXT("never while you're down"), ChainPicks(D, Swing, 1, Down, N).FindRef(-1), N);
+	TestEqual(TEXT("Reverse Sweep ends a string"), ChainPicks(D, Reverse, 1, Close, N).FindRef(-1), N);
+	TestEqual(TEXT("a step always goes on, even as a string's fifth move"), ChainPicks(D, Step, 5, Close, N).FindRef(Swing), N);
+
+	FRandomStream A(9), B(9);
+	bool bSame = true;
+	for (int32 i = 0; i < 200; ++i)
+	{
+		bSame &= D.PickChain(Swing, 1 + i % 4, Close, A) == D.PickChain(Swing, 1 + i % 4, Close, B);
+	}
+	TestTrue(TEXT("the same seed gives the same strings"), bSame);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorPhaseTwoRhythm, "BossTest.Boss.Director.PhaseTwoRhythm", DirectorTestFlags)
+bool FDirectorPhaseTwoRhythm::RunTest(const FString& Parameters)
+{
+	// Phase two's rhythm: every move of a string counts, and the breather (0.6 s) only comes once he's done four moves.
+	FBossDirectorTuning T;
+	T.Breather = 0.6f;
+	T.MajorsBeforeBreather = 4;
+	FBossDirector D;
+	D.Init(PhaseOne(), TArray<FBossComboOption>(), T);
+	D.NoteCommitted(Swing, -1);
+	D.NoteChained(Reverse);
+	D.NoteChained(Crushing);
+	TestEqual(TEXT("a three-move string: the short pause"), D.PauseAfterAttack(), T.CommitPause);
+	D.NoteCommitted(Swing, -1);
+	TestEqual(TEXT("the fourth move: the breather"), D.PauseAfterAttack(), 0.6f);
+	D.NoteCommitted(Swing, -1);
+	TestEqual(TEXT("and the count starts again"), D.PauseAfterAttack(), T.CommitPause);
+	return true;
+}
+
 #endif

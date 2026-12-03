@@ -47,12 +47,17 @@ public:
 	// Queues a combo's follow-up to start this far into the running attack's recovery. CanContinue is asked once, then;
 	// if it refuses, the queue clears and the running attack plays its full recovery.
 	void QueueNextAt(UAttackDefinition* Next, float ExtraHold, float ChainIntoRecovery);
+	// Queues a decision instead of a set follow-up (a string): this far into the running attack's recovery, ChooseNext is
+	// asked what comes next, in the same tick, so there's no frame without armour. It can answer nothing: then the attack
+	// plays its full recovery.
+	void QueueDecisionAt(float ChainIntoRecovery);
+	TFunction<UAttackDefinition*(float& OutExtraHold)> ChooseNext;
 	void ClearQueue();
 	// Swaps the running attack for one on the same clip with the same windup and hit window but a different recovery
 	// (when your guard breaks on his first hit, he stops). Only before the hit window ends; clears the queue.
 	// The hits already landed are kept.
 	bool SwapRecovery(UAttackDefinition* SameClip);
-	bool HasQueued() const { return QueuedNext != nullptr; }
+	bool HasQueued() const { return QueuedNext != nullptr || bQueuedDecision; }
 	TFunction<bool()> CanContinue;
 	FOnAttackStepStarted OnStepStarted;
 
@@ -103,6 +108,9 @@ public:
 	bool IsLunging() const;
 	FVector GetLungeTarget() const { return LungeTarget; }
 
+	// Where a Point-aimed lunge goes (Soul Step's sidestep). Set it right after StartAttack; the attack's end clears it.
+	void SetLungePoint(const FVector& Point) { LungePoint = Point; bHasLungePoint = true; }
+
 	// Keeps an intercepting dash inside the arena: it aims no further than Radius from Centre.
 	void SetArena(const FVector& Centre, float Radius) { ArenaCentre = Centre; ArenaRadius = Radius; }
 
@@ -152,6 +160,8 @@ private:
 	bool bBranchResolved = false;
 	float BranchWait = 0.f;
 	uint16 LungeId = 0; // root motion source id, 0 when none is running
+	TSharedPtr<struct FRootMotionSource_MoveToDynamicForce> FollowingLunge; // an eased lunge whose end can still move
+	void FollowTarget(float Step);
 	EAttackSpan CurrentSpan = EAttackSpan::Main;
 	bool bDeliveryDone = false;
 	bool bStruckTarget = false;     // bStrikesTarget: its one hit has resolved
@@ -167,6 +177,7 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UAttackDefinition> QueuedNext;
+	bool bQueuedDecision = false; // ChooseNext picks the follow-up at the chain point
 	float QueuedHold = 0.f;
 	float QueuedChainAt = -1.f; // when in the running attack's recovery it starts; below 0: when the attack ends
 
@@ -179,6 +190,8 @@ private:
 	UPROPERTY()
 	TObjectPtr<UParticleSystemComponent> TrailComponent; // one, reused: the trail effect needs to be attached to the mesh
 	FVector LungeTarget = FVector::ZeroVector;
+	FVector LungePoint = FVector::ZeroVector;
+	bool bHasLungePoint = false;
 	FVector ArenaCentre = FVector::ZeroVector;
 	float ArenaRadius = 0.f; // 0: no arena
 

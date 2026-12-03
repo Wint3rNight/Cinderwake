@@ -158,6 +158,7 @@ void ABossCharacter::BeginPlay()
 	ApplyScale();
 	Attacks->MontageSlot = MontageSlot;
 	Attacks->SetArena(ArenaCentre, WallRadius - GetCapsuleComponent()->GetScaledCapsuleRadius()); // so his dash stops short of the wall
+	StepAfterimages.Make(this, GetMesh(), AfterimageMaterial, AfterimageCount, AfterimageColor);
 
 	// Tick order, same as the player: combatant (ends hit-stop, runs the stagger clock), then attacks (swing, turning,
 	// lunge), then this character (state and requests), then movement, then the mesh.
@@ -181,6 +182,7 @@ void ABossCharacter::BeginPlay()
 	InitDirector();
 	Analyzer.Init(FAnalyzerTuning());
 	Attacks->CanContinue = [this]() { return CanContinuePlan(); };
+	Attacks->ChooseNext = [this](float& OutExtraHold) { return ChooseChain(OutExtraHold); };
 	Attacks->OnStepStarted.AddUObject(this, &ABossCharacter::OnStepStarted);
 	Attacks->OnSweepResolved.AddUObject(this, &ABossCharacter::OnOwnSweep);
 	if (Actions.Num() == 0)
@@ -291,6 +293,7 @@ void ABossCharacter::Tick(float DeltaSeconds)
 	if (Now != EBossState::Dormant)
 	{
 		ObservePlayer(ClampAttackStep(DeltaSeconds));
+		TrySidestep();
 	}
 	const bool bInFight = Now != EBossState::Intro && Now != EBossState::Paused && Now != EBossState::Dead && Now != EBossState::Dormant
 		&& Now != EBossState::Transformation;
@@ -371,6 +374,21 @@ void ABossCharacter::Tick(float DeltaSeconds)
 		const EBossState S = States.GetState();
 		SetExposed((S == EBossState::Attack && Attacks->IsExposed())
 			|| (S == EBossState::CastBroken && BrokenExposureNow > 0.f && States.GetStateTime() >= CastBrokenTime));
+	}
+
+	// Afterimages while a step bursts, on the step's own clock (it pauses in hit-stop like the step), from the moment it
+	// starts moving.
+	{
+		const UAttackDefinition* Running = States.GetState() == EBossState::Attack ? Attacks->GetCurrent() : nullptr;
+		const bool bStepping = Running && Running->bAfterimages;
+		if (bStepping && Attacks->GetInstanceId() != AfterimageInstance)
+		{
+			AfterimageInstance = Attacks->GetInstanceId();
+			StepAfterimages.Restart();
+		}
+		const float Burst = bStepping ? Attacks->GetElapsed()
+			- LungeWindow(Running->GetTiming(), Running->LungeStartsBeforeActive, Running->LungeEndsIntoActive).Start : 0.f;
+		StepAfterimages.Tick(DeltaSeconds, Burst, bStepping, AfterimageInterval, AfterimageLife, AfterimageOpacity);
 	}
 
 	// The arena darkens toward its target over DarkenTime.
@@ -497,7 +515,7 @@ void ABossCharacter::OnPlayerHit(const FHitOutcome& Outcome, AActor* Attacker)
 
 bool ABossCharacter::TryPosture()
 {
-	if (!PostureClip || !Player())
+	if (!PostureClip || !Player() || Phase == 2) // phase two never stops to show off
 	{
 		return false;
 	}
@@ -700,7 +718,7 @@ void ABossCharacter::Evaluate()
 	}
 	if (Actions.Num() > 0)
 	{
-		const FBossDecision D = Director.Decide(Perception(), Rng);
+		const FBossDecision D = Director.Decide(Perception(true), Rng);
 		LastWhy = D.Why;
 		// A circle picked again after a band change keeps its direction and remaining time, so standing on an edge can't
 		// reroll it. Any other pick starts fresh.
@@ -721,7 +739,7 @@ void ABossCharacter::Evaluate()
 		switch (D.Move)
 		{
 		case EBossMove::Attack:
-			if (D.bReadingBeat && ReadingClip)
+			if (D.bReadingBeat && ReadingClip && Phase == 1) // phase two doesn't pause to show he noticed
 			{
 				// A habit drove this pick: he shows he noticed, then plays it (TickReading).
 				ReadAction = D.Action;
@@ -976,8 +994,10 @@ void ABossCharacter::TickAttack()
 	// A swing that presses in: until its lunge starts, he glides toward you at his glide speed whenever you're beyond its
 	// lunge's stop distance plus a little (counting the slide it takes him to stop), so walking away from the windup
 	// doesn't take you out of reach. Up close he stays put and the lunge does the rest. Planted swings never move here:
-	// those you can outrun.
-	const float Slide = FMath::Square(GetVelocity().Size2D()) / (2.f * FMath::Max(LiveGlideAcceleration, 1.f));
+	// those you can outrun. The slide counts how fast he's closing on you, not his own speed, or a runner would make him
+	// stop early.
+	const float Closing = Player() ? FVector::DotProduct(GetVelocity(), (Player()->GetActorLocation() - GetActorLocation()).GetSafeNormal2D()) - PlayerAwaySpeed() : 0.f;
+	const float Slide = FMath::Square(FMath::Max(0.f, Closing)) / (2.f * FMath::Max(LiveGlideAcceleration, 1.f));
 	if (const UAttackDefinition* Pressing = Attacks->GetCurrent(); Pressing && Pressing->bPressesIn && Attacks->IsBeforeLunge() && Player() && !PlayerDown()
 		&& EdgeDistanceToPlayer() - Slide > Pressing->LungeStopDistance + PressSlack)
 	{
@@ -1083,6 +1103,7 @@ void ABossCharacter::OnStateChanged(EBossState From, EBossState To)
 		break; // the glide carries on into another movement; Neutral, Turn and attacks stop it
 	case EBossState::Attack:
 		FlushSwing();
+		EndActionEffect();
 		if (Attacks->IsAttacking())
 		{
 			Attacks->StopAttack(0.15f); // interrupted: a stagger, death or a timeout (clears his armour and the queue)
@@ -1127,21 +1148,16 @@ void ABossCharacter::OnStateChanged(EBossState From, EBossState To)
 		if (PendingAttack && Plan.Num() > 0)
 		{
 			Attacks->StartAttack(PendingAttack, Player(), PendingAttack->BlendIn, PendingAttack->bEaseBlendIn, Plan[0].ExtraHold);
+			if (bPendingStepPoint)
+			{
+				Attacks->SetLungePoint(PendingStepPoint); // a step: where it goes was picked with it
+				bPendingStepPoint = false;
+			}
+			StartActionEffect(CurrentAction);
 			StepIndex = 0;
 			Director.NoteCommitted(CurrentAction, CurrentCombo);
 			Director.NoteStepStarted(CurrentAction);
-			if (Plan.IsValidIndex(1))
-			{
-				const FPlannedStep& Next = Plan[1];
-				if (Next.ChainIntoRecovery >= 0.f)
-				{
-					Attacks->QueueNextAt(Next.Attack, Next.ExtraHold, Next.ChainIntoRecovery);
-				}
-				else
-				{
-					Attacks->QueueNext(Next.Attack, Next.ExtraHold);
-				}
-			}
+			QueueAfterStep();
 			if (Actions.IsValidIndex(CurrentAction) && Actions[CurrentAction].CastBreakThreshold > 0.f)
 			{
 				Combatant->State.Cast.Open(Actions[CurrentAction].CastBreakThreshold);
@@ -1311,6 +1327,7 @@ void ABossCharacter::OnHitResolved(const FHitOutcome& Outcome, AActor* Attacker)
 void ABossCharacter::InitDirector()
 {
 	// The director sees each action by its index in Actions, and each combo by its index in Combos (names resolved).
+	auto IndexOf = [this](FName Name) { return Actions.IndexOfByPredicate([Name](const FBossAction& A) { return A.Name == Name; }); };
 	TArray<FBossOption> Options;
 	for (int32 i = 0; i < Actions.Num(); ++i)
 	{
@@ -1325,8 +1342,19 @@ void ABossCharacter::InitDirector()
 		O.Cooldown = A.Cooldown;
 		O.bNeedsPunishTrigger = A.bNeedsPunishTrigger;
 		O.Habits = A.Counters.Mask();
+		O.bIsStep = A.bIsStep;
+		O.Majors = FMath::Max(1, A.Majors);
+		for (const FBossChainLink& L : A.Chains)
+		{
+			const int32 To = IndexOf(L.Action);
+			if (To == INDEX_NONE)
+			{
+				UE_LOG(LogBossTest, Error, TEXT("%s: %s's string names an action he doesn't have: %s"), *GetName(), *A.Name.ToString(), *L.Action.ToString());
+				continue;
+			}
+			O.Chains.Add({ To, L.Weight });
+		}
 	}
-	auto IndexOf = [this](FName Name) { return Actions.IndexOfByPredicate([Name](const FBossAction& A) { return A.Name == Name; }); };
 	TArray<FBossComboOption> ComboOptions;
 	ComboNames.Reset();
 	for (int32 c = 0; c < Combos.Num(); ++c)
@@ -1365,11 +1393,18 @@ void ABossCharacter::InitDirector()
 	if (Phase == 2)
 	{
 		Tuning.ApproachWeights = { 0.f, 0.6f, 0.8f, 1.0f }; // section 10's phase-two approach row
+		// Ruthless (step 9d): strings that go on, a short rest only after a few moves, little circling, no backing off.
+		Tuning.CircleWeights = { 0.2f, 0.3f, 0.2f, 0.f };
+		Tuning.RepositionWeights = { 0.f, 0.f, 0.f, 0.f };
+		Tuning.MustAttackAfter = PhaseTwoMustAttackAfter;
+		Tuning.Breather = PhaseTwoBreather;
+		Tuning.MajorsBeforeBreather = FMath::Max(1, PhaseTwoMovesBeforeRest);
+		Tuning.ChainChances = PhaseTwoChainChances;
 	}
 	Director.Init(MoveTemp(Options), MoveTemp(ComboOptions), Tuning);
 }
 
-FBossPerception ABossCharacter::Perception() const
+FBossPerception ABossCharacter::Perception(bool bForDecision) const
 {
 	FBossPerception P;
 	P.EdgeCm = EdgeDistanceToPlayer();
@@ -1378,8 +1413,110 @@ FBossPerception ABossCharacter::Perception() const
 	P.bPunishTrigger = PunishReady();
 	P.bAnswerHeal = Analyzer.IsHealingSeen();
 	P.AwaySpeed = PlayerAwaySpeed();
+	// Attacking now, or a quarter second ago: what he could have seen, so a step never answers your button.
+	P.bPlayerAttacking = GetWorld()->GetTimeSeconds() - LastPlayerAttackTime <= 0.25;
+	P.bStepRoom = !bForDecision || !HasStepAction() || StepChoices().Num() > 0;
 	P.Habits = bHabitOverride ? HabitOverride : Analyzer.GetSnapshot();
 	return P;
+}
+
+void ABossCharacter::TrySidestep()
+{
+	// Isshin's sidestep: he sees one of your slow attacks start (a quarter second late, like a person would) and, rarely,
+	// bursts aside; his string follows. Never in answer to a light, never while he's busy. Each attack is considered once.
+	const APlayerCharacter* P = Cast<APlayerCharacter>(Player());
+	const UAttackComponent* Theirs = P ? P->GetAttacks() : nullptr;
+	if (Phase != 2 || !bAIEnabled || !Theirs || !Theirs->IsAttacking() || Theirs->GetElapsed() < 0.25f || Theirs->GetInstanceId() == SidestepSeenAttack)
+	{
+		return;
+	}
+	SidestepSeenAttack = Theirs->GetInstanceId();
+	const int32 Step = Actions.IndexOfByPredicate([](const FBossAction& A) { return A.bIsStep; });
+	const EBossState S = States.GetState();
+	FSidestepInputs In;
+	In.bSlowAttackSeen = Theirs->GetCurrent() && Theirs->GetCurrent()->GetTiming().Windup >= SidestepMinWindup;
+	In.bFree = Step != INDEX_NONE && Director.GetCooldownLeft(Step) <= 0.f && (S == EBossState::Neutral || S == EBossState::Circle
+		|| S == EBossState::Approach || S == EBossState::Reposition || S == EBossState::Evaluate);
+	if (!In.bSlowAttackSeen || !In.bFree)
+	{
+		return; // nothing to roll, so your lights never shift his rolls
+	}
+	In.EdgeCm = EdgeDistanceToPlayer();
+	In.AngleDeg = AngleToPlayer();
+	In.bRoom = StepChoices().Num() > 0;
+	In.SinceLast = static_cast<float>(GetWorld()->GetTimeSeconds() - LastSidestepTime);
+	In.Cooldown = SidestepCooldown;
+	In.Chance = SidestepChance;
+	In.Roll = Rng.FRand();
+	In.MaxEdge = Actions[Step].MaxRange;
+	if (ShouldSidestep(In) && StartAction(Step, TEXT("sidestepped your attack"), EBossPriority::CommittedAttack))
+	{
+		LastSidestepTime = GetWorld()->GetTimeSeconds();
+	}
+}
+
+bool ABossCharacter::HasStepAction() const
+{
+	return Actions.ContainsByPredicate([](const FBossAction& A) { return A.bIsStep; });
+}
+
+TArray<FSoulStepChoice, TInlineAllocator<3>> ABossCharacter::StepChoices() const
+{
+	TArray<FSoulStepChoice, TInlineAllocator<3>> Clear;
+	const ACharacter* P = Player();
+	if (!P)
+	{
+		return Clear;
+	}
+	FSoulStepInputs In;
+	In.Boss = GetActorLocation();
+	In.Player = P->GetActorLocation();
+	In.PlayerVelocity = P->GetVelocity();
+	In.BossRadius = GetCapsuleComponent()->GetScaledCapsuleRadius();
+	In.PlayerRadius = P->GetCapsuleComponent()->GetScaledCapsuleRadius();
+	In.ArenaCentre = ArenaCentre;
+	In.ArenaRadius = ArenaRadius;
+	In.Distance = StepDistance;
+	In.MinGap = StepMinGap;
+	In.HugGap = StepHugGap;
+	In.CirclingSpeed = StepCirclingSpeed;
+	In.bPreferRight = bStepPreferRight;
+	// Only paths his capsule can travel: nothing in the way (you, the wall, anything placed in the arena). The sweep is
+	// lifted off the floor so the floor itself never counts.
+	const float Half = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FCollisionShape Shape = FCollisionShape::MakeCapsule(In.BossRadius, FMath::Max(In.BossRadius, Half - 10.f));
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(SoulStep), false, this);
+	const FVector Lift(0.f, 0.f, 10.f);
+	for (const FSoulStepChoice& C : PlanSoulStep(In))
+	{
+		FHitResult Hit;
+		if (!GetWorld()->SweepSingleByChannel(Hit, In.Boss + Lift, C.End + Lift, FQuat::Identity, ECC_Pawn, Shape, Params))
+		{
+			Clear.Add(C);
+		}
+	}
+	return Clear;
+}
+
+void ABossCharacter::StartActionEffect(int32 Action)
+{
+	if (bActionEffectOn || !Actions.IsValidIndex(Action) || !Actions[Action].LastingEffect)
+	{
+		return;
+	}
+	bActionEffectOn = true;
+	ActionFX = UGameplayStatics::SpawnEmitterAttached(Actions[Action].LastingEffect, GetMesh(), Actions[Action].LastingEffectSocket,
+		FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::SnapToTarget, false);
+}
+
+void ABossCharacter::EndActionEffect()
+{
+	if (ActionFX)
+	{
+		ActionFX->Deactivate(); // what's spawned fades on its own
+		ActionFX = nullptr;
+	}
+	bActionEffectOn = false;
 }
 
 bool ABossCharacter::CanContinuePlan() const
@@ -1469,7 +1606,7 @@ void ABossCharacter::TickReading(float DeltaSeconds)
 		return;
 	}
 	// The counter, if it still fits; otherwise a fresh look (you moved while he was reading you).
-	if (!PlayerDown() && Director.IsValidNow(ReadAction, Perception(), false)
+	if (!PlayerDown() && Director.IsValidNow(ReadAction, Perception(true), false)
 		&& StartAction(ReadAction, TEXT("after reading you: ") + ReadWhy, EBossPriority::CommittedAttack, -1, -1, true))
 	{
 		return;
@@ -1484,20 +1621,98 @@ void ABossCharacter::OnOwnSweep(const FHitOutcome& Outcome, AActor* Victim, uint
 		Swing.Outcome = Outcome.Result == EHitResult::Hit ? TEXT("hit") : Outcome.Result == EHitResult::Blocked ? TEXT("blocked")
 			: Outcome.Result == EHitResult::PerfectGuard ? TEXT("perfect guard") : Outcome.Result == EHitResult::Dodged ? TEXT("through your i-frames") : TEXT("other");
 	}
-	// Your guard broke on the action's first hit: he stops there instead of going on, so the second hit can't land
-	// while you're stunned.
+	// Your guard broke and another hit was coming: he stops there instead of going on, so it can't land while you're
+	// stunned. An action's first hit uses the action's guard-break recovery; any hit can carry its own stop version.
 	const APlayerCharacter* P = Cast<APlayerCharacter>(Victim);
-	if (Outcome.Result != EHitResult::Blocked || !P || P->GetActions().GetState() != EPlayerState::GuardBroken || StepIndex != 0 || Plan.Num() < 2
-		|| !Actions.IsValidIndex(CurrentAction) || !Actions[CurrentAction].GuardBreakRecovery)
+	if (Outcome.Result != EHitResult::Blocked || !P || P->GetActions().GetState() != EPlayerState::GuardBroken || !Plan.IsValidIndex(StepIndex + 1))
 	{
 		return;
 	}
-	if (Attacks->SwapRecovery(Actions[CurrentAction].GuardBreakRecovery))
+	UAttackDefinition* Stop = StepIndex == 0 && Actions.IsValidIndex(CurrentAction) ? Actions[CurrentAction].GuardBreakRecovery.Get() : nullptr;
+	if (!Stop && Attacks->GetCurrent())
 	{
-		Plan.SetNum(1);
+		Stop = Attacks->GetCurrent()->StopVersion.Get();
+	}
+	if (Stop && Attacks->SwapRecovery(Stop))
+	{
+		Plan.SetNum(StepIndex + 1); // nothing after this hit
 		const float Left = Attacks->GetTimeToFree();
 		States.NextStep(TEXT("guard broken: he stops"), Left + 1.f);
 	}
+}
+
+int32 ABossCharacter::AppendAction(TArray<FPlannedStep>& Into, int32 ActionIndex, float ChainIntoRecovery, int32 Forced, UAttackDefinition* Own)
+{
+	const FBossAction& A = Actions[ActionIndex];
+	if (A.Variants.Num() == 0)
+	{
+		return -1;
+	}
+	// A step picks where it goes now: the side is its version, and the spot goes to its lunge once the attack starts.
+	if (A.bIsStep && !Own)
+	{
+		const TArray<FSoulStepChoice, TInlineAllocator<3>> Choices = StepChoices();
+		if (Choices.Num() == 0)
+		{
+			UE_LOG(LogBossTest, Log, TEXT("Sevarog: %s has nowhere clear to go"), *A.Name.ToString());
+			return -1; // before any roll, so a step that can't go never shifts his later rolls
+		}
+		const FSoulStepChoice* Choice = &Choices[0];
+		for (const FSoulStepChoice& C : Choices)
+		{
+			if (static_cast<int32>(C.Side) == Forced)
+			{
+				Choice = &C; // tests and debugging can ask for a side, if it's clear
+			}
+		}
+		Forced = static_cast<int32>(Choice->Side);
+		PendingStepPoint = Choice->End;
+	}
+	// Its version is picked now, and its last step gets that version's random hold. A version that answers one of your
+	// habits is more likely.
+	auto Chance = [this](const FBossActionVariant& V) { return FMath::Max(0.f, V.Chance) * HabitScale(V.Counters.Mask(), Analyzer.GetSnapshot(), FHabitCaps()); };
+	float Total = 0.f;
+	for (const FBossActionVariant& V : A.Variants)
+	{
+		Total += Chance(V);
+	}
+	float Roll = Rng.FRand() * Total;
+	int32 Pick = A.Variants.Num() - 1;
+	for (int32 i = 0; i < A.Variants.Num(); ++i)
+	{
+		Roll -= Chance(A.Variants[i]);
+		if (Roll <= 0.f)
+		{
+			Pick = i;
+			break;
+		}
+	}
+	if (A.Variants.IsValidIndex(Forced))
+	{
+		Pick = Forced; // tests and debugging (the roll still ran, so later rolls don't shift)
+	}
+	const FBossActionVariant& V = A.Variants[Pick];
+	const float Hold = V.HoldExtraMax > V.HoldExtraMin ? Rng.FRandRange(V.HoldExtraMin, V.HoldExtraMax) : V.HoldExtraMin;
+	if (Own)
+	{
+		// A combo's own version of the action replaces the usual pick (the rolls above still ran, so later rolls don't shift).
+		FPlannedStep& Step = Into.AddDefaulted_GetRef();
+		Step.Attack = Own;
+		Step.Action = ActionIndex;
+		Step.bFirstOfAction = true;
+		Step.ChainIntoRecovery = ChainIntoRecovery;
+		return Pick;
+	}
+	for (int32 s = 0; s < V.Steps.Num(); ++s)
+	{
+		FPlannedStep& Step = Into.AddDefaulted_GetRef();
+		Step.Attack = V.Steps[s];
+		Step.Action = ActionIndex;
+		Step.bFirstOfAction = s == 0;
+		Step.ChainIntoRecovery = s == 0 ? ChainIntoRecovery : -1.f;
+		Step.ExtraHold = s == V.Steps.Num() - 1 ? Hold : 0.f;
+	}
+	return Pick;
 }
 
 bool ABossCharacter::StartAction(int32 Index, const FString& Reason, EBossPriority Priority, int32 Combo, int32 ForcedVariant, bool bRollCombo)
@@ -1506,73 +1721,42 @@ bool ABossCharacter::StartAction(int32 Index, const FString& Reason, EBossPriori
 	{
 		return false; // checked before any roll, so a rejected request can't disturb the running action
 	}
-	// Lay out the action and, for a combo, each follow-up. Every action picks its version now, and its last step gets
-	// that version's random hold.
+	// Lay out the action and, for a combo, each follow-up. (A string's later moves are picked at its chain points.)
 	TArray<FPlannedStep> NewPlan;
-	auto AddAction = [this, &NewPlan](int32 ActionIndex, float ChainIntoRecovery, int32 Forced, UAttackDefinition* Own = nullptr) -> int32
+	const bool bStep = Actions[Index].bIsStep;
+	const int32 Picked = AppendAction(NewPlan, Index, -1.f, ForcedVariant);
+	if (Picked < 0)
 	{
-		const FBossAction& A = Actions[ActionIndex];
-		// A version that answers one of your habits is more likely.
-		auto Chance = [this](const FBossActionVariant& V) { return FMath::Max(0.f, V.Chance) * HabitScale(V.Counters.Mask(), Analyzer.GetSnapshot(), FHabitCaps()); };
-		float Total = 0.f;
-		for (const FBossActionVariant& V : A.Variants)
-		{
-			Total += Chance(V);
-		}
-		float Roll = Rng.FRand() * Total;
-		int32 Pick = A.Variants.Num() - 1;
-		for (int32 i = 0; i < A.Variants.Num(); ++i)
-		{
-			Roll -= Chance(A.Variants[i]);
-			if (Roll <= 0.f)
-			{
-				Pick = i;
-				break;
-			}
-		}
-		if (A.Variants.IsValidIndex(Forced))
-		{
-			Pick = Forced; // tests and debugging (the roll still ran, so later rolls don't shift)
-		}
-		const FBossActionVariant& V = A.Variants[Pick];
-		const float Hold = V.HoldExtraMax > V.HoldExtraMin ? Rng.FRandRange(V.HoldExtraMin, V.HoldExtraMax) : V.HoldExtraMin;
-		if (Own)
-		{
-			// A combo's own version of the action replaces the usual pick (the rolls above still ran, so later rolls don't shift).
-			FPlannedStep& Step = NewPlan.AddDefaulted_GetRef();
-			Step.Attack = Own;
-			Step.Action = ActionIndex;
-			Step.bFirstOfAction = true;
-			Step.ChainIntoRecovery = ChainIntoRecovery;
-			return Pick;
-		}
-		for (int32 s = 0; s < V.Steps.Num(); ++s)
-		{
-			FPlannedStep& Step = NewPlan.AddDefaulted_GetRef();
-			Step.Attack = V.Steps[s];
-			Step.Action = ActionIndex;
-			Step.bFirstOfAction = s == 0;
-			Step.ChainIntoRecovery = s == 0 ? ChainIntoRecovery : -1.f;
-			Step.ExtraHold = s == V.Steps.Num() - 1 ? Hold : 0.f;
-		}
-		return Pick;
-	};
-	const int32 Picked = AddAction(Index, -1.f, ForcedVariant);
+		return false;
+	}
 	if (bRollCombo)
 	{
 		// After picking the version: a version that ends the action alone gets no combo.
 		Combo = Actions[Index].Variants[Picked].bEndsAlone ? -1 : Director.RollCombo(Index, Rng);
+	}
+	if (bStep && !Combos.IsValidIndex(Combo) && Actions[Index].Chains.Num() == 0)
+	{
+		// A step never plays alone. With no string to go on into, a forced one rolls its combo here, and if the roll
+		// can't pick (a test pinned it), it takes the first of its combos.
+		Combo = Director.RollCombo(Index, Rng);
+		if (!Combos.IsValidIndex(Combo))
+		{
+			Combo = Combos.IndexOfByPredicate([this, Index](const FBossCombo& C) { return C.Opener == Actions[Index].Name; });
+		}
+		if (!Combos.IsValidIndex(Combo))
+		{
+			return false;
+		}
 	}
 	if (Combos.IsValidIndex(Combo))
 	{
 		for (const FBossComboLink& Link : Combos[Combo].FollowUps)
 		{
 			const int32 F = Actions.IndexOfByPredicate([&Link](const FBossAction& A) { return A.Name == Link.Action; });
-			if (F == INDEX_NONE || Actions[F].Variants.Num() == 0)
+			if (F == INDEX_NONE || AppendAction(NewPlan, F, Link.ChainIntoRecovery, -1, Link.Attack) < 0)
 			{
 				break;
 			}
-			AddAction(F, Link.ChainIntoRecovery, -1, Link.Attack);
 		}
 	}
 	if (NewPlan.Num() == 0 || !NewPlan[0].Attack)
@@ -1583,11 +1767,14 @@ bool ABossCharacter::StartAction(int32 Index, const FString& Reason, EBossPriori
 	PendingAttack = Plan[0].Attack;
 	CurrentAction = Index;
 	CurrentCombo = Combos.IsValidIndex(Combo) ? Combo : -1;
+	StringLength = 1;
 	const float Timeout = Plan[0].Attack->GetTiming().Total() + Plan[0].ExtraHold + 1.f;
 	const FString Label = FString::Printf(TEXT("%s%s: %s"), *Actions[Index].Name.ToString(),
 		CurrentCombo >= 0 ? *FString::Printf(TEXT(" (combo %s)"), *ComboNames[CurrentCombo].ToString()) : TEXT(""), *Reason);
+	bPendingStepPoint = bStep;
 	if (!States.Request(EBossState::Attack, Priority, Label, Timeout))
 	{
+		bPendingStepPoint = false;
 		PendingAttack = nullptr;
 		Plan.Reset();
 		CurrentAction = -1;
@@ -1595,7 +1782,65 @@ bool ABossCharacter::StartAction(int32 Index, const FString& Reason, EBossPriori
 		return false;
 	}
 	LastAction = Index;
+	if (bStep)
+	{
+		bStepPreferRight = !bStepPreferRight; // when neither side is better, he alternates
+	}
 	return true;
+}
+
+UAttackDefinition* ABossCharacter::ChooseChain(float& OutExtraHold)
+{
+	// At the chain point of a string's latest move: go on with whatever fits right now, or stop. A waiting stagger stops
+	// it. With his AI off (a forced move) only a step goes on, since a step alone means nothing.
+	if (States.GetState() != EBossState::Attack || States.HasPendingSafePoint() || !Actions.IsValidIndex(CurrentAction)
+		|| (!bAIEnabled && !Actions[CurrentAction].bIsStep))
+	{
+		return nullptr;
+	}
+	const int32 Next = Director.PickChain(CurrentAction, StringLength, Perception(true), Rng);
+	if (!Actions.IsValidIndex(Next))
+	{
+		UE_LOG(LogBossTest, Log, TEXT("Sevarog: the string ends after %d moves, on %s"), StringLength, *Actions[CurrentAction].Name.ToString());
+		return nullptr;
+	}
+	const int32 First = Plan.Num();
+	if (AppendAction(Plan, Next, -1.f, -1) < 0 || !Plan.IsValidIndex(First) || !Plan[First].Attack)
+	{
+		Plan.SetNum(First);
+		return nullptr;
+	}
+	Plan[First].bChained = true;
+	if (Actions[Next].bIsStep)
+	{
+		bPendingStepPoint = true; // its spot goes to the lunge once it starts
+		bStepPreferRight = !bStepPreferRight;
+	}
+	++StringLength;
+	OutExtraHold = Plan[First].ExtraHold;
+	UE_LOG(LogBossTest, Log, TEXT("Sevarog: the string goes on, %s into %s (move %d)"), *Actions[CurrentAction].Name.ToString(),
+		*Actions[Next].Name.ToString(), StringLength);
+	return Plan[First].Attack;
+}
+
+void ABossCharacter::QueueAfterStep()
+{
+	if (Plan.IsValidIndex(StepIndex + 1))
+	{
+		const FPlannedStep& Next = Plan[StepIndex + 1];
+		if (Next.ChainIntoRecovery >= 0.f)
+		{
+			Attacks->QueueNextAt(Next.Attack, Next.ExtraHold, Next.ChainIntoRecovery);
+		}
+		else
+		{
+			Attacks->QueueNext(Next.Attack, Next.ExtraHold);
+		}
+	}
+	else if (Actions.IsValidIndex(CurrentAction) && Actions[CurrentAction].Chains.Num() > 0)
+	{
+		Attacks->QueueDecisionAt(Actions[CurrentAction].ChainAt); // the action's last step: the string goes on, or not, there
+	}
 }
 
 void ABossCharacter::OnStepStarted(const UAttackDefinition* Step, uint32 InstanceId)
@@ -1612,26 +1857,29 @@ void ABossCharacter::OnStepStarted(const UAttackDefinition* Step, uint32 Instanc
 	if (Planned && Planned->bFirstOfAction)
 	{
 		Director.NoteStepStarted(Planned->Action); // its cooldown starts when it really plays
+		if (Planned->bChained)
+		{
+			Director.NoteChained(Planned->Action);
+		}
 		CurrentAction = Planned->Action;
+		EndActionEffect();
+		StartActionEffect(CurrentAction);
 	}
-	if (Plan.IsValidIndex(StepIndex + 1))
+	if (bPendingStepPoint)
 	{
-		const FPlannedStep& Next = Plan[StepIndex + 1];
-		if (Next.ChainIntoRecovery >= 0.f)
-		{
-			Attacks->QueueNextAt(Next.Attack, Next.ExtraHold, Next.ChainIntoRecovery);
-		}
-		else
-		{
-			Attacks->QueueNext(Next.Attack, Next.ExtraHold);
-		}
+		Attacks->SetLungePoint(PendingStepPoint); // a step a string went on into: its spot was picked with it
+		bPendingStepPoint = false;
 	}
+	QueueAfterStep();
 }
 
 void ABossCharacter::ClearCombat()
 {
 	Delivery->ClearAll();
 	Attacks->ClearEffects();
+	EndActionEffect();
+	StepAfterimages.HideAll();
+	bPendingStepPoint = false;
 	Combatant->State.Cast.Close();
 	bCastOpen = false;
 }
@@ -2219,7 +2467,7 @@ void ABossCharacter::PostEditChangeProperty(FPropertyChangedEvent& Event)
 	// His movement, pauses, 60% line and the darkening's look are copied when play starts; copy them again.
 	ApplyScale();
 	ApplyPhaseValues(Phase);
-	Director.SetPauses(CommitPause, Breather, ComboStopShare);
+	Director.SetPauses(CommitPause, Phase == 2 ? PhaseTwoBreather : Breather, ComboStopShare);
 	if (Phase == 1)
 	{
 		Combatant->State.Health.Floor = PhaseTransitionHealth;
