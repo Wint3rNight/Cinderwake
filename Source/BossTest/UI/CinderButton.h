@@ -31,6 +31,11 @@ public:
 
 	void SetLabel(const FText& Text);
 	FText GetLabel() const;
+	// Smaller entries (the settings' tabs and key slots) use a smaller font and no bar.
+	void SetFontSize(int32 Size);
+	void SetBarShown(bool bShown);
+	// A chosen entry (the open tab) stays ember even without the focus.
+	void SetChosen(bool bChosen);
 	bool IsLit() const { return bFocused || bHovered; }
 	// Presses it the way a click, Enter or A would, through CommonUI's own handling (the tests use this).
 	void Press() { HandleButtonClicked(); }
@@ -50,4 +55,6 @@ private:
 
 	bool bHovered = false;
 	bool bFocused = false;
+	bool bChosen = false;
+	bool bBarShown = true;
 };

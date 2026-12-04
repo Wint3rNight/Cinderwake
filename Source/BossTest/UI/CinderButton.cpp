@@ -71,6 +71,30 @@ FText UCinderButton::GetLabel() const
 	return Label ? Label->GetText() : FText::GetEmpty();
 }
 
+void UCinderButton::SetFontSize(int32 Size)
+{
+	if (Label)
+	{
+		Label->SetFont(CinderStyle::Body(Size));
+	}
+}
+
+void UCinderButton::SetBarShown(bool bShown)
+{
+	bBarShown = bShown;
+	if (Bar)
+	{
+		Bar->SetVisibility(bShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+	Refresh();
+}
+
+void UCinderButton::SetChosen(bool bNowChosen)
+{
+	bChosen = bNowChosen;
+	Refresh();
+}
+
 void UCinderButton::NativeOnHovered()
 {
 	Super::NativeOnHovered();
@@ -91,7 +115,7 @@ void UCinderButton::Refresh()
 	const bool bLit = IsLit();
 	if (Label)
 	{
-		Label->SetColorAndOpacity(FSlateColor(bLit ? CinderStyle::Ember : CinderStyle::Ash));
+		Label->SetColorAndOpacity(FSlateColor(bLit || bChosen ? CinderStyle::Ember : CinderStyle::Ash));
 	}
 	if (Bar)
 	{

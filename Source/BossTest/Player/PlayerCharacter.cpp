@@ -12,6 +12,7 @@
 #include "Curves/CurveFloat.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "EnhancedPlayerInput.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/RootMotionSource.h"
@@ -20,12 +21,14 @@
 #include "Particles/ParticleSystem.h"
 #include "Particles/ParticleSystemComponent.h"
 #include "Misc/App.h"
+#include "Player/CinderInputActions.h"
 #include "Player/HealPose.h"
 #include "Player/KnockdownPlan.h"
 #include "Player/LockOnComponent.h"
 #include "Player/OrientationWarp.h"
 #include "Player/PlayerAnimInstance.h"
 #include "Player/PlayerMovementComponent.h"
+#include "Settings/CinderSettings.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -242,36 +245,61 @@ void APlayerCharacter::Tick(float DeltaSeconds)
 
 void APlayerCharacter::ReadInput(FPlayerFrame& Frame)
 {
-	APlayerController* PC = Cast<APlayerController>(GetController());
-	if (!PC || bInputBlocked)
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	const UEnhancedPlayerInput* Input = PC ? Cast<UEnhancedPlayerInput>(PC->PlayerInput) : nullptr;
+	if (!Input || bInputBlocked)
 	{
 		Move = FVector2D::ZeroVector;
 		return;
 	}
 
-	// All input is read here into plain values, so switching to Enhanced Input later only touches this function.
-	Move.X = (PC->IsInputKeyDown(EKeys::D) ? 1.f : 0.f) - (PC->IsInputKeyDown(EKeys::A) ? 1.f : 0.f);
-	Move.Y = (PC->IsInputKeyDown(EKeys::W) ? 1.f : 0.f) - (PC->IsInputKeyDown(EKeys::S) ? 1.f : 0.f);
+	// All input is read here into plain values. What's held and the sticks come from the Enhanced Input actions' values.
+	// Presses come from the keys bound to each action, each key's own "just pressed": an action has one state a frame,
+	// so a button tapped in two frames running would read as one long hold and lose its second press.
+	const UCinderSettings* Settings = UCinderSettings::Get();
+	static const FCinderBindings DefaultBindings = FCinderBindings::Defaults();
+	const FCinderBindings& Bindings = Settings ? Settings->GetBindings() : DefaultBindings;
+	const UCinderInputActions& IA = UCinderInputActions::Get();
+	auto Held = [Input](const UInputAction* Action) { return Input->GetActionValue(Action).Get<bool>(); };
+	auto Pressed = [PC, &Bindings](ECinderAction Action)
+	{
+		for (int32 S = 0; S < FCinderBindings::NumSlots; ++S)
+		{
+			const FKey& Key = Bindings.Get(Action, static_cast<EBindSlot>(S));
+			if (Key.IsValid() && PC->WasInputKeyJustPressed(Key))
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	Move = Input->GetActionValue(IA.Move).Get<FVector2D>();
 	Frame.bMoveHeld = !Move.IsNearlyZero();
-	Frame.bSprintHeld = PC->IsInputKeyDown(EKeys::LeftShift);
-	Frame.bHeavyHeld = PC->IsInputKeyDown(EKeys::RightMouseButton) || PC->IsInputKeyDown(EKeys::F);
-	Frame.bGuardHeld = PC->IsInputKeyDown(EKeys::Q) || PC->IsInputKeyDown(EKeys::ThumbMouseButton);
-	Frame.bGuardPressed = PC->WasInputKeyJustPressed(EKeys::Q) || PC->WasInputKeyJustPressed(EKeys::ThumbMouseButton);
+	Frame.bSprintHeld = Held(IA.Sprint);
+	Frame.bHeavyHeld = Held(IA.Heavy);
+	Frame.bGuardHeld = Held(IA.Guard);
+	Frame.bGuardPressed = Pressed(ECinderAction::Guard);
 
 	if (!LockOn->IsLocked())
 	{
-		float MouseX = 0.f, MouseY = 0.f;
-		PC->GetInputMouseDelta(MouseX, MouseY);
-		AddControllerYawInput(MouseX * MouseSensitivity);
-		AddControllerPitchInput(-MouseY * MouseSensitivity);
+		const float MouseScale = MouseDegreesPerCount * (Settings ? Settings->GetMouseSensitivity() : 1.f);
+		const float StickScale = Settings ? Settings->GetStickSensitivity() : 1.f;
+		const float Invert = Settings && Settings->IsInvertY() ? -1.f : 1.f;
+		const FVector2D Mouse = Input->GetActionValue(IA.Look).Get<FVector2D>();
+		const FVector2D Stick = Input->GetActionValue(IA.LookStick).Get<FVector2D>();
+		// The mouse moves the camera by how far it moved; the stick turns it at a rate, on real time like the rest of
+		// the camera, so hit-stop doesn't slow it.
+		const float RealDt = FApp::GetDeltaTime();
+		AddControllerYawInput(Mouse.X * MouseScale + Stick.X * StickYawRate * StickScale * RealDt);
+		AddControllerPitchInput((Mouse.Y * MouseScale + Stick.Y * StickPitchRate * StickScale * RealDt) * Invert);
 	}
 
-	if (PC->WasInputKeyJustPressed(EKeys::LeftMouseButton)) Actions.Press(EPlayerInput::Light);
-	if (PC->WasInputKeyJustPressed(EKeys::RightMouseButton) || PC->WasInputKeyJustPressed(EKeys::F)) Actions.Press(EPlayerInput::Heavy);
-	if (PC->WasInputKeyJustPressed(EKeys::SpaceBar)) Actions.Press(EPlayerInput::Dodge);
-	if (PC->WasInputKeyJustPressed(EKeys::E)) Actions.Press(EPlayerInput::Heal);
+	if (Pressed(ECinderAction::Light)) Actions.Press(EPlayerInput::Light);
+	if (Pressed(ECinderAction::Heavy)) Actions.Press(EPlayerInput::Heavy);
+	if (Pressed(ECinderAction::Dodge)) Actions.Press(EPlayerInput::Dodge);
+	if (Pressed(ECinderAction::Heal)) Actions.Press(EPlayerInput::Heal);
 
-	if (PC->WasInputKeyJustPressed(EKeys::Tab) || PC->WasInputKeyJustPressed(EKeys::MiddleMouseButton))
+	if (Pressed(ECinderAction::LockOn))
 	{
 		if (LockOn->IsLocked())
 		{
@@ -1331,6 +1359,11 @@ void APlayerCharacter::SetFraming(const AActor* Target, float ArmLength)
 
 void APlayerCharacter::CameraKick(float Amplitude, float Duration)
 {
+	// Screen shake can be turned off in the settings.
+	if (const UCinderSettings* Settings = UCinderSettings::Get(); Settings && !Settings->IsScreenShakeOn())
+	{
+		return;
+	}
 	KickAmplitude = Amplitude;
 	KickDuration = Duration;
 	KickTime = Duration;

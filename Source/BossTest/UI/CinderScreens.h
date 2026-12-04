@@ -1,10 +1,12 @@
-// The game's screens, each a CommonUI activatable widget built in code: the title, the main menu, controls, credits,
-// the pause menu, the death and victory cards, and an empty layer that hands input back to the fight. The player
-// controller shows one at a time on its stack (UI/CinderRootLayout.h), following the shell's stage.
+// The game's screens, each a CommonUI activatable widget built in code: the title, the main menu, credits, the pause
+// menu, the death and victory cards, and an empty layer that hands input back to the fight (Settings is in
+// UI/CinderSettingsScreen.h). The player controller shows one at a time on its stack (UI/CinderRootLayout.h), following
+// the shell's stage.
 #pragma once
 
 #include "CoreMinimal.h"
 #include "CommonActivatableWidget.h"
+#include "UI/CinderPromptBar.h"
 #include "CinderScreens.generated.h"
 
 class ABossTestGameMode;
@@ -29,6 +31,7 @@ public:
 
 	// The button with this label, for the tests (and for anything that wants to press one in code).
 	UCinderButton* FindButton(const FString& Label) const;
+	UCinderPromptBar* GetPrompts() const { return Prompts; }
 
 protected:
 	virtual void Build(UOverlay& Root) {}
@@ -40,11 +43,18 @@ protected:
 	UTextBlock* AddText(UPanelWidget& To, const FText& Text, const FSlateFontInfo& Font, const FLinearColor& Colour,
 		const FMargin& Padding = FMargin());
 	UCinderButton* AddButton(UPanelWidget& To, const FText& Label, TFunction<void()> OnClick, const FMargin& Padding = FMargin(0.f, 4.f));
+	// The footer naming the keys for these prompts, at the bottom left.
+	UCinderPromptBar* AddPrompts(UOverlay& Root, TArray<FCinderPrompt> InPrompts);
+	// A full-screen dark layer, so the screen reads over the arena.
+	void AddShade(UOverlay& Root, float Opacity);
 	ABossTestGameMode* Mode() const;
 	ABossTestPlayerController* Controller() const;
 
 	UPROPERTY()
 	TArray<TObjectPtr<UCinderButton>> Buttons;
+
+	UPROPERTY()
+	TObjectPtr<UCinderPromptBar> Prompts;
 };
 
 // CINDERWAKE over the arena, waiting for any key, click or button.
@@ -72,19 +82,6 @@ protected:
 	virtual void Build(UOverlay& Root) override;
 };
 
-// The keyboard and mouse layout, read only.
-UCLASS()
-class BOSSTEST_API UCinderControlsScreen : public UCinderScreen
-{
-	GENERATED_BODY()
-
-public:
-	UCinderControlsScreen(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
-
-protected:
-	virtual void Build(UOverlay& Root) override;
-};
-
 UCLASS()
 class BOSSTEST_API UCinderCreditsScreen : public UCinderScreen
 {
@@ -97,7 +94,7 @@ protected:
 	virtual void Build(UOverlay& Root) override;
 };
 
-// Over the stopped game. Back resumes.
+// Over the stopped game. Back resumes, and so does Start, the button that opened it.
 UCLASS()
 class BOSSTEST_API UCinderPauseMenu : public UCinderScreen
 {
@@ -109,6 +106,7 @@ public:
 protected:
 	virtual void Build(UOverlay& Root) override;
 	virtual void OnBack() override;
+	virtual FReply NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& KeyEvent) override;
 };
 
 // After a death: the attempt's numbers, his health left, Retry (focused) or Main menu. Filled in when it shows.

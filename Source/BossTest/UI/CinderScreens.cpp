@@ -13,7 +13,9 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Input/UIActionBindingHandle.h"
 #include "Player/BossTestPlayerController.h"
+#include "Settings/CinderBindings.h"
 #include "UI/CinderButton.h"
+#include "UI/CinderSettingsScreen.h"
 #include "UI/CinderStyle.h"
 
 #define LOCTEXT_NAMESPACE "Cinderwake"
@@ -112,6 +114,26 @@ UCinderButton* UCinderScreen::AddButton(UPanelWidget& To, const FText& Label, TF
 	return Button;
 }
 
+UCinderPromptBar* UCinderScreen::AddPrompts(UOverlay& Root, TArray<FCinderPrompt> InPrompts)
+{
+	Prompts = WidgetTree->ConstructWidget<UCinderPromptBar>(UCinderPromptBar::StaticClass());
+	Prompts->SetPrompts(MoveTemp(InPrompts));
+	UOverlaySlot* Slot = Root.AddChildToOverlay(Prompts);
+	Slot->SetHorizontalAlignment(HAlign_Left);
+	Slot->SetVerticalAlignment(VAlign_Bottom);
+	Slot->SetPadding(FMargin(150.f, 0.f, 0.f, 56.f));
+	return Prompts;
+}
+
+void UCinderScreen::AddShade(UOverlay& Root, float Opacity)
+{
+	UBorder* Shade = WidgetTree->ConstructWidget<UBorder>();
+	Shade->SetBrushColor(FLinearColor(0.f, 0.f, 0.f, Opacity));
+	UOverlaySlot* ShadeSlot = Root.AddChildToOverlay(Shade);
+	ShadeSlot->SetHorizontalAlignment(HAlign_Fill);
+	ShadeSlot->SetVerticalAlignment(VAlign_Fill);
+}
+
 ABossTestGameMode* UCinderScreen::Mode() const
 {
 	return GetWorld() ? GetWorld()->GetAuthGameMode<ABossTestGameMode>() : nullptr;
@@ -171,48 +193,10 @@ void UCinderMainMenu::Build(UOverlay& Root)
 	UVerticalBox* Column = AddColumn(Root, HAlign_Left, VAlign_Center, FMargin(150.f, 0.f, 0.f, 0.f));
 	AddText(*Column, LOCTEXT("Title", "CINDERWAKE"), CinderStyle::Title(76), CinderStyle::Ember, FMargin(0.f, 0.f, 0.f, 40.f));
 	AddButton(*Column, LOCTEXT("Play", "Play"), [this]() { if (ABossTestGameMode* M = Mode()) M->PressPlay(); });
-	AddButton(*Column, LOCTEXT("Controls", "Controls"), [this]() { if (ABossTestPlayerController* C = Controller()) C->PushScreen(UCinderControlsScreen::StaticClass()); });
+	AddButton(*Column, LOCTEXT("Settings", "Settings"), [this]() { if (ABossTestPlayerController* C = Controller()) C->PushScreen(UCinderSettingsScreen::StaticClass()); });
 	AddButton(*Column, LOCTEXT("Credits", "Credits"), [this]() { if (ABossTestPlayerController* C = Controller()) C->PushScreen(UCinderCreditsScreen::StaticClass()); });
 	AddButton(*Column, LOCTEXT("Quit", "Quit"), [this]() { if (ABossTestGameMode* M = Mode()) M->PressQuitGame(); });
-}
-
-// ---- Controls ----
-
-UCinderControlsScreen::UCinderControlsScreen(const FObjectInitializer& ObjectInitializer)
-	: Super(ObjectInitializer)
-{
-	bIsBackHandler = true;
-}
-
-void UCinderControlsScreen::Build(UOverlay& Root)
-{
-	UVerticalBox* Column = AddColumn(Root, HAlign_Left, VAlign_Center, FMargin(150.f, 0.f, 0.f, 0.f));
-	AddText(*Column, LOCTEXT("ControlsTitle", "CONTROLS"), CinderStyle::Title(56), CinderStyle::Ember, FMargin(0.f, 0.f, 0.f, 30.f));
-	const TPair<FText, FText> Rows[] = {
-		{ LOCTEXT("Move", "Move"), LOCTEXT("MoveKeys", "W  A  S  D") },
-		{ LOCTEXT("Look", "Look"), LOCTEXT("LookKeys", "Mouse") },
-		{ LOCTEXT("Light", "Light attack"), LOCTEXT("LightKeys", "Left mouse") },
-		{ LOCTEXT("Heavy", "Heavy attack (hold to charge)"), LOCTEXT("HeavyKeys", "Right mouse or F") },
-		{ LOCTEXT("Dodge", "Dodge"), LOCTEXT("DodgeKeys", "Space") },
-		{ LOCTEXT("Sprint", "Sprint"), LOCTEXT("SprintKeys", "Hold Left Shift") },
-		{ LOCTEXT("Guard", "Guard (just before a hit: a perfect guard)"), LOCTEXT("GuardKeys", "Q or Mouse 4") },
-		{ LOCTEXT("Heal", "Heal"), LOCTEXT("HealKeys", "E") },
-		{ LOCTEXT("Lock", "Lock on"), LOCTEXT("LockKeys", "Tab or Middle mouse") },
-		{ LOCTEXT("Pause", "Pause"), LOCTEXT("PauseKeys", "Esc") },
-	};
-	for (const TPair<FText, FText>& Row : Rows)
-	{
-		UHorizontalBox* Line = WidgetTree->ConstructWidget<UHorizontalBox>();
-		USizeBox* Name = WidgetTree->ConstructWidget<USizeBox>();
-		Name->SetWidthOverride(520.f);
-		Name->SetContent(CinderStyle::MakeText(*WidgetTree, Row.Key, CinderStyle::Body(22), CinderStyle::Ash));
-		Line->AddChildToHorizontalBox(Name);
-		Line->AddChildToHorizontalBox(CinderStyle::MakeText(*WidgetTree, Row.Value, CinderStyle::Body(22), CinderStyle::Dim));
-		Column->AddChildToVerticalBox(Line)->SetPadding(FMargin(0.f, 5.f));
-	}
-	AddText(*Column, LOCTEXT("PadNote", "The fight is played with the keyboard and mouse; a controller works in the menus."), CinderStyle::Body(18),
-		CinderStyle::Dim, FMargin(0.f, 24.f, 0.f, 24.f));
-	AddButton(*Column, LOCTEXT("Back", "Back"), [this]() { OnBack(); });
+	AddPrompts(Root, { UCinderPromptBar::Select() });
 }
 
 // ---- Credits ----
@@ -239,6 +223,7 @@ void UCinderCreditsScreen::Build(UOverlay& Root)
 	}
 	Column->AddChildToVerticalBox(WidgetTree->ConstructWidget<USizeBox>())->SetPadding(FMargin(0.f, 18.f));
 	AddButton(*Column, LOCTEXT("Back", "Back"), [this]() { OnBack(); });
+	AddPrompts(Root, { UCinderPromptBar::Select(), UCinderPromptBar::Back() });
 }
 
 // ---- Pause ----
@@ -252,17 +237,14 @@ UCinderPauseMenu::UCinderPauseMenu(const FObjectInitializer& ObjectInitializer)
 void UCinderPauseMenu::Build(UOverlay& Root)
 {
 	// The stopped game shows through, darkened.
-	UBorder* Shade = WidgetTree->ConstructWidget<UBorder>();
-	Shade->SetBrushColor(CinderStyle::Shade);
-	UOverlaySlot* ShadeSlot = Root.AddChildToOverlay(Shade);
-	ShadeSlot->SetHorizontalAlignment(HAlign_Fill);
-	ShadeSlot->SetVerticalAlignment(VAlign_Fill);
+	AddShade(Root, CinderStyle::Shade.A);
 	UVerticalBox* Column = AddColumn(Root, HAlign_Left, VAlign_Center, FMargin(150.f, 0.f, 0.f, 0.f));
 	AddText(*Column, LOCTEXT("Paused", "PAUSED"), CinderStyle::Title(64), CinderStyle::Ember, FMargin(0.f, 0.f, 0.f, 36.f));
 	AddButton(*Column, LOCTEXT("Resume", "Resume"), [this]() { OnBack(); });
 	AddButton(*Column, LOCTEXT("Restart", "Restart the fight"), [this]() { if (ABossTestGameMode* M = Mode()) M->PressRestart(); });
-	AddButton(*Column, LOCTEXT("Controls", "Controls"), [this]() { if (ABossTestPlayerController* C = Controller()) C->PushScreen(UCinderControlsScreen::StaticClass()); });
+	AddButton(*Column, LOCTEXT("Settings", "Settings"), [this]() { if (ABossTestPlayerController* C = Controller()) C->PushScreen(UCinderSettingsScreen::StaticClass()); });
 	AddButton(*Column, LOCTEXT("ToMenu", "Quit to menu"), [this]() { if (ABossTestGameMode* M = Mode()) M->PressToMenu(); });
+	AddPrompts(Root, { UCinderPromptBar::Select(), { CinderKeyLabel(EKeys::Escape), CinderKeyLabel(EKeys::Gamepad_FaceButton_Right), LOCTEXT("PromptResume", "Resume") } });
 }
 
 void UCinderPauseMenu::OnBack()
@@ -271,6 +253,16 @@ void UCinderPauseMenu::OnBack()
 	{
 		M->PressResume();
 	}
+}
+
+FReply UCinderPauseMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& KeyEvent)
+{
+	if (KeyEvent.GetKey() == EKeys::Gamepad_Special_Right)
+	{
+		OnBack();
+		return FReply::Handled();
+	}
+	return Super::NativeOnKeyDown(Geometry, KeyEvent);
 }
 
 // ---- The cards ----
@@ -326,6 +318,7 @@ void UCinderDeathCard::Build(UOverlay& Root)
 	Column->AddChildToVerticalBox(Choices)->SetHorizontalAlignment(HAlign_Center);
 	AddButton(*Choices, LOCTEXT("Retry", "Retry"), [this]() { if (ABossTestGameMode* M = Mode()) M->PressFightAgain(); }, FMargin(30.f, 0.f));
 	AddButton(*Choices, LOCTEXT("MainMenu", "Main menu"), [this]() { if (ABossTestGameMode* M = Mode()) M->PressToMenu(); }, FMargin(30.f, 0.f));
+	AddPrompts(Root, { UCinderPromptBar::Select() });
 }
 
 void UCinderDeathCard::NativeOnActivated()
@@ -364,6 +357,7 @@ void UCinderVictoryCard::Build(UOverlay& Root)
 	AddButton(*Choices, LOCTEXT("FightAgain", "Fight again"), [this]() { if (ABossTestGameMode* M = Mode()) M->PressFightAgain(); }, FMargin(30.f, 0.f));
 	AddButton(*Choices, LOCTEXT("MainMenu", "Main menu"), [this]() { if (ABossTestGameMode* M = Mode()) M->PressToMenu(); }, FMargin(30.f, 0.f));
 	AddButton(*Choices, LOCTEXT("Quit", "Quit"), [this]() { if (ABossTestGameMode* M = Mode()) M->PressQuit(); }, FMargin(30.f, 0.f));
+	AddPrompts(Root, { UCinderPromptBar::Select() });
 }
 
 void UCinderVictoryCard::NativeOnActivated()

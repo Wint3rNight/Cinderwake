@@ -8,6 +8,7 @@
 #include "Player/DodgeProfile.h"
 #include "Player/LegsRate.h"
 #include "Player/PlayerActions.h"
+#include "Settings/CinderBindings.h"
 #include "Combat/Afterimages.h"
 #include "Combat/WeaponSounds.h"
 #include "PlayerCharacter.generated.h"
@@ -321,8 +322,15 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Player|Movement", meta = (ToolTip = "Without lock-on, an attack lunges at a target within this many degrees of where you face"))
 	float LungeTargetAngle = 60.f;
 
-	UPROPERTY(EditAnywhere, Category = "Player|Movement")
-	float MouseSensitivity = 1.f;
+	// The camera's speed at sensitivity 1 (the Settings screen scales both).
+	UPROPERTY(EditAnywhere, Category = "Player|Camera", meta = (ToolTip = "Degrees the camera turns per mouse count"))
+	float MouseDegreesPerCount = 0.175f;
+
+	UPROPERTY(EditAnywhere, Category = "Player|Camera", meta = (ToolTip = "Degrees per second across with the right stick all the way over"))
+	float StickYawRate = 180.f;
+
+	UPROPERTY(EditAnywhere, Category = "Player|Camera", meta = (ToolTip = "Degrees per second up and down with the right stick all the way over"))
+	float StickPitchRate = 110.f;
 
 	// ---- Read by the HUD and the debug controller ----
 	const FPlayerActions& GetActions() const { return Actions; }

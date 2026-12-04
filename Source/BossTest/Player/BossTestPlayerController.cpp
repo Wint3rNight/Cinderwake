@@ -5,7 +5,11 @@
 #include "Combat/AttackComponent.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
+#include "EnhancedInputSubsystems.h"
+#include "InputMappingContext.h"
+#include "Player/CinderInputActions.h"
 #include "Player/PlayerCharacter.h"
+#include "Settings/CinderSettings.h"
 #include "UI/CinderRootLayout.h"
 #include "UI/CinderScreens.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
@@ -31,6 +35,42 @@ void ABossTestPlayerController::BeginPlay()
 		RootLayout = CreateWidget<UCinderRootLayout>(this, UCinderRootLayout::StaticClass());
 		RootLayout->AddToPlayerScreen(10);
 		SyncScreens();
+
+		FightContext = NewObject<UInputMappingContext>(this, TEXT("FightContext"));
+		if (UCinderSettings* Settings = UCinderSettings::Get())
+		{
+			BindingsChangedHandle = Settings->OnBindingsChanged.AddUObject(this, &ABossTestPlayerController::RebuildFightContext);
+			Settings->ApplyLook(); // the motion blur switch lives on the viewport, which exists now
+			Settings->DetectQualityOnFirstLaunch();
+		}
+		if (UEnhancedInputLocalPlayerSubsystem* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
+		{
+			Input->AddMappingContext(FightContext, 0);
+		}
+		RebuildFightContext();
+	}
+}
+
+void ABossTestPlayerController::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (UCinderSettings* Settings = UCinderSettings::Get())
+	{
+		Settings->OnBindingsChanged.Remove(BindingsChangedHandle);
+	}
+	Super::EndPlay(Reason);
+}
+
+void ABossTestPlayerController::RebuildFightContext()
+{
+	const UCinderSettings* Settings = UCinderSettings::Get();
+	if (!FightContext)
+	{
+		return;
+	}
+	UCinderInputActions::Get().BuildContext(*FightContext, Settings ? Settings->GetBindings() : FCinderBindings::Defaults());
+	if (UEnhancedInputLocalPlayerSubsystem* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
+	{
+		Input->RequestRebuildControlMappings();
 	}
 }
 
