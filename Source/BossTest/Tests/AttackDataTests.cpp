@@ -745,7 +745,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataSoulMoves, "BossTest.Data.SoulMoves"
 bool FAttackDataSoulMoves::RunTest(const FString& Parameters)
 {
 	// His soul moves as built (Step 9b): the leap's rise, commit and landing burst; Soul Eruption's burst all round him and
-	// its exposure; the three Harvested Souls and their timing. Bursts resolve within 0.10 s, so a timed dodge clears them.
+	// its exposure; Harvested Souls and their timing; and the bodies of his magic (balls and the Siphon's line). Bursts
+	// resolve within 0.10 s, so a timed dodge clears them.
 	auto Load = [](const TCHAR* Name)
 	{
 		return LoadObject<UAttackDefinition>(nullptr, *FString::Printf(TEXT("/Game/BossTest/Attacks/Boss/%s.%s"), Name, Name));
@@ -794,9 +795,19 @@ bool FAttackDataSoulMoves::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Harvested Souls: they lead where you're heading, the second of two curves in"), Souls->DeliveryLeadMax > 0.f && Souls->SoulArcDegrees > 0.f);
 		TestTrue(TEXT("Harvested Souls: a steady 11 m/s, homing at 360 deg/s until 2 m from you, reach 45 m"),
 			Souls->DeliverySpeed == 1100.f && Souls->SoulHomingRate == 360.f && Souls->SoulCommitDistance == 200.f && Souls->DeliveryReach == 4500.f);
-		TestTrue(FString::Printf(TEXT("Harvested Souls: each is a %.0f cm ball in its own material, close to its %.0f cm hit size"), Souls->SoulSize, 2.f * Souls->DeliveryRadius),
-			Souls->SoulMesh != nullptr && Souls->SoulMaterial != nullptr && Souls->SoulSize >= 1.5f * Souls->DeliveryRadius && Souls->SoulSize <= 2.f * Souls->DeliveryRadius);
 	}
+	// His magic has a body you can see: each soul and each Soul Mark shot is a ball close to its hit size, and Soul
+	// Siphon's tether is a line from his hand to you.
+	for (const TCHAR* Name : { TEXT("DA_HarvestedSouls"), TEXT("DA_SoulMark"), TEXT("DA_SoulMarkPhaseTwo") })
+	{
+		const UAttackDefinition* Def = Load(Name);
+		TestTrue(FString::Printf(TEXT("%s: a %.0f cm ball in its own material, close to its %.0f cm hit size"), Name, Def ? Def->DeliveryBodySize : 0.f,
+			Def ? 2.f * Def->DeliveryRadius : 0.f), Def && Def->DeliveryBodyMesh && Def->DeliveryBodyMaterial
+			&& Def->DeliveryBodySize >= 1.5f * Def->DeliveryRadius && Def->DeliveryBodySize <= 2.f * Def->DeliveryRadius);
+	}
+	const UAttackDefinition* Siphon = Load(TEXT("DA_SoulSiphon"));
+	TestTrue(TEXT("Soul Siphon: its tether is a line in its own material, a few cm thick"), Siphon && Siphon->Delivery == EAttackDelivery::Drain
+		&& Siphon->TetherMesh && Siphon->TetherMaterial && Siphon->TetherWidth >= 3.f && Siphon->TetherWidth <= 20.f);
 	return true;
 }
 

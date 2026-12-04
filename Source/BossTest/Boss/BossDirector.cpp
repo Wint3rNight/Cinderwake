@@ -189,12 +189,12 @@ bool FBossDirector::StepFits(const FBossOption& O, const FBossPerception& P) con
 {
 	// A step only ever opens one of its combos, so it needs a combo that can play with its follow-up in reach. Never while
 	// you're attacking (it would look like he reads your buttons), never right after a hit broke his beat (that gets an
-	// answer), and only with room to go.
+	// answer), never while you're running from him (what follows couldn't reach you), and only with room to go.
 	if (!O.bIsStep)
 	{
 		return true;
 	}
-	if (P.bPlayerAttacking || bJustHit || !P.bStepRoom)
+	if (P.bPlayerAttacking || bJustHit || !P.bStepRoom || P.AwaySpeed > Tuning.StepAwaySpeed)
 	{
 		return false;
 	}
@@ -231,32 +231,52 @@ int32 FBossDirector::PickChain(int32 From, int32 Length, const FBossPerception& 
 	}
 	TArray<TPair<int32, float>, TInlineAllocator<8>> Choices;
 	float Total = 0.f;
-	for (int32 i = 0; i < O->Chains.Num(); ++i)
+	auto Gather = [&](bool bAnyRange)
 	{
-		const FBossChainOption& L = O->Chains[i];
-		const FBossOption* Next = Find(L.Action);
-		if (!Next || L.Action == From || GetCooldownLeft(L.Action) > 0.f || !IsValidNow(L.Action, P, true))
+		for (int32 i = 0; i < O->Chains.Num(); ++i)
 		{
-			continue;
+			const FBossChainOption& L = O->Chains[i];
+			const FBossOption* Next = Find(L.Action);
+			if (!Next || L.Action == From || GetCooldownLeft(L.Action) > 0.f)
+			{
+				continue;
+			}
+			// Out of reach counts as in reach at its edge: every other rule still holds.
+			FBossPerception Check = P;
+			if (bAnyRange)
+			{
+				Check.EdgeCm = FMath::Clamp(P.EdgeCm, Next->MinRange, Next->MaxRange);
+			}
+			if (!IsValidNow(L.Action, Check, true))
+			{
+				continue;
+			}
+			// In phase one a string only goes on into moves you've met, so every new move first comes on its own.
+			if (Tuning.bChainOnlySeen && !Seen.Contains(L.Action))
+			{
+				continue;
+			}
+			// A step in a string keeps the step's own rules: room to go, never in answer to your attack or as you run.
+			if (Next->bIsStep && (!P.bStepRoom || P.bPlayerAttacking || P.AwaySpeed > Tuning.StepAwaySpeed))
+			{
+				continue;
+			}
+			// His distance weight steers it (a gap closer when you're far), but anything that fits can come up.
+			const float W = FMath::Max(0.f, L.Weight) * (0.25f + Next->Weights.Get(Band)) * RepetitionScale(ActionKey(L.Action))
+				* HabitScale(Next->Habits, P.Habits, Tuning.HabitCaps);
+			if (W > 0.f)
+			{
+				Choices.Add({ i, W });
+				Total += W;
+			}
 		}
-		// In phase one a string only goes on into moves you've met, so every new move first comes on its own.
-		if (Tuning.bChainOnlySeen && !Seen.Contains(L.Action))
-		{
-			continue;
-		}
-		// A step in a string keeps the step's own rules: room to go, and never in answer to your attack.
-		if (Next->bIsStep && (!P.bStepRoom || P.bPlayerAttacking))
-		{
-			continue;
-		}
-		// His distance weight steers it (a gap closer when you're far), but anything that fits can come up.
-		const float W = FMath::Max(0.f, L.Weight) * (0.25f + Next->Weights.Get(Band)) * RepetitionScale(ActionKey(L.Action))
-			* HabitScale(Next->Habits, P.Habits, Tuning.HabitCaps);
-		if (W > 0.f)
-		{
-			Choices.Add({ i, W });
-			Total += W;
-		}
+	};
+	Gather(false);
+	if (Total <= 0.f && O->bIsStep)
+	{
+		// A step never ends a string: with you out of every follow-up's reach he goes on anyway. They press in, so a
+		// real escape just makes it miss, which reads as you getting away rather than him dodging for nothing.
+		Gather(true);
 	}
 	if (Total <= 0.f)
 	{

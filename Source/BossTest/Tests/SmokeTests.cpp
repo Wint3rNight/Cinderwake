@@ -3436,11 +3436,15 @@ struct FPhaseTwoWatch
 	int32 DrainsBefore = 0;
 	bool bMovedAway = false;
 	int32 Timeouts = 0;
+	float LongestLine = 0.f;     // cm: the Siphon's tether line at its longest
+	bool bSawShotBall = false;   // Soul Mark's shot had its ball
+	bool bLineAfterSnap = false; // the line still showed after the tether snapped
 };
 
 // After a forced transformation he has phase two's eleven moves: each, forced with you placed in its range, reaches its
-// hit window and ends by itself. The Finale leaves the floor and leaves him exposed; Soul Siphon drains you up close,
-// and a second one finds its tether snapped when you run past 10 m. A reset brings phase one's moves back.
+// hit window and ends by itself. The Finale leaves the floor and leaves him exposed; Soul Mark's shot shows as a ball;
+// Soul Siphon's tether shows as a line from his hand to you and drains you up close, and a second one finds its tether
+// (and its line) gone when you run past 10 m. A reset brings phase one's moves back.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FWatchPhaseTwo, FAutomationTestBase*, Test, TSharedRef<FPhaseTwoWatch>, Watch);
 bool FWatchPhaseTwo::Update()
 {
@@ -3512,11 +3516,19 @@ bool FWatchPhaseTwo::Update()
 			W.DrainsBefore = Boss->GetDelivery()->GetDrainsLanded();
 			W.bForced = Boss->ForceAction(W.Index);
 			W.bSawActive = false;
+			W.LongestLine = 0.f;
+			W.bSawShotBall = false;
 			W.PhaseStart = Now;
 			return false;
 		}
 		if (S == EBossState::Attack)
 		{
+			if (const UStaticMeshComponent* Line = Boss->GetDelivery()->GetTetherLine())
+			{
+				const UStaticMesh* Mesh = Line->GetStaticMesh();
+				W.LongestLine = FMath::Max(W.LongestLine, Mesh ? Line->GetComponentScale().Z * 2.f * Mesh->GetBounds().BoxExtent.Z : 0.f);
+			}
+			W.bSawShotBall |= Boss->GetDelivery()->GetProjectileBalls() > 0;
 			W.bSawActive |= Boss->GetAttacks()->GetSample().Phase == EAttackPhase::Active;
 			W.HighestRise = FMath::Max(W.HighestRise, Boss->GetAttacks()->GetRiseOffset());
 			W.bSawExposed |= Boss->IsExposed();
@@ -3537,6 +3549,13 @@ bool FWatchPhaseTwo::Update()
 		{
 			Test->TestEqual(TEXT("Soul Siphon drained you up close"), Boss->GetDelivery()->GetDrainsLanded(), W.DrainsBefore + 1);
 			Test->TestTrue(TEXT("and took a soul fragment"), PlayerCombat->State.Health.Fragments >= 1);
+			Test->TestTrue(FString::Printf(TEXT("its tether showed as a line from his hand to you (%.0f cm at its longest, you 4 m from his edge)"), W.LongestLine),
+				W.LongestLine >= 350.f && W.LongestLine <= 900.f);
+			Test->TestNull(TEXT("and the line let go at the drain"), Boss->GetDelivery()->GetTetherLine());
+		}
+		if (Name == FName(TEXT("SoulMark")))
+		{
+			Test->TestTrue(TEXT("Soul Mark's shot showed as a ball"), W.bSawShotBall);
 		}
 		PlayerCombat->State.bImmune = true;
 		++W.Index;
@@ -3557,6 +3576,7 @@ bool FWatchPhaseTwo::Update()
 			W.DrainsBefore = Boss->GetDelivery()->GetDrainsLanded();
 			W.bForced = Boss->ForceAction(SiphonIndex);
 			W.bMovedAway = false;
+			W.bLineAfterSnap = false;
 			W.PhaseStart = Now;
 			return false;
 		}
@@ -3568,6 +3588,7 @@ bool FWatchPhaseTwo::Update()
 		}
 		if (S == EBossState::Attack)
 		{
+			W.bLineAfterSnap |= Boss->GetDelivery()->HasTether() && !Boss->GetDelivery()->IsTethered() && Boss->GetDelivery()->GetTetherLine() != nullptr;
 			if (W.bMovedAway && Now - W.PhaseStart > 0.7 && Boss->GetDelivery()->HasTether())
 			{
 				PlaceSmokePlayer(Player, Boss, 450.f, 0.f); // back in range: the snapped tether must still miss
@@ -3575,6 +3596,7 @@ bool FWatchPhaseTwo::Update()
 			return Now - W.PhaseStart > 9.0 ? (Test->AddError(TEXT("the second Siphon never ended")), true) : false;
 		}
 		Test->TestEqual(TEXT("the snapped tether drained nothing"), Boss->GetDelivery()->GetDrainsLanded(), W.DrainsBefore);
+		Test->TestFalse(TEXT("and its line let go the moment it snapped"), W.bLineAfterSnap);
 		PlayerCombat->State.bImmune = true;
 		Mode->ResetEncounter();
 		Next(4);

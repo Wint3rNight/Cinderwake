@@ -140,6 +140,7 @@ struct FBossDirectorTuning
 	float SoulHitGap = 0.7f;            // no hit of his lands within this many seconds after a soul reaches you
 	int32 SummonBelow = 2;              // Harvested Souls only while he has fewer souls than this ready
 	float SummonAfterLow = 0.f;         // ...and only once he's had that few for this many seconds
+	float StepAwaySpeed = 200.f;        // cm/s: moving away from him faster than this, he never steps (what follows couldn't reach you)
 };
 
 // Letting souls go (phase two): at one of his decisions, or when a string ends with you backed off, he may send one

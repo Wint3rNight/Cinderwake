@@ -34,6 +34,7 @@ public:
 	bool Drain(uint32 AttackInstance);
 	void EndTether();
 	bool IsTethered() const { return bTether && !Tether.Rule.bBroken; }
+	const UStaticMeshComponent* GetTetherLine() const { return Tether.Line.Get(); } // the tether's line while it holds
 	bool HasTether() const { return bTether; }
 	int32 GetDrainsLanded() const { return DrainsLanded; }
 
@@ -55,6 +56,7 @@ public:
 	float GetSoulArrival(const AActor* Target) const;
 	int32 GetSoulsReleased() const { return SoulsReleased; }
 	int32 GetSoulBalls() const;      // souls that have a ball showing
+	int32 GetProjectileBalls() const; // projectiles in flight that have a ball showing
 
 	// The attack's sweep met this target (hit, dodged, blocked or deflected): its ring will skip them.
 	void NoteDirectResult(uint32 AttackInstance, int32 TargetKey);
@@ -90,6 +92,7 @@ private:
 		float Age = 0.f;
 		FHitRegistry Registry;
 		TWeakObjectPtr<UParticleSystemComponent> Effect;
+		TWeakObjectPtr<UStaticMeshComponent> Ball;
 		TWeakObjectPtr<UParticleSystem> Impact;
 	};
 
@@ -171,8 +174,29 @@ private:
 		bool bSoulFragment = false;
 		float HitStop = 0.f;
 		TWeakObjectPtr<UParticleSystemComponent> Effect;
+		TWeakObjectPtr<UStaticMeshComponent> Line; // a stretched mesh from his hand to your chest
+		float LineWidth = 8.f;
 		TWeakObjectPtr<UParticleSystem> ImpactEffect;
 	};
+	// A tether line that has let go: it stays where it was and thins away. It starts at Flare times its width (the drain's
+	// flash), or at its width when it simply ends.
+	struct FFadingLine
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Mesh;
+		float Width = 8.f;
+		float Flare = 1.f;
+		float Age = 0.f;
+	};
+	TArray<FFadingLine> FadingLines;
+	static constexpr float LineFade = 0.25f; // seconds a let-go line takes to thin away
+	void LetGoOfLine(float Flare);
+	void TickFadingLines(float DeltaTime);
+	// A plain mesh in the world with no collision or shadow, sized to Size cm across: the ball for a soul or a projectile,
+	// or the tether's line (which PlaceLine then stretches).
+	UStaticMeshComponent* SpawnBody(UStaticMesh* Mesh, UMaterialInterface* Material, float Size, float& OutScale);
+	// A mesh stretched along its Z axis from From to To, Width cm thick.
+	static void PlaceLine(UStaticMeshComponent* Line, const FVector& From, const FVector& To, float Width);
+	void DestroyMesh(TWeakObjectPtr<UStaticMeshComponent>& Mesh);
 	bool bTether = false;
 	FLiveTether Tether;
 	int32 DrainsLanded = 0;

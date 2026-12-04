@@ -325,6 +325,24 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Drain: the tether's look, from the delivery socket to the target"))
 	TObjectPtr<UParticleSystem> TetherEffect;
 
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Drain: a mesh stretched from the delivery socket to the target's chest as the tether's line (a cylinder along its Z axis). None: only the effect"))
+	TObjectPtr<UStaticMesh> TetherMesh;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Drain: the line's material"))
+	TObjectPtr<UMaterialInterface> TetherMaterial;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Drain: how thick the line is (cm). It flares to three times this as the drain fires, then fades"))
+	float TetherWidth = 8.f;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Souls and projectiles: the ball each one is, from the moment it appears until it ends (the delivery effect stays on it). None: only the effect"))
+	TObjectPtr<UStaticMesh> DeliveryBodyMesh;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Souls and projectiles: the ball's material"))
+	TObjectPtr<UMaterialInterface> DeliveryBodyMaterial;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Souls and projectiles: how wide the ball is (cm); keep it close to the hit size, Delivery Radius x 2"))
+	float DeliveryBodySize = 50.f;
+
 	// ---- Souls: Harvested Souls. They appear at Delivery Clip At, circling the delivery socket, and are his from the hit
 	// window on: they stay with him through everything else he does until he lets them go, one or two at a time.
 	// Delivery Speed, Reach, Radius, Damage, Lead Max and the effects apply to each.
@@ -363,15 +381,6 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "How much bigger a soul grows while it brightens"))
 	float SoulTellScale = 1.6f;
-
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "The ball each soul is, while he carries it and while it flies (the delivery effect stays on it as its trail). None: only the effect"))
-	TObjectPtr<UStaticMesh> SoulMesh;
-
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "The ball's material"))
-	TObjectPtr<UMaterialInterface> SoulMaterial;
-
-	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "How wide the ball is (cm); keep it close to the soul's hit size, Delivery Radius x 2"))
-	float SoulSize = 50.f;
 
 	// ---- Rise: lifting the attacker during the windup (the Finale) ----
 	UPROPERTY(EditAnywhere, Category = "Rise", meta = (ToolTip = "How high he lifts during the windup (cm); only his mesh moves, his capsule stays on the floor. 0 = none"))

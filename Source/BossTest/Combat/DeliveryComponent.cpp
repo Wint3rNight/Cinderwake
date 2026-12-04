@@ -71,6 +71,7 @@ void UDeliveryComponent::ClearAll()
 		}
 	}
 	OwnedMeshes.Reset();
+	FadingLines.Reset();
 	Rings.Reset();
 	Projectiles.Reset();
 	Souls.Reset();
@@ -171,6 +172,12 @@ void UDeliveryComponent::LaunchProjectile(const UAttackDefinition& Definition, c
 			P.Effect = Look;
 		}
 	}
+	if (Definition.DeliveryBodyMesh)
+	{
+		float Scale = 1.f;
+		P.Ball = SpawnBody(Definition.DeliveryBodyMesh, Definition.DeliveryBodyMaterial, Definition.DeliveryBodySize, Scale);
+		P.Ball->SetWorldLocation(Start);
+	}
 	UE_LOG(LogTemp, Log, TEXT("BossTest: %s's %s projectile launched"), *GetOwner()->GetName(), *Definition.GetName());
 }
 
@@ -217,6 +224,7 @@ void UDeliveryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	TickTether();
+	TickFadingLines(DeltaTime);
 	if (Rings.Num() == 0 && Projectiles.Num() == 0 && Souls.Num() == 0)
 	{
 		return;
@@ -280,6 +288,10 @@ void UDeliveryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 		{
 			Look->SetWorldLocation(To);
 		}
+		if (UStaticMeshComponent* Ball = P.Ball.Get())
+		{
+			Ball->SetWorldLocation(To);
+		}
 		if (bDraw)
 		{
 			DrawDebugSphere(GetWorld(), To, P.Radius, 8, FColor::Cyan, false, 0.f);
@@ -291,6 +303,7 @@ void UDeliveryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 				UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Impact, To, FRotator::ZeroRotator, true);
 			}
 			DestroyEffect(P.Effect);
+			DestroyMesh(P.Ball);
 			Projectiles.RemoveAtSwap(i);
 		}
 	}
@@ -377,25 +390,9 @@ void UDeliveryComponent::SummonSouls(const UAttackDefinition& Definition, uint32
 				S.Effect = Look;
 			}
 		}
-		if (!S.Ball.IsValid() && Definition.SoulMesh)
+		if (!S.Ball.IsValid() && Definition.DeliveryBodyMesh)
 		{
-			// A plain mesh in the world, not attached to him, with no collision or shadow: the soul's body.
-			UStaticMeshComponent* Ball = NewObject<UStaticMeshComponent>(GetOwner());
-			Ball->SetStaticMesh(Definition.SoulMesh);
-			if (Definition.SoulMaterial)
-			{
-				Ball->SetMaterial(0, Definition.SoulMaterial);
-			}
-			Ball->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			Ball->SetCastShadow(false);
-			Ball->SetUsingAbsoluteLocation(true);
-			Ball->SetUsingAbsoluteRotation(true);
-			Ball->SetUsingAbsoluteScale(true);
-			Ball->RegisterComponent();
-			const float MeshWidth = FMath::Max(1.f, 2.f * Definition.SoulMesh->GetBounds().BoxExtent.GetMax());
-			S.BallScale = FMath::Max(0.01f, Definition.SoulSize) / MeshWidth;
-			OwnedMeshes.Add(Ball);
-			S.Ball = Ball;
+			S.Ball = SpawnBody(Definition.DeliveryBodyMesh, Definition.DeliveryBodyMaterial, Definition.DeliveryBodySize, S.BallScale);
 		}
 		PlaceSoulLook(S, SoulPosition(S), 0.f);
 	}
@@ -432,12 +429,69 @@ void UDeliveryComponent::PlaceSoulLook(FLiveSoul& Soul, const FVector& At, float
 void UDeliveryComponent::DestroySoulLook(FLiveSoul& Soul)
 {
 	DestroyEffect(Soul.Effect);
-	if (UStaticMeshComponent* Ball = Soul.Ball.Get())
+	DestroyMesh(Soul.Ball);
+}
+
+UStaticMeshComponent* UDeliveryComponent::SpawnBody(UStaticMesh* Mesh, UMaterialInterface* Material, float Size, float& OutScale)
+{
+	// Not attached to him: it goes where the soul, the shot or the line goes.
+	UStaticMeshComponent* Body = NewObject<UStaticMeshComponent>(GetOwner());
+	Body->SetStaticMesh(Mesh);
+	if (Material)
 	{
-		OwnedMeshes.Remove(Ball);
-		Ball->DestroyComponent();
+		Body->SetMaterial(0, Material);
 	}
-	Soul.Ball = nullptr;
+	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Body->SetCastShadow(false);
+	Body->SetUsingAbsoluteLocation(true);
+	Body->SetUsingAbsoluteRotation(true);
+	Body->SetUsingAbsoluteScale(true);
+	Body->RegisterComponent();
+	const float MeshWidth = FMath::Max(1.f, 2.f * Mesh->GetBounds().BoxExtent.GetMax());
+	OutScale = FMath::Max(0.01f, Size) / MeshWidth;
+	Body->SetWorldScale3D(FVector(OutScale));
+	OwnedMeshes.Add(Body);
+	return Body;
+}
+
+void UDeliveryComponent::PlaceLine(UStaticMeshComponent* Line, const FVector& From, const FVector& To, float Width)
+{
+	// The mesh's own height runs along its Z axis; turn that axis from From to To and stretch it to the distance between.
+	const UStaticMesh* Mesh = Line ? Line->GetStaticMesh() : nullptr;
+	if (!Mesh)
+	{
+		return;
+	}
+	const FBoxSphereBounds Bounds = Mesh->GetBounds();
+	const FVector Along = To - From;
+	const float Length = Along.Size();
+	const FRotator Facing = FRotationMatrix::MakeFromZ(Length > KINDA_SMALL_NUMBER ? Along / Length : FVector::UpVector).Rotator();
+	const FVector Scale(FMath::Max(0.001f, Width) / FMath::Max(1.f, 2.f * Bounds.BoxExtent.X),
+		FMath::Max(0.001f, Width) / FMath::Max(1.f, 2.f * Bounds.BoxExtent.Y), FMath::Max(0.001f, Length) / FMath::Max(1.f, 2.f * Bounds.BoxExtent.Z));
+	// Its middle goes halfway along, whatever the mesh's pivot.
+	const FVector Middle = (From + To) * 0.5f - Facing.RotateVector(Bounds.Origin * Scale);
+	Line->SetWorldLocationAndRotation(Middle, Facing);
+	Line->SetWorldScale3D(Scale);
+}
+
+void UDeliveryComponent::DestroyMesh(TWeakObjectPtr<UStaticMeshComponent>& Mesh)
+{
+	if (UStaticMeshComponent* M = Mesh.Get())
+	{
+		OwnedMeshes.Remove(M);
+		M->DestroyComponent();
+	}
+	Mesh = nullptr;
+}
+
+int32 UDeliveryComponent::GetProjectileBalls() const
+{
+	int32 Count = 0;
+	for (const FLiveProjectile& P : Projectiles)
+	{
+		Count += P.Ball.IsValid() ? 1 : 0;
+	}
+	return Count;
 }
 
 int32 UDeliveryComponent::GetSoulBalls() const
@@ -736,6 +790,12 @@ void UDeliveryComponent::StartTether(const UAttackDefinition& Definition, uint32
 			Tether.Effect = FX;
 		}
 	}
+	if (Definition.TetherMesh)
+	{
+		float Unused = 1.f; // PlaceLine sets its scale every frame
+		Tether.Line = SpawnBody(Definition.TetherMesh, Definition.TetherMaterial, Definition.TetherWidth, Unused);
+		Tether.LineWidth = Definition.TetherWidth;
+	}
 	TickTether();
 }
 
@@ -753,19 +813,32 @@ void UDeliveryComponent::TickTether()
 	}
 	const bool bWasBroken = Tether.Rule.bBroken;
 	Tether.Rule.Track(FVector::Dist2D(GetOwner()->GetActorLocation(), Target->GetActorLocation()));
+	if (bWasBroken)
+	{
+		return; // a snapped tether stays snapped, and its line is already gone
+	}
+	// The line runs from his hand to your chest every frame, including the one it snaps on (it thins away from there).
+	const FVector Chest = Target->GetActorLocation() + FVector(0.f, 0.f, 40.f);
+	if (UStaticMeshComponent* Line = Tether.Line.Get())
+	{
+		const ACharacter* Owner = Cast<ACharacter>(GetOwner());
+		const FVector Hand = Owner && Owner->GetMesh() ? Owner->GetMesh()->GetSocketLocation(Tether.Socket) : GetOwner()->GetActorLocation();
+		PlaceLine(Line, Hand, Chest, Tether.LineWidth);
+	}
 	UParticleSystemComponent* FX = Tether.Effect.Get();
-	if (Tether.Rule.bBroken && !bWasBroken)
+	if (Tether.Rule.bBroken)
 	{
 		UE_LOG(LogTemp, Log, TEXT("BossTest: %s's tether snapped: %s got too far"), *GetOwner()->GetName(), *Target->GetName());
 		if (FX)
 		{
 			FX->DeactivateSystem();
 		}
+		LetGoOfLine(1.f);
 	}
-	else if (FX && !Tether.Rule.bBroken)
+	else if (FX)
 	{
 		// A beam effect reaches from his hand to your chest; other effects simply stay on his hand.
-		FX->SetBeamEndPoint(0, Target->GetActorLocation() + FVector(0.f, 0.f, 40.f));
+		FX->SetBeamEndPoint(0, Chest);
 	}
 }
 
@@ -793,6 +866,7 @@ bool UDeliveryComponent::Drain(uint32 AttackInstance)
 			}
 		}
 	}
+	LetGoOfLine(3.f); // the drain's flash: the line flares and thins away, whether it caught you or you dodged
 	EndTether();
 	return bLanded;
 }
@@ -805,6 +879,38 @@ void UDeliveryComponent::EndTether()
 		FX->DeactivateSystem();
 		FX->DestroyComponent();
 	}
+	LetGoOfLine(1.f); // a tether cut short (he was hit out of it) thins away too
 	bTether = false;
 	Tether = FLiveTether();
+}
+
+void UDeliveryComponent::LetGoOfLine(float Flare)
+{
+	if (Tether.Line.IsValid())
+	{
+		FadingLines.Add({ Tether.Line, Tether.LineWidth, Flare, 0.f });
+		Tether.Line = nullptr;
+	}
+}
+
+void UDeliveryComponent::TickFadingLines(float DeltaTime)
+{
+	for (int32 i = FadingLines.Num() - 1; i >= 0; --i)
+	{
+		FFadingLine& F = FadingLines[i];
+		F.Age += DeltaTime;
+		UStaticMeshComponent* Line = F.Mesh.Get();
+		if (!Line || F.Age >= LineFade)
+		{
+			DestroyMesh(F.Mesh);
+			FadingLines.RemoveAtSwap(i);
+			continue;
+		}
+		// Only its thickness changes: it flares at once, then thins to nothing where it was.
+		const FVector Scale = Line->GetComponentScale();
+		const UStaticMesh* Mesh = Line->GetStaticMesh();
+		const float Across = Mesh ? FMath::Max(1.f, 2.f * Mesh->GetBounds().BoxExtent.X) : 100.f;
+		const float Width = F.Width * F.Flare * (1.f - F.Age / LineFade);
+		Line->SetWorldScale3D(FVector(FMath::Max(0.001f, Width) / Across, FMath::Max(0.001f, Width) / Across, Scale.Z));
+	}
 }

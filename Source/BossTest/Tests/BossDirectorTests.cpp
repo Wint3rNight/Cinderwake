@@ -938,8 +938,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorStepOnlyOpens, "BossTest.Boss.Director
 bool FDirectorStepOnlyOpens::RunTest(const FString& Parameters)
 {
 	// Soul Step's rules: it only ever opens one of its combos, so its roll never stops; it's never picked while you're
-	// attacking (or were a quarter second ago), right after a hit broke his beat, with nowhere clear to go, or when none of
-	// its combos can play.
+	// attacking (or were a quarter second ago), while you're running from him, right after a hit broke his beat, with
+	// nowhere clear to go, or when none of its combos can play.
 	FBossDirector D = MakeWithStep();
 	FBossPerception P = See(150.f);
 	D.Observe(P, true, 0.1f);
@@ -951,6 +951,12 @@ bool FDirectorStepOnlyOpens::RunTest(const FString& Parameters)
 	TestFalse(TEXT("never while you're attacking"), D.IsValidNow(Step, Attacking, false));
 	TestEqual(TEXT("never picked while you're attacking"), Picks(D, Attacking, 600).FindRef(Step), 0);
 	TestTrue(TEXT("other attacks still fit"), D.IsValidNow(Swing, Attacking, false));
+
+	FBossPerception Leaving = P;
+	Leaving.AwaySpeed = 480.f;
+	TestFalse(TEXT("never while you're running away from him (what follows couldn't reach you)"), D.IsValidNow(Step, Leaving, false));
+	Leaving.AwaySpeed = 150.f;
+	TestTrue(TEXT("drifting back slowly still allows it"), D.IsValidNow(Step, Leaving, false));
 
 	FBossPerception NoRoom = P;
 	NoRoom.bStepRoom = false;
@@ -1056,7 +1062,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorChainPicksWhatFits, "BossTest.Boss.Dir
 bool FDirectorChainPicksWhatFits::RunTest(const FString& Parameters)
 {
 	// Strings: at each chain point he goes on less often the longer the string is, only into moves that fit right then
-	// (in reach, off cooldown, not the same move again), a step always goes on, and never while you're down.
+	// (in reach, off cooldown, not the same move again), a step always goes on (even if you've got out of reach), and
+	// never while you're down.
 	FBossDirector D = MakeChained();
 	const FBossPerception Close = See(150.f);
 	D.Observe(Close, false, 0.1f);
@@ -1097,6 +1104,22 @@ bool FDirectorChainPicksWhatFits::RunTest(const FString& Parameters)
 	TestEqual(TEXT("never while you're down"), ChainPicks(D, Swing, 1, Down, N).FindRef(-1), N);
 	TestEqual(TEXT("Reverse Sweep ends a string"), ChainPicks(D, Reverse, 1, Close, N).FindRef(-1), N);
 	TestEqual(TEXT("a step always goes on, even as a string's fifth move"), ChainPicks(D, Step, 5, Close, N).FindRef(Swing), N);
+	{
+		// You got out of the Swing's reach during the step: he still swings (it presses in, so a real escape just makes it
+		// miss) rather than ending the string on the step alone.
+		const FBossPerception At9m = See(900.f);
+		FBossDirector Gone = MakeChained();
+		Gone.Observe(At9m, false, 0.1f);
+		TestFalse(TEXT("at 9 m the Swing is out of reach by the normal rules"), Gone.IsValidNow(Swing, At9m, true));
+		TestEqual(TEXT("but after a step he swings anyway"), ChainPicks(Gone, Step, 1, At9m, N).FindRef(Swing), N);
+		FBossPerception DownFar = At9m;
+		DownFar.bPlayerDown = true;
+		TestEqual(TEXT("only never at you while you're down"), ChainPicks(Gone, Step, 1, DownFar, N).FindRef(-1), N);
+		TestEqual(TEXT("an ordinary move out of reach still ends the string"), ChainPicks(Gone, Reverse, 1, At9m, N).FindRef(-1), N);
+	}
+	FBossPerception Running = Close;
+	Running.AwaySpeed = 480.f;
+	TestEqual(TEXT("never a step into a string while you run from him"), ChainPicks(D, Swing, 1, Running, N).FindRef(Step), 0);
 
 	FRandomStream A(9), B(9);
 	bool bSame = true;
