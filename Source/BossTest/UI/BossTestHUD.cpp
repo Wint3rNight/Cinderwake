@@ -60,6 +60,13 @@ void FDamageTrail::Tick(float Dt, float Current)
 void ABossTestHUD::DrawHUD()
 {
 	Super::DrawHUD();
+	// On the title and in the main menu only the fades show; the bars belong to the fight.
+	const ABossTestGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<ABossTestGameMode>() : nullptr;
+	if (Mode && !Mode->GetShell().IsPlaying())
+	{
+		DrawEncounter();
+		return;
+	}
 	DrawBossBar();
 	DrawEncounter();
 	const APlayerCharacter* Player = Cast<APlayerCharacter>(GetOwningPawn());
@@ -217,19 +224,13 @@ void ABossTestHUD::DrawEncounter()
 		const float Y = Canvas->ClipY * 0.42f;
 		DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.55f * Alpha), 0.f, Y - H * 0.6f, Canvas->ClipX, H * 2.2f);
 		DrawText(Text, Colour, (Canvas->ClipX - W) * 0.5f, Y, Font, Scale);
-		if (Flow.IsChoiceShown())
-		{
-			const FString Choice = TEXT("R   fight again          Esc   quit");
-			float CW = 0.f;
-			float CH = 0.f;
-			GetTextSize(Choice, CW, CH, Font, 1.f);
-			DrawText(Choice, FLinearColor(0.85f, 0.82f, 0.75f), (Canvas->ClipX - CW) * 0.5f, Y + H * 1.9f, Font, 1.f);
-		}
+		// The card with the attempt's numbers and the choices is a widget (UI/CinderScreens.h), under this line.
 	}
 
-	// The fade to black around a reset, over everything.
-	if (Flow.GetFade() > 0.f)
+	// The fade to black around a reset (the encounter's after a card, the shell's from the pause menu), over everything.
+	const float Fade = FMath::Max(Flow.GetFade(), Mode->GetShell().GetFade());
+	if (Fade > 0.f)
 	{
-		DrawRect(FLinearColor(0.f, 0.f, 0.f, Flow.GetFade()), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
+		DrawRect(FLinearColor(0.f, 0.f, 0.f, Fade), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
 	}
 }

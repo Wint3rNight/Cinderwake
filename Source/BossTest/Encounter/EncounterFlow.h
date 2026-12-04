@@ -1,5 +1,5 @@
-// The encounter from start to finish: waiting for the player, the fight, a death and its reset, the victory and its
-// choice. Plain C++, so it's unit tested; the game mode feeds it what it sees and carries out its commands.
+// The encounter from start to finish: waiting for the player, the fight, a death and its card, the victory and its
+// card. Plain C++, so it's unit tested; the game mode feeds it what it sees and carries out its commands.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -14,10 +14,10 @@ enum class EEncounterCommand : uint8 { WakeBoss, ResetAll, Quit };
 struct FEncounterTuning
 {
 	float DeathMessageAt = 1.5f;    // seconds after you die, the message shows
-	float DeathFadeAt = 4.0f;       // ...and the fade to black starts
+	float DeathCardAt = 3.0f;       // ...and the card with Retry
 	float FadeTime = 0.6f;          // seconds to black, and the same back
 	float VictoryMessageAt = 2.5f;  // seconds after he dies, the message shows
-	float VictoryChoiceAt = 4.5f;   // ...and the fight-again-or-quit choice
+	float VictoryChoiceAt = 4.5f;   // ...and the card with Fight again
 };
 
 // What the game sees this frame.
@@ -27,7 +27,7 @@ struct FEncounterView
 	EBossSituation Boss = EBossSituation::Dormant;
 	bool bPhaseTwo = false;
 	bool bPlayerDead = false;
-	bool bFightAgainPressed = false;
+	bool bFightAgainPressed = false; // Retry on the death card, Fight again on the victory card
 	bool bQuitPressed = false;
 };
 
@@ -45,7 +45,7 @@ public:
 	float GetStageTime() const { return StageTime; }
 	float GetFade() const { return Fade; }           // 0 clear, 1 black
 	float GetMessageAlpha() const;                    // the death or victory message
-	bool IsChoiceShown() const;
+	bool IsChoiceShown() const;                       // the death or victory card is up
 	int32 GetAttempt() const { return Attempt; }      // 1 on the first try
 	static const TCHAR* StageName(EEncounterStage S);
 

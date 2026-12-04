@@ -1,6 +1,8 @@
 #include "BossTestGameMode.h"
 
 #include "Boss/BossCharacter.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "BossTestLog.h"
 #include "Combat/CombatantComponent.h"
 #include "Components/AudioComponent.h"
@@ -11,6 +13,9 @@
 #include "GameFramework/PlayerStart.h"
 #include "Player/BossTestPlayerController.h"
 #include "Player/PlayerCharacter.h"
+#include "Shell/CinderwakeSave.h"
+#include "ICommonInputModule.h"
+#include "CommonInputSettings.h"
 #include "UI/BossTestHUD.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -18,6 +23,8 @@ namespace
 {
 	TAutoConsoleVariable<int32> CVarStartAwake(TEXT("BossTest.StartAwake"), 0,
 		TEXT("1: the boss wakes as soon as play starts, without waiting for the player to come close (the smoke tests)"));
+	TAutoConsoleVariable<int32> CVarSkipTitle(TEXT("BossTest.SkipTitle"), 0,
+		TEXT("1: play starts in the fight, without the title and menu (the smoke tests, quick runs)"));
 }
 
 ABossTestGameMode::ABossTestGameMode()
@@ -28,11 +35,17 @@ ABossTestGameMode::ABossTestGameMode()
 	PlayerControllerClass = ABossTestPlayerController::StaticClass();
 	HUDClass = ABossTestHUD::StaticClass();
 	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bTickEvenWhenPaused = true; // the shell runs the pause menu's fades while the game is stopped
 }
 
 void ABossTestGameMode::StartPlay()
 {
 	Super::StartPlay();
+	Records = UCinderwakeSave::LoadRecords();
+	Shell.Start(CVarSkipTitle.GetValueOnGameThread() != 0 || CVarStartAwake.GetValueOnGameThread() != 0);
+	UE_LOG(LogBossTest, Log, TEXT("Shell: starts at %s (records: %d attempts, %d victories, best %.1f s)"), FShellFlow::StageName(Shell.GetStage()),
+		Records.Attempts, Records.Victories, Records.BestTime);
+	UE_LOG(LogBossTest, Log, TEXT("Shell: CommonUI's back action is %s"), *ICommonInputModule::GetSettings().GetDefaultBackAction().ToDebugString());
 
 	// The arena places the boss. Only spawn one on levels without a boss.
 	if (TActorIterator<ABossCharacter> It(GetWorld()); It)
@@ -79,6 +92,16 @@ void ABossTestGameMode::Tick(float DeltaSeconds)
 	if (!Boss || !Player)
 	{
 		return;
+	}
+	WatchPlayer(Player);
+	TickShell(DeltaSeconds, Player);
+	if (GetWorld()->IsPaused())
+	{
+		return; // the fight stands still under the pause menu
+	}
+	if (bRunActive)
+	{
+		Run.Time += DeltaSeconds;
 	}
 
 	// What the encounter can see this frame.
@@ -130,6 +153,7 @@ void ABossTestGameMode::Execute(EEncounterCommand Command, ABossCharacter* Boss,
 	{
 	case EEncounterCommand::WakeBoss:
 		Boss->Wake(Flow.GetAttempt() > 1);
+		BeginRun();
 		break;
 	case EEncounterCommand::ResetAll:
 		bPlayerShielded = false;
@@ -146,6 +170,7 @@ void ABossTestGameMode::Execute(EEncounterCommand Command, ABossCharacter* Boss,
 void ABossTestGameMode::ResetEncounter()
 {
 	bPlayerShielded = false;
+	bRunActive = false; // an attempt cut short keeps its count but has no card
 	if (APlayerCharacter* Player = FindPlayer())
 	{
 		Player->ResetPlayer();
@@ -194,6 +219,7 @@ void ABossTestGameMode::OnStageChanged(EEncounterStage From, EEncounterStage To)
 	case EEncounterStage::Victory:
 	case EEncounterStage::PlayerDead:
 		StopMusic(MusicFade);
+		EndRun(To == EEncounterStage::Victory, FindBoss());
 		break;
 	case EEncounterStage::Dormant:
 		StopMusic(0.f);
@@ -221,4 +247,161 @@ void ABossTestGameMode::StopMusic(float FadeSeconds)
 		}
 		*Music = nullptr;
 	}
+}
+
+// ---- The game around the fight ----
+
+void ABossTestGameMode::TickShell(float DeltaSeconds, APlayerCharacter* Player)
+{
+	FShellInput In = Presses;
+	Presses = FShellInput();
+	In.bCardUp = Flow.IsChoiceShown();
+	const EShellStage Was = Shell.GetStage();
+	TArray<EShellCommand> Commands;
+	Shell.Tick(DeltaSeconds, In, Commands);
+	for (EShellCommand Command : Commands)
+	{
+		ExecuteShell(Command, Player);
+	}
+	if (Shell.GetStage() != Was)
+	{
+		UE_LOG(LogBossTest, Log, TEXT("Shell: %s -> %s"), FShellFlow::StageName(Was), FShellFlow::StageName(Shell.GetStage()));
+	}
+	// You can only act in the fight itself: not on the title, in a menu or while the camera comes down to you.
+	Player->SetInputBlocked(Shell.GetStage() != EShellStage::Fight);
+	if (!Shell.IsPlaying())
+	{
+		TitleClock += DeltaSeconds;
+		ShowTitleShot();
+	}
+}
+
+void ABossTestGameMode::ExecuteShell(EShellCommand Command, APlayerCharacter* Player)
+{
+	APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	switch (Command)
+	{
+	case EShellCommand::StartPlay:
+		if (PC)
+		{
+			PC->SetViewTargetWithBlend(Player, Shell.Tuning.BlendTime, VTBlend_Cubic);
+		}
+		break;
+	case EShellCommand::Pause:
+		UGameplayStatics::SetGamePaused(this, true);
+		break;
+	case EShellCommand::Unpause:
+		UGameplayStatics::SetGamePaused(this, false);
+		break;
+	case EShellCommand::ResetFight:
+		UGameplayStatics::SetGamePaused(this, false);
+		ResetEncounter();
+		if (PC)
+		{
+			PC->SetViewTarget(Player);
+		}
+		break;
+	case EShellCommand::ResetToTitle:
+		UGameplayStatics::SetGamePaused(this, false);
+		ResetEncounter();
+		ShowTitleShot();
+		break;
+	case EShellCommand::Quit:
+		UKismetSystemLibrary::QuitGame(GetWorld(), PC, EQuitPreference::Quit, false);
+		break;
+	}
+}
+
+void ABossTestGameMode::ShowTitleShot()
+{
+	if (!TitleCamera)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		TitleCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity, Params);
+		if (TitleCamera)
+		{
+			TitleCamera->GetCameraComponent()->SetConstraintAspectRatio(false);
+			TitleCamera->GetCameraComponent()->SetFieldOfView(62.f);
+		}
+	}
+	PlaceTitleCamera();
+	APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (PC && TitleCamera && PC->GetViewTarget() != TitleCamera)
+	{
+		PC->SetViewTarget(TitleCamera);
+	}
+}
+
+void ABossTestGameMode::PlaceTitleCamera()
+{
+	// Behind and above where you start, looking across the arena at the spot he rises from, drifting slowly to and fro.
+	ABossCharacter* Boss = FindBoss();
+	if (!TitleCamera || !Boss)
+	{
+		return;
+	}
+	const FVector Home = Boss->GetHomeLocation();
+	if (!TitleAnchor.IsSet())
+	{
+		TActorIterator<APlayerStart> It(GetWorld());
+		TitleAnchor = It ? It->GetActorLocation() : Home - FVector(1200.f, 0.f, 0.f);
+	}
+	const FVector Start = TitleAnchor.GetValue();
+	const float Drift = TitleDriftDegrees * FMath::Sin(TitleClock * 2.f * PI / FMath::Max(TitleDriftSeconds, 1.f));
+	const FVector Out = (Start - Home).GetSafeNormal2D().RotateAngleAxis(Drift, FVector::UpVector);
+	const FVector Eye = Home + Out * (FVector::Dist2D(Start, Home) + TitleCameraBack) + FVector(0.f, 0.f, TitleCameraHeight);
+	const FVector LookAt = Home + FVector(0.f, 0.f, 150.f);
+	TitleCamera->SetActorLocationAndRotation(Eye, (LookAt - Eye).Rotation());
+}
+
+void ABossTestGameMode::WatchPlayer(APlayerCharacter* Player)
+{
+	UCombatantComponent* Combat = Player->FindComponentByClass<UCombatantComponent>();
+	if (!Combat || WatchedPlayer.Get() == Combat)
+	{
+		return;
+	}
+	Combat->OnHitResolved.AddUObject(this, &ABossTestGameMode::HandlePlayerHit);
+	WatchedPlayer = Combat;
+}
+
+void ABossTestGameMode::HandlePlayerHit(const FHitOutcome& Outcome, AActor* Attacker)
+{
+	if (bRunActive)
+	{
+		Run.DamageTaken += Outcome.DamageDealt;
+	}
+}
+
+void ABossTestGameMode::BeginRun()
+{
+	Run = FRunStats();
+	bRunActive = true;
+	Records.NoteAttempt();
+	UCinderwakeSave::SaveRecords(Records);
+}
+
+void ABossTestGameMode::EndRun(bool bVictory, ABossCharacter* Boss)
+{
+	if (!bRunActive)
+	{
+		return;
+	}
+	bRunActive = false;
+	Run.bVictory = bVictory;
+	if (Boss)
+	{
+		const FHealthModel& Health = Boss->GetCombatant()->State.Health;
+		Run.BossHealthLeft = Health.BaseMax > 0.f ? FMath::Clamp(Health.Current / Health.BaseMax, 0.f, 1.f) : 0.f;
+		Run.Phase = Boss->GetPhase();
+	}
+	if (bVictory)
+	{
+		Run.bNewBest = Records.NoteVictory(Run.Time, Run.AttemptsTaken);
+	}
+	LastRun = Run;
+	UCinderwakeSave::SaveRecords(Records);
+	UE_LOG(LogBossTest, Log, TEXT("Run: %s after %.1f s, %.0f damage taken, his health %.0f%%, phase %d%s"), bVictory ? TEXT("victory") : TEXT("death"),
+		Run.Time, Run.DamageTaken, Run.BossHealthLeft * 100.f, Run.Phase, Run.bNewBest ? TEXT(", a new best") : TEXT(""));
 }

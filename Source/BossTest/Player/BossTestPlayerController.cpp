@@ -6,10 +6,14 @@
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "Player/PlayerCharacter.h"
+#include "UI/CinderRootLayout.h"
+#include "UI/CinderScreens.h"
+#include "Widgets/CommonActivatableWidgetContainer.h"
 
 ABossTestPlayerController::ABossTestPlayerController()
 {
 	bShowMouseCursor = false;
+	bShouldPerformFullTickWhenPaused = true; // the pause menu is kept up from here while the game is stopped
 }
 
 void ABossTestPlayerController::BeginPlay()
@@ -21,6 +25,60 @@ void ABossTestPlayerController::BeginPlay()
 		// The normal combat camera.
 		PlayerCameraManager->ViewPitchMin = -40.f;
 		PlayerCameraManager->ViewPitchMax = 20.f;
+	}
+	if (IsLocalController())
+	{
+		RootLayout = CreateWidget<UCinderRootLayout>(this, UCinderRootLayout::StaticClass());
+		RootLayout->AddToPlayerScreen(10);
+		SyncScreens();
+	}
+}
+
+UCommonActivatableWidget* ABossTestPlayerController::PushScreen(TSubclassOf<UCommonActivatableWidget> ScreenClass)
+{
+	return RootLayout && RootLayout->GetStack() ? RootLayout->GetStack()->AddWidget(ScreenClass) : nullptr;
+}
+
+UCommonActivatableWidget* ABossTestPlayerController::GetActiveScreen() const
+{
+	return RootLayout && RootLayout->GetStack() ? RootLayout->GetStack()->GetActiveWidget() : nullptr;
+}
+
+void ABossTestPlayerController::SyncScreens()
+{
+	// The screen at the bottom of the stack follows the shell's stage (and in the fight, whether a card is up). Through
+	// the fades to black the screen stays as it was.
+	const ABossTestGameMode* Mode = GetWorld()->GetAuthGameMode<ABossTestGameMode>();
+	if (!Mode || !RootLayout || !RootLayout->GetStack())
+	{
+		return;
+	}
+	const FEncounterFlow& Flow = Mode->GetEncounter();
+	TSubclassOf<UCommonActivatableWidget> Want = BaseScreen;
+	switch (Mode->GetShell().GetStage())
+	{
+	case EShellStage::Title: Want = UCinderTitleScreen::StaticClass(); break;
+	case EShellStage::Menu: Want = UCinderMainMenu::StaticClass(); break;
+	case EShellStage::Paused: Want = UCinderPauseMenu::StaticClass(); break;
+	case EShellStage::Starting:
+	case EShellStage::Fight:
+		if (!Flow.IsChoiceShown())
+		{
+			Want = UCinderFightLayer::StaticClass();
+		}
+		else
+		{
+			Want = Flow.GetStage() == EEncounterStage::Victory ? UCinderVictoryCard::StaticClass() : UCinderDeathCard::StaticClass();
+		}
+		break;
+	default:
+		break;
+	}
+	if (Want && Want != BaseScreen)
+	{
+		RootLayout->GetStack()->ClearWidgets();
+		RootLayout->GetStack()->AddWidget(Want);
+		BaseScreen = Want;
 	}
 }
 
@@ -39,8 +97,21 @@ ABossCharacter* ABossTestPlayerController::Boss() const
 void ABossTestPlayerController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
-	HandleDebugKeys();
-	DrawDebugText();
+	SyncScreens();
+	ABossTestGameMode* Mode = GetWorld()->GetAuthGameMode<ABossTestGameMode>();
+	const bool bFighting = !Mode || Mode->GetShell().GetStage() == EShellStage::Fight;
+	// Esc or Start pauses the fight (the pause menu's own Back resumes it).
+	if (Mode && bFighting && (WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::Gamepad_Special_Right)))
+	{
+		Mode->PressPause();
+	}
+#if !UE_BUILD_SHIPPING
+	if (bFighting)
+	{
+		HandleDebugKeys();
+		DrawDebugText();
+	}
+#endif
 }
 
 void ABossTestPlayerController::HandleDebugKeys()
@@ -50,7 +121,7 @@ void ABossTestPlayerController::HandleDebugKeys()
 
 	if (WasInputKeyJustPressed(EKeys::H)) bShowHelp = !bShowHelp;
 	if (WasInputKeyJustPressed(EKeys::Two)) UAttackComponent::SetDrawDebug(!UAttackComponent::ShouldDrawDebug());
-	// R: after the victory, fight again; any other time, the debug reset. Esc: quit, once the victory offers it.
+	// R: on a card, its Retry or Fight again; any other time, the debug reset.
 	if (ABossTestGameMode* Mode = GetWorld()->GetAuthGameMode<ABossTestGameMode>())
 	{
 		if (WasInputKeyJustPressed(EKeys::R))
@@ -63,10 +134,6 @@ void ABossTestPlayerController::HandleDebugKeys()
 			{
 				Mode->ResetEncounter();
 			}
-		}
-		if (WasInputKeyJustPressed(EKeys::Escape))
-		{
-			Mode->PressQuit();
 		}
 	}
 	else if (WasInputKeyJustPressed(EKeys::R))

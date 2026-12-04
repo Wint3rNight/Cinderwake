@@ -243,8 +243,9 @@ void APlayerCharacter::Tick(float DeltaSeconds)
 void APlayerCharacter::ReadInput(FPlayerFrame& Frame)
 {
 	APlayerController* PC = Cast<APlayerController>(GetController());
-	if (!PC)
+	if (!PC || bInputBlocked)
 	{
+		Move = FVector2D::ZeroVector;
 		return;
 	}
 

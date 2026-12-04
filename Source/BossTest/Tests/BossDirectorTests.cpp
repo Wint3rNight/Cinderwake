@@ -918,16 +918,16 @@ bool FDirectorHealAnswer::RunTest(const FString& Parameters)
 namespace
 {
 	// Phase one plus a step (id 9) whose combos lead into the Swing (combo 6) and Crushing Overhead (combo 7).
-	constexpr int32 Step = 9;
+	constexpr int32 StepId = 9;
 	FBossDirector MakeWithStep()
 	{
 		TArray<FBossOption> O = PhaseOne();
-		FBossOption S = Opt(Step, 0.f, 380.f, EBossAngleRule::FrontAndSides, { 5.f, 5.f, 0.f, 0.f }, 8.f);
+		FBossOption S = Opt(StepId, 0.f, 380.f, EBossAngleRule::FrontAndSides, { 5.f, 5.f, 0.f, 0.f }, 8.f);
 		S.bIsStep = true;
 		O.Add(S);
 		TArray<FBossComboOption> C = CombosAF();
-		C.Add(Combo(6, Step, { Swing }));
-		C.Add(Combo(7, Step, { Crushing }));
+		C.Add(Combo(6, StepId, { Swing }));
+		C.Add(Combo(7, StepId, { Crushing }));
 		FBossDirector D;
 		D.Init(MoveTemp(O), MoveTemp(C), FBossDirectorTuning());
 		return D;
@@ -943,24 +943,24 @@ bool FDirectorStepOnlyOpens::RunTest(const FString& Parameters)
 	FBossDirector D = MakeWithStep();
 	FBossPerception P = See(150.f);
 	D.Observe(P, true, 0.1f);
-	TestTrue(TEXT("fits when you're not attacking and there's room"), D.IsValidNow(Step, P, false));
-	TestTrue(TEXT("and gets picked often with its big weight"), Picks(D, P, 600).FindRef(Step) > 100);
+	TestTrue(TEXT("fits when you're not attacking and there's room"), D.IsValidNow(StepId, P, false));
+	TestTrue(TEXT("and gets picked often with its big weight"), Picks(D, P, 600).FindRef(StepId) > 100);
 
 	FBossPerception Attacking = P;
 	Attacking.bPlayerAttacking = true;
-	TestFalse(TEXT("never while you're attacking"), D.IsValidNow(Step, Attacking, false));
-	TestEqual(TEXT("never picked while you're attacking"), Picks(D, Attacking, 600).FindRef(Step), 0);
+	TestFalse(TEXT("never while you're attacking"), D.IsValidNow(StepId, Attacking, false));
+	TestEqual(TEXT("never picked while you're attacking"), Picks(D, Attacking, 600).FindRef(StepId), 0);
 	TestTrue(TEXT("other attacks still fit"), D.IsValidNow(Swing, Attacking, false));
 
 	FBossPerception Leaving = P;
 	Leaving.AwaySpeed = 480.f;
-	TestFalse(TEXT("never while you're running away from him (what follows couldn't reach you)"), D.IsValidNow(Step, Leaving, false));
+	TestFalse(TEXT("never while you're running away from him (what follows couldn't reach you)"), D.IsValidNow(StepId, Leaving, false));
 	Leaving.AwaySpeed = 150.f;
-	TestTrue(TEXT("drifting back slowly still allows it"), D.IsValidNow(Step, Leaving, false));
+	TestTrue(TEXT("drifting back slowly still allows it"), D.IsValidNow(StepId, Leaving, false));
 
 	FBossPerception NoRoom = P;
 	NoRoom.bStepRoom = false;
-	TestEqual(TEXT("never picked with nowhere clear to go"), Picks(D, NoRoom, 600).FindRef(Step), 0);
+	TestEqual(TEXT("never picked with nowhere clear to go"), Picks(D, NoRoom, 600).FindRef(StepId), 0);
 
 	{
 		FBossDirector Hit = D;
@@ -971,7 +971,7 @@ bool FDirectorStepOnlyOpens::RunTest(const FString& Parameters)
 		{
 			FBossDirector Copy = Hit;
 			const FBossDecision R = Copy.Decide(P, Rng);
-			bStepped |= R.Move == EBossMove::Attack && R.Action == Step;
+			bStepped |= R.Move == EBossMove::Attack && R.Action == StepId;
 		}
 		TestFalse(TEXT("never right after a hit broke his beat"), bStepped);
 	}
@@ -980,7 +980,7 @@ bool FDirectorStepOnlyOpens::RunTest(const FString& Parameters)
 	bool bStopped = false;
 	for (int32 i = 0; i < 500; ++i)
 	{
-		bStopped |= D.RollCombo(Step, Rng) < 0;
+		bStopped |= D.RollCombo(StepId, Rng) < 0;
 	}
 	TestFalse(TEXT("its combo roll never stops after it"), bStopped);
 
@@ -989,20 +989,20 @@ bool FDirectorStepOnlyOpens::RunTest(const FString& Parameters)
 		TArray<FBossOption> O = PhaseOne();
 		O[Swing].Cooldown = 5.f;
 		O[Crushing].Cooldown = 5.f;
-		FBossOption S = Opt(Step, 0.f, 380.f, EBossAngleRule::FrontAndSides, { 5.f, 5.f, 0.f, 0.f }, 8.f);
+		FBossOption S = Opt(StepId, 0.f, 380.f, EBossAngleRule::FrontAndSides, { 5.f, 5.f, 0.f, 0.f }, 8.f);
 		S.bIsStep = true;
 		O.Add(S);
 		TArray<FBossComboOption> C = CombosAF();
-		C.Add(Combo(6, Step, { Swing }));
-		C.Add(Combo(7, Step, { Crushing }));
+		C.Add(Combo(6, StepId, { Swing }));
+		C.Add(Combo(7, StepId, { Crushing }));
 		FBossDirector Busy;
 		Busy.Init(MoveTemp(O), MoveTemp(C), FBossDirectorTuning());
 		Busy.Observe(P, true, 0.1f);
 		Busy.NoteStepStarted(Swing);
 		Busy.NoteStepStarted(Crushing);
-		TestFalse(TEXT("with both follow-ups cooling down it doesn't fit"), Busy.IsValidNow(Step, P, false));
+		TestFalse(TEXT("with both follow-ups cooling down it doesn't fit"), Busy.IsValidNow(StepId, P, false));
 		Busy.Observe(P, true, 6.f);
-		TestTrue(TEXT("once they're ready it fits again"), Busy.IsValidNow(Step, P, false));
+		TestTrue(TEXT("once they're ready it fits again"), Busy.IsValidNow(StepId, P, false));
 	}
 	return true;
 }
@@ -1033,8 +1033,8 @@ namespace
 	{
 		TArray<FBossOption> O = PhaseOne();
 		O[Crushing].Cooldown = bCrushingCools ? 5.f : 0.f;
-		O[Swing].Chains = { { Reverse, 1.f }, { Crushing, 1.f }, { Advance, 1.f }, { Swing, 1.f }, { Step, 1.f } };
-		FBossOption S = Opt(Step, 0.f, 380.f, EBossAngleRule::FrontAndSides, { 0.5f, 0.5f, 0.f, 0.f });
+		O[Swing].Chains = { { Reverse, 1.f }, { Crushing, 1.f }, { Advance, 1.f }, { Swing, 1.f }, { StepId, 1.f } };
+		FBossOption S = Opt(StepId, 0.f, 380.f, EBossAngleRule::FrontAndSides, { 0.5f, 0.5f, 0.f, 0.f });
 		S.bIsStep = true;
 		S.Chains = { { Swing, 1.f } };
 		O.Add(S);
@@ -1078,14 +1078,14 @@ bool FDirectorChainPicksWhatFits::RunTest(const FString& Parameters)
 	TestTrue(TEXT("up close: Reverse Sweep and Crushing Overhead come up"), AtClose.FindRef(Reverse) > 0 && AtClose.FindRef(Crushing) > 0);
 	TestEqual(TEXT("never the Advance, which only fits from 4 m"), AtClose.FindRef(Advance), 0);
 	TestEqual(TEXT("never the same move again"), AtClose.FindRef(Swing), 0);
-	TestTrue(TEXT("a step comes up when you're not attacking"), AtClose.FindRef(Step) > 0);
+	TestTrue(TEXT("a step comes up when you're not attacking"), AtClose.FindRef(StepId) > 0);
 
 	FBossPerception Attacking = Close;
 	Attacking.bPlayerAttacking = true;
-	TestEqual(TEXT("never a step while you're attacking"), ChainPicks(D, Swing, 1, Attacking, N).FindRef(Step), 0);
+	TestEqual(TEXT("never a step while you're attacking"), ChainPicks(D, Swing, 1, Attacking, N).FindRef(StepId), 0);
 	FBossPerception NoRoom = Close;
 	NoRoom.bStepRoom = false;
-	TestEqual(TEXT("never a step with nowhere to go"), ChainPicks(D, Swing, 1, NoRoom, N).FindRef(Step), 0);
+	TestEqual(TEXT("never a step with nowhere to go"), ChainPicks(D, Swing, 1, NoRoom, N).FindRef(StepId), 0);
 
 	FBossDirector Far = MakeChained();
 	const FBossPerception At7m = See(700.f);
@@ -1103,7 +1103,7 @@ bool FDirectorChainPicksWhatFits::RunTest(const FString& Parameters)
 	Down.bPlayerDown = true;
 	TestEqual(TEXT("never while you're down"), ChainPicks(D, Swing, 1, Down, N).FindRef(-1), N);
 	TestEqual(TEXT("Reverse Sweep ends a string"), ChainPicks(D, Reverse, 1, Close, N).FindRef(-1), N);
-	TestEqual(TEXT("a step always goes on, even as a string's fifth move"), ChainPicks(D, Step, 5, Close, N).FindRef(Swing), N);
+	TestEqual(TEXT("a step always goes on, even as a string's fifth move"), ChainPicks(D, StepId, 5, Close, N).FindRef(Swing), N);
 	{
 		// You got out of the Swing's reach during the step: he still swings (it presses in, so a real escape just makes it
 		// miss) rather than ending the string on the step alone.
@@ -1111,15 +1111,15 @@ bool FDirectorChainPicksWhatFits::RunTest(const FString& Parameters)
 		FBossDirector Gone = MakeChained();
 		Gone.Observe(At9m, false, 0.1f);
 		TestFalse(TEXT("at 9 m the Swing is out of reach by the normal rules"), Gone.IsValidNow(Swing, At9m, true));
-		TestEqual(TEXT("but after a step he swings anyway"), ChainPicks(Gone, Step, 1, At9m, N).FindRef(Swing), N);
+		TestEqual(TEXT("but after a step he swings anyway"), ChainPicks(Gone, StepId, 1, At9m, N).FindRef(Swing), N);
 		FBossPerception DownFar = At9m;
 		DownFar.bPlayerDown = true;
-		TestEqual(TEXT("only never at you while you're down"), ChainPicks(Gone, Step, 1, DownFar, N).FindRef(-1), N);
+		TestEqual(TEXT("only never at you while you're down"), ChainPicks(Gone, StepId, 1, DownFar, N).FindRef(-1), N);
 		TestEqual(TEXT("an ordinary move out of reach still ends the string"), ChainPicks(Gone, Reverse, 1, At9m, N).FindRef(-1), N);
 	}
 	FBossPerception Running = Close;
 	Running.AwaySpeed = 480.f;
-	TestEqual(TEXT("never a step into a string while you run from him"), ChainPicks(D, Swing, 1, Running, N).FindRef(Step), 0);
+	TestEqual(TEXT("never a step into a string while you run from him"), ChainPicks(D, Swing, 1, Running, N).FindRef(StepId), 0);
 
 	FRandomStream A(9), B(9);
 	bool bSame = true;

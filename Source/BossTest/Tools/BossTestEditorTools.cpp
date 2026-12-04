@@ -6,7 +6,9 @@
 #include "Animation/AnimationSettings.h"
 #include "Animation/MirrorDataTable.h"
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "Engine/FontFace.h"
 #include "Engine/SkeletalMesh.h"
+#include "Misc/FileHelper.h"
 #include "PhysicsAssetUtils.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "UObject/Package.h"
@@ -75,4 +77,21 @@ bool UBossTestEditorTools::MirrorAnimation(UAnimSequence* Sequence, UMirrorDataT
 	}
 	return bApplied;
 }
+UFontFace* UBossTestEditorTools::CreateFontFace(const FString& FontFile, const FString& PackagePath, const FString& AssetName)
+{
+	TArray<uint8> Bytes;
+	if (!FFileHelper::LoadFileToArray(Bytes, *FontFile) || Bytes.Num() == 0)
+	{
+		UE_LOG(LogTemp, Error, TEXT("BossTest: couldn't read the font %s"), *FontFile);
+		return nullptr;
+	}
+	UPackage* Package = CreatePackage(*(PackagePath / AssetName));
+	UFontFace* Face = NewObject<UFontFace>(Package, *AssetName, RF_Public | RF_Standalone | RF_Transactional);
+	// The bytes are kept in the asset, so it doesn't need the .ttf once it's made.
+	Face->InitializeFromBulkData(FontFile, EFontHinting::Default, Bytes.GetData(), Bytes.Num());
+	FAssetRegistryModule::AssetCreated(Face);
+	Package->MarkPackageDirty();
+	return Face;
+}
+
 #endif

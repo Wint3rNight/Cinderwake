@@ -36,18 +36,37 @@
 #include "Tests/AutomationCommon.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "UI/BossTestHUD.h"
+#include "Input/CommonUIActionRouterBase.h"
+#include "Kismet/GameplayStatics.h"
+#include "Camera/CameraActor.h"
+#include "Shell/CinderwakeSave.h"
+#include "UI/CinderButton.h"
+#include "UI/CinderScreens.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/Console.h"
+#include "GenericPlatform/GenericPlatformInputDeviceMapper.h"
+#include "Framework/Application/SlateApplication.h"
 
 namespace
 {
 	constexpr EAutomationTestFlags SmokeTestFlags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
 
 	// The smoke tests start with him awake; the lifecycle tests start him dormant, waiting for the player.
+	void SetSmokeCVar(const TCHAR* Name, const TCHAR* Value)
+	{
+		if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Name))
+		{
+			Var->Set(Value, ECVF_SetByConsole);
+		}
+	}
+
+	// Every smoke test starts in the fight (no title), with its own empty records in a test save slot, never yours.
 	void SetSmokeStartAwake(bool bAwake)
 	{
-		if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("BossTest.StartAwake")))
-		{
-			Var->Set(bAwake ? 1 : 0, ECVF_SetByConsole);
-		}
+		SetSmokeCVar(TEXT("BossTest.StartAwake"), bAwake ? TEXT("1") : TEXT("0"));
+		SetSmokeCVar(TEXT("BossTest.SkipTitle"), TEXT("1"));
+		SetSmokeCVar(TEXT("BossTest.SaveSlot"), TEXT("CinderwakeTest"));
+		UGameplayStatics::DeleteGameInSlot(TEXT("CinderwakeTest"), 0);
 	}
 
 	UWorld* PlayWorld()
@@ -3200,8 +3219,21 @@ bool FWatchLifecycle::Update()
 			}
 			return false;
 		}
+		if (const ABossTestPlayerController* C = Cast<ABossTestPlayerController>(PC); C && !(C->GetActiveScreen() && C->GetActiveScreen()->IsA<UCinderVictoryCard>()))
+		{
+			// The controller puts the card up on its next tick after the choice shows.
+			if (Now - W.PhaseStart > 9.0)
+			{
+				Test->AddError(TEXT("the victory card never came up"));
+				return true;
+			}
+			return false;
+		}
 		Test->TestTrue(TEXT("he died"), S == EBossState::Dead);
 		Test->TestTrue(TEXT("victory"), Flow.GetStage() == EEncounterStage::Victory);
+		Test->TestTrue(TEXT("the run: a victory, and the first, so a best time"), Mode->GetLastRun().bVictory && Mode->GetLastRun().bNewBest
+			&& Mode->GetRecords().BestTime > 0.f);
+		Test->TestEqual(TEXT("it took one attempt"), Mode->GetLastRun().AttemptsTaken, 1);
 		Mode->PressFightAgain();
 		Next(9);
 		return false;
@@ -3227,6 +3259,336 @@ bool FWatchLifecycle::Update()
 		Test->TestEqual(TEXT("a second attempt"), Flow.GetAttempt(), 2);
 		return true;
 	}
+}
+
+// ---- Step 10b: the game shell ----
+
+namespace
+{
+	struct FShellWatch
+	{
+		double Start = 0.0;
+		double PhaseStart = 0.0;
+		int32 Phase = 0;
+		bool bSawStarting = false;
+		bool bKilled = false;
+	};
+
+	const UCommonActivatableWidget* ShellScreen(APlayerController* PC)
+	{
+		const ABossTestPlayerController* C = Cast<ABossTestPlayerController>(PC);
+		return C ? C->GetActiveScreen() : nullptr;
+	}
+
+	template <typename T>
+	bool ScreenIs(APlayerController* PC)
+	{
+		const UCommonActivatableWidget* Screen = ShellScreen(PC);
+		return Screen && Screen->IsA<T>();
+	}
+
+	UCinderButton* ShellButton(APlayerController* PC, const TCHAR* Label)
+	{
+		const UCinderScreen* Screen = Cast<UCinderScreen>(ShellScreen(PC));
+		return Screen ? Screen->FindButton(Label) : nullptr;
+	}
+
+	// Who gets the input: the menus (Menu) or the fight (Game), as CommonUI's router has it.
+	ECommonInputMode InputModeOf(APlayerController* PC)
+	{
+		const ULocalPlayer* Local = PC ? PC->GetLocalPlayer() : nullptr;
+		const UCommonUIActionRouterBase* Router = Local ? Local->GetSubsystem<UCommonUIActionRouterBase>() : nullptr;
+		return Router ? Router->GetActiveInputMode() : ECommonInputMode::All;
+	}
+
+	// A key as the game's viewport receives it: in a real window a key no widget handles bubbles up to the viewport, and
+	// that's where CommonUI's router runs the menus' actions (Back). The headless editor has no viewport widget above the
+	// menus to bubble to, so the test hands the key over there itself.
+	void PressAtViewport(APlayerController* PC, const FKey& Key)
+	{
+		ULocalPlayer* Local = PC ? PC->GetLocalPlayer() : nullptr;
+		UGameViewportClient* Viewport = Local ? Local->ViewportClient : nullptr;
+		if (!Viewport)
+		{
+			return;
+		}
+		// From the player's own device (CommonUI finds the player from it), into the real viewport.
+		const FInputDeviceId Device = IPlatformInputDeviceMapper::Get().GetPrimaryInputDeviceForUser(Local->GetPlatformUserId());
+		Viewport->InputKey(FInputKeyEventArgs(Viewport->Viewport, Device, Key, IE_Pressed, 1.f, false, FPlatformTime::Cycles64()));
+		Viewport->InputKey(FInputKeyEventArgs(Viewport->Viewport, Device, Key, IE_Released, 0.f, false, FPlatformTime::Cycles64()));
+	}
+
+	// A real key press through Slate, as a keyboard would send it: it goes to whatever has the focus.
+	void TapThroughSlate(const FKey& Key)
+	{
+		FSlateApplication& Slate = FSlateApplication::Get();
+		const uint32 User = Slate.GetUserIndexForKeyboard();
+		Slate.ProcessKeyDownEvent(FKeyEvent(Key, FModifierKeysState(), User, false, 0, 0));
+		Slate.ProcessKeyUpEvent(FKeyEvent(Key, FModifierKeysState(), User, false, 0, 0));
+	}
+}
+
+// The game from its title and back: a key on the title opens the menu; Controls opens over it and Esc goes back; Play
+// moves the camera down and gives you the fight; Esc pauses (the game stops, the menu takes the input), Resume resumes
+// and Restart resets the fight; a death brings the death card, which waits, and Retry resets; Quit to menu goes back
+// to the title. The right screen is up at each step, the input goes where it should, and the attempts are saved.
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FWatchShell, FAutomationTestBase*, Test, TSharedRef<FShellWatch>, Watch);
+bool FWatchShell::Update()
+{
+	FShellWatch& W = Watch.Get();
+	UWorld* World = PlayWorld();
+	APlayerCharacter* Player = SmokePlayer(World);
+	ABossCharacter* Boss = SmokeBoss(World);
+	ABossTestGameMode* Mode = SmokeMode(World);
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	if (!Player || !Boss || !Mode || !PC)
+	{
+		Test->AddError(TEXT("no player, boss or game mode"));
+		return true;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (W.Start <= 0.0)
+	{
+		W.Start = W.PhaseStart = Now;
+	}
+	const FShellFlow& Shell = Mode->GetShell();
+	const FEncounterFlow& Flow = Mode->GetEncounter();
+	auto Next = [&](int32 Phase) { W.Phase = Phase; W.PhaseStart = Now; };
+	auto Waited = [&](double Seconds) { return Now - W.PhaseStart > Seconds; };
+	auto Fail = [&](const TCHAR* What)
+	{
+		const UCommonActivatableWidget* Screen = ShellScreen(PC);
+		Test->AddError(FString::Printf(TEXT("%s (shell %s, encounter %s, screen %s)"), What, FShellFlow::StageName(Shell.GetStage()),
+			FEncounterFlow::StageName(Flow.GetStage()), Screen ? *Screen->GetClass()->GetName() : TEXT("none")));
+		return true;
+	};
+	if (Now - W.Start > 90.0)
+	{
+		return Fail(*FString::Printf(TEXT("ran out of time at step %d"), W.Phase));
+	}
+	switch (W.Phase)
+	{
+	case 0: // the title
+		if (!ScreenIs<UCinderTitleScreen>(PC))
+		{
+			return Waited(3.0) ? Fail(TEXT("no title screen")) : false;
+		}
+		Test->TestTrue(TEXT("it starts on the title"), Shell.GetStage() == EShellStage::Title);
+		Test->TestTrue(TEXT("seen through the title camera"), Mode->GetTitleCamera() && PC->GetViewTarget() == Mode->GetTitleCamera());
+		Test->TestTrue(TEXT("you can't act on the title"), Player->IsInputBlocked());
+		Test->TestTrue(TEXT("he sleeps"), Boss->IsDormant());
+		if (InputModeOf(PC) != ECommonInputMode::Menu)
+		{
+			return Waited(3.0) ? Fail(TEXT("the title doesn't take the input")) : false;
+		}
+		TapThroughSlate(EKeys::SpaceBar);
+		Next(1);
+		return false;
+	case 1: // any key: the main menu
+		if (!ScreenIs<UCinderMainMenu>(PC))
+		{
+			return Waited(2.0) ? Fail(TEXT("a key on the title didn't open the main menu")) : false;
+		}
+		Test->TestTrue(TEXT("the menu"), Shell.GetStage() == EShellStage::Menu);
+		for (const TCHAR* Label : { TEXT("Play"), TEXT("Controls"), TEXT("Credits"), TEXT("Quit") })
+		{
+			Test->TestNotNull(FString::Printf(TEXT("the menu has %s"), Label), ShellButton(PC, Label));
+		}
+		if (UCinderButton* Controls = ShellButton(PC, TEXT("Controls")))
+		{
+			Controls->Press();
+		}
+		Next(2);
+		return false;
+	case 2: // Controls over the menu; Esc goes back
+		if (!ScreenIs<UCinderControlsScreen>(PC))
+		{
+			return Waited(2.0) ? Fail(TEXT("Controls didn't open")) : false;
+		}
+		PressAtViewport(PC, EKeys::Escape);
+		Next(3);
+		return false;
+	case 3:
+		if (!ScreenIs<UCinderMainMenu>(PC))
+		{
+			return Waited(2.0) ? Fail(TEXT("Esc didn't go back from Controls")) : false;
+		}
+		Test->TestTrue(TEXT("still the menu after Controls"), Shell.GetStage() == EShellStage::Menu);
+		if (UCinderButton* Play = ShellButton(PC, TEXT("Play")))
+		{
+			Play->Press();
+		}
+		Next(4);
+		return false;
+	case 4: // Play: the camera comes down to you, then the fight is yours
+		if (Shell.GetStage() == EShellStage::Menu)
+		{
+			return Waited(1.0) ? Fail(TEXT("Play didn't start")) : false;
+		}
+		if (Shell.GetStage() == EShellStage::Starting)
+		{
+			W.bSawStarting = true;
+			Test->TestTrue(TEXT("no acting while the camera moves"), Player->IsInputBlocked());
+			return Waited(3.0) ? Fail(TEXT("the camera never finished")) : false;
+		}
+		Test->TestTrue(TEXT("the camera moved first"), W.bSawStarting);
+		Test->TestTrue(TEXT("the fight"), Shell.GetStage() == EShellStage::Fight);
+		Test->TestTrue(TEXT("your camera"), PC->GetViewTarget() == Player);
+		Test->TestFalse(TEXT("you can act"), Player->IsInputBlocked());
+		Test->TestTrue(TEXT("the fight layer is up"), ScreenIs<UCinderFightLayer>(PC));
+		Test->TestTrue(TEXT("the fight takes the input"), InputModeOf(PC) == ECommonInputMode::Game);
+		PlaceSmokePlayer(Player, Boss, 500.f, 0.f); // close enough to wake him
+		Next(5);
+		return false;
+	case 5: // he wakes and the attempt counts; Esc pauses
+		if (Boss->IsDormant())
+		{
+			return Waited(2.0) ? Fail(TEXT("he didn't wake")) : false;
+		}
+		Test->TestEqual(TEXT("the attempt counted"), Mode->GetRecords().Attempts, 1);
+		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Escape, IE_Pressed, 1.f));
+		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Escape, IE_Released, 0.f));
+		Next(6);
+		return false;
+	case 6:
+		if (Shell.GetStage() != EShellStage::Paused || !ScreenIs<UCinderPauseMenu>(PC))
+		{
+			return Waited(2.0) ? Fail(TEXT("Esc didn't pause")) : false;
+		}
+		if (InputModeOf(PC) != ECommonInputMode::Menu)
+		{
+			// CommonUI hands the input over once it has seen the new screen drawn, a frame later.
+			return Waited(2.0) ? Fail(TEXT("the pause menu never took the input")) : false;
+		}
+		Test->TestTrue(TEXT("the game stopped"), World->IsPaused());
+		if (UCinderButton* Resume = ShellButton(PC, TEXT("Resume")))
+		{
+			Resume->Press();
+		}
+		Next(7);
+		return false;
+	case 7:
+		if (Shell.GetStage() != EShellStage::Fight || World->IsPaused())
+		{
+			return Waited(2.0) ? Fail(TEXT("Resume didn't resume")) : false;
+		}
+		Test->TestTrue(TEXT("resumed: the fight layer"), ScreenIs<UCinderFightLayer>(PC));
+		Mode->PressPause();
+		Next(8);
+		return false;
+	case 8: // Restart from the pause menu
+		if (!ScreenIs<UCinderPauseMenu>(PC))
+		{
+			return Waited(2.0) ? Fail(TEXT("no pause menu")) : false;
+		}
+		if (UCinderButton* Restart = ShellButton(PC, TEXT("Restart the fight")))
+		{
+			Restart->Press();
+		}
+		Next(9);
+		return false;
+	case 9:
+		if (Shell.GetStage() != EShellStage::Fight || !Boss->IsDormant())
+		{
+			return Waited(3.0) ? Fail(TEXT("Restart didn't reset the fight")) : false;
+		}
+		Test->TestFalse(TEXT("running again"), World->IsPaused());
+		Test->TestEqual(TEXT("a second attempt"), Flow.GetAttempt(), 2);
+		PlaceSmokePlayer(Player, Boss, 500.f, 0.f);
+		Next(10);
+		return false;
+	case 10: // he wakes; you die; the death card
+		if (Boss->IsDormant())
+		{
+			return Waited(2.0) ? Fail(TEXT("he didn't wake the second time")) : false;
+		}
+		if (!W.bKilled)
+		{
+			FCombatHitContext Lethal;
+			Lethal.Damage = 100000.f;
+			Lethal.AttackInstanceId = 900003;
+			FHitRegistry Registry;
+			W.bKilled = Player->FindComponentByClass<UCombatantComponent>()->ReceiveHit(Lethal, Registry, Boss).bKilled;
+			if (!W.bKilled)
+			{
+				return Waited(3.0) ? Fail(TEXT("couldn't kill you")) : false;
+			}
+		}
+		if (!ScreenIs<UCinderDeathCard>(PC))
+		{
+			return Waited(6.0) ? Fail(TEXT("no death card")) : false;
+		}
+		if (InputModeOf(PC) != ECommonInputMode::Menu)
+		{
+			return Waited(8.0) ? Fail(TEXT("the death card never took the input")) : false;
+		}
+		Test->TestTrue(TEXT("the card is up on your death"), Flow.GetStage() == EEncounterStage::PlayerDead && Flow.IsChoiceShown());
+		Test->TestFalse(TEXT("the run: a death"), Mode->GetLastRun().bVictory);
+		Test->TestTrue(FString::Printf(TEXT("its time counted (%.1f s)"), Mode->GetLastRun().Time), Mode->GetLastRun().Time > 0.f);
+		Test->TestTrue(FString::Printf(TEXT("the damage you took counted (%.0f)"), Mode->GetLastRun().DamageTaken), Mode->GetLastRun().DamageTaken > 0.f);
+		Test->TestEqual(TEXT("his health was full"), Mode->GetLastRun().BossHealthLeft, 1.f, 0.01f);
+		Test->TestEqual(TEXT("two attempts recorded"), Mode->GetRecords().Attempts, 2);
+		Test->TestEqual(TEXT("and saved"), UCinderwakeSave::LoadRecords().Attempts, 2);
+		Test->TestNotNull(TEXT("the card offers Retry"), ShellButton(PC, TEXT("Retry")));
+		Test->TestNotNull(TEXT("and Main menu"), ShellButton(PC, TEXT("Main menu")));
+		Next(11);
+		return false;
+	case 11: // the card waits; Retry fades and resets
+		if (!Waited(2.0))
+		{
+			return false;
+		}
+		Test->TestTrue(TEXT("still waiting on the card"), ScreenIs<UCinderDeathCard>(PC) && Flow.GetFade() == 0.f);
+		if (UCinderButton* Retry = ShellButton(PC, TEXT("Retry")))
+		{
+			Retry->Press();
+		}
+		Next(12);
+		return false;
+	case 12:
+		if (!Boss->IsDormant() || Flow.GetStage() != EEncounterStage::Dormant || !ScreenIs<UCinderFightLayer>(PC))
+		{
+			return Waited(3.0) ? Fail(TEXT("Retry didn't reset")) : false;
+		}
+		Test->TestEqual(TEXT("your health is back"), Player->GetCombatant()->State.Health.Current, Player->GetCombatant()->State.Health.BaseMax, 0.5f);
+		Mode->PressPause();
+		Next(13);
+		return false;
+	case 13: // Quit to menu: the title again
+		if (!ScreenIs<UCinderPauseMenu>(PC))
+		{
+			return Waited(2.0) ? Fail(TEXT("no pause menu")) : false;
+		}
+		if (UCinderButton* ToMenu = ShellButton(PC, TEXT("Quit to menu")))
+		{
+			ToMenu->Press();
+		}
+		Next(14);
+		return false;
+	default:
+		if (Shell.GetStage() != EShellStage::Title || !ScreenIs<UCinderTitleScreen>(PC))
+		{
+			return Waited(3.0) ? Fail(TEXT("Quit to menu didn't reach the title")) : false;
+		}
+		Test->TestFalse(TEXT("not paused on the title"), World->IsPaused());
+		Test->TestTrue(TEXT("the title shot again"), PC->GetViewTarget() == Mode->GetTitleCamera());
+		Test->TestTrue(TEXT("he sleeps"), Boss->IsDormant());
+		Test->TestTrue(TEXT("you can't act"), Player->IsInputBlocked());
+		return true;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeShell, "BossTest.Smoke.Shell", SmokeTestFlags)
+bool FSmokeShell::RunTest(const FString& Parameters)
+{
+	SetSmokeStartAwake(false);
+	SetSmokeCVar(TEXT("BossTest.SkipTitle"), TEXT("0")); // this one starts on the title
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FWatchShell(this, MakeShared<FShellWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeLifecycle, "BossTest.Smoke.Lifecycle", SmokeTestFlags)
@@ -3280,7 +3642,7 @@ namespace
 }
 
 // Ten attempts that each end differently (a reset with his ring in flight, a reset mid-transformation, your death and
-// the encounter's own reset), then nothing may be left over: actors, components, effects, health, phase, habits.
+// Retry on its card), then nothing may be left over: actors, components, effects, health, phase, habits.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FWatchRetries, FAutomationTestBase*, Test, TSharedRef<FRetryWatch>, Watch);
 bool FWatchRetries::Update()
 {
@@ -3346,7 +3708,11 @@ bool FWatchRetries::Update()
 	case 1: // end the attempt
 		if (Kind == 2)
 		{
-			// Your death: the encounter fades and resets by itself.
+			// Your death: the card waits for Retry, which fades and resets.
+			if (Mode->GetEncounter().IsChoiceShown())
+			{
+				Mode->PressFightAgain();
+			}
 			if (!Boss->IsDormant() && Mode->GetEncounter().GetStage() != EEncounterStage::Dormant)
 			{
 				return false;

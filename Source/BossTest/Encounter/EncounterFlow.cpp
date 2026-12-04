@@ -46,7 +46,8 @@ float FEncounterFlow::GetMessageAlpha() const
 
 bool FEncounterFlow::IsChoiceShown() const
 {
-	return Stage == EEncounterStage::Victory && StageTime >= Tuning.VictoryChoiceAt && !bFadingOut;
+	const float At = Stage == EEncounterStage::Victory ? Tuning.VictoryChoiceAt : Stage == EEncounterStage::PlayerDead ? Tuning.DeathCardAt : -1.f;
+	return At >= 0.f && StageTime >= At && !bFadingOut;
 }
 
 void FEncounterFlow::Tick(float Dt, const FEncounterView& View, TArray<EEncounterCommand>& Out)
@@ -79,7 +80,8 @@ void FEncounterFlow::Tick(float Dt, const FEncounterView& View, TArray<EEncounte
 		}
 		return;
 	case EEncounterStage::PlayerDead:
-		if (StageTime >= Tuning.DeathFadeAt)
+		// The card waits for Retry (Main menu is the shell's).
+		if (IsChoiceShown() && View.bFightAgainPressed)
 		{
 			StartFadeOut();
 		}

@@ -6,6 +6,7 @@
 #include "BossTestEditorTools.generated.h"
 
 class UAnimSequence;
+class UFontFace;
 class UMirrorDataTable;
 class UPhysicsAsset;
 class USkeletalMesh;
@@ -32,5 +33,10 @@ public:
 	// left hand). Applying a modifier isn't exposed to Python.
 	UFUNCTION(BlueprintCallable, Category = "BossTest|Editor")
 	static bool MirrorAnimation(UAnimSequence* Sequence, UMirrorDataTable* Table);
+
+	// A font face asset from a .ttf file's bytes, in a new package. The editor's font import needs a Slate application,
+	// which the headless commandlet doesn't have. Save it from Python afterwards.
+	UFUNCTION(BlueprintCallable, Category = "BossTest|Editor")
+	static UFontFace* CreateFontFace(const FString& FontFile, const FString& PackagePath, const FString& AssetName);
 #endif
 };

@@ -538,7 +538,7 @@ public:
 
 	// ---- Encounter ----
 	UPROPERTY(EditAnywhere, Category = "Boss|Encounter")
-	FText DisplayName = FText::FromString(TEXT("Sevarog, the Soul Harvester"));
+	FText DisplayName = FText::FromString(TEXT("The Soul Harvester")); // his public name, on his health bar
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Encounter", meta = (ToolTip = "Health where the transformation starts; marked on his health bar"))
 	float PhaseTransitionHealth = 2700.f;

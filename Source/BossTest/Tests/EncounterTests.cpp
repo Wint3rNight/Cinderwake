@@ -70,25 +70,33 @@ bool FEncounterWake::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FEncounterDeath, "BossTest.Encounter.DeathFadesAndResetsOnce", EncounterTestFlags)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FEncounterDeath, "BossTest.Encounter.DeathWaitsForRetry", EncounterTestFlags)
 bool FEncounterDeath::RunTest(const FString& Parameters)
 {
-	// Your death: the message after a moment, then a fade to black, one reset at black, a fade back, and he's dormant
-	// again until you come close.
+	// Your death: the message after a moment, then the card, which waits for Retry however long you leave it (a press
+	// before the card does nothing). Retry fades to black, resets once at black, fades back, and he's dormant again
+	// until you come close.
 	FEncounterFlow F = Fighting();
 	FEncounterView V;
 	V.Boss = EBossSituation::Fighting;
 	V.bPlayerDead = true;
+	V.bFightAgainPressed = true;
 	TArray<EEncounterCommand> Out = Run(F, V, 1.0f);
 	TestTrue(TEXT("player dead"), F.GetStage() == EEncounterStage::PlayerDead);
 	TestEqual(TEXT("no message yet"), F.GetMessageAlpha(), 0.f);
 	Out.Append(Run(F, V, 1.5f));
 	TestTrue(TEXT("the message is up"), F.GetMessageAlpha() > 0.9f);
-	Out.Append(Run(F, V, 1.4f));
-	TestEqual(TEXT("not fading before its time"), F.GetFade(), 0.f);
-	TestEqual(TEXT("no reset yet"), Count(Out, EEncounterCommand::ResetAll), 0);
-	Out.Append(Run(F, V, 0.5f));
-	TestTrue(TEXT("fading to black"), F.GetFade() > 0.5f && F.GetFade() < 1.f);
+	TestFalse(TEXT("no card yet"), F.IsChoiceShown());
+	TestEqual(TEXT("a Retry before the card does nothing"), F.GetFade(), 0.f);
+	V.bFightAgainPressed = false;
+	Out.Append(Run(F, V, 30.f));
+	TestTrue(TEXT("the card is up"), F.IsChoiceShown());
+	TestEqual(TEXT("and it waits: no fade"), F.GetFade(), 0.f);
+	TestEqual(TEXT("no reset by itself"), Count(Out, EEncounterCommand::ResetAll), 0);
+	V.bFightAgainPressed = true;
+	Out.Append(Run(F, V, 0.4f));
+	TestTrue(TEXT("Retry: fading to black"), F.GetFade() > 0.5f && F.GetFade() < 1.f);
+	TestFalse(TEXT("the card goes as the fade starts"), F.IsChoiceShown());
 	Out.Append(Run(F, V, 0.3f));
 	TestEqual(TEXT("one reset, at black"), Count(Out, EEncounterCommand::ResetAll), 1);
 	TestTrue(TEXT("dormant again"), F.GetStage() == EEncounterStage::Dormant);

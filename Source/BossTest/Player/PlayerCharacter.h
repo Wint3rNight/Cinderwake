@@ -350,6 +350,9 @@ public:
 	// Debug: nothing can hurt you (stays on through resets until toggled off).
 	void ToggleInvincible();
 	bool IsInvincible() const { return bInvincible; }
+	// The menus and the title block your input: you can't act until the fight is yours.
+	void SetInputBlocked(bool bBlocked) { bInputBlocked = bBlocked; }
+	bool IsInputBlocked() const { return bInputBlocked; }
 	void SetStaminaForTesting(float Value) { Actions.Stamina.Current = Value; }
 
 protected:
@@ -471,6 +474,7 @@ private:
 	uint16 DodgeMoveId = 0;
 	uint16 PushId = 0; // the block or guard-break push
 	FVector2D Move = FVector2D::ZeroVector;
+	bool bInputBlocked = false;
 	TWeakObjectPtr<AActor> LastAttacker;
 
 	FVector StartLocation = FVector::ZeroVector;
