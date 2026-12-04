@@ -86,6 +86,7 @@ struct FBossPerception
 	FHabitSnapshot Habits;              // the player's habit scores
 	int32 SoulsReady = 0;               // his souls circling him, ready to go
 	float SoulsBusyFor = 0.f;           // seconds until the souls he's let go have all reached you (0: none on the way)
+	float SoulsLowFor = 0.f;            // seconds he's had fewer souls ready than SummonBelow (phase two's start counts as running low)
 };
 
 struct FBossDecision
@@ -138,6 +139,7 @@ struct FBossDirectorTuning
 	bool bChainOnlySeen = false;        // a string only goes on into moves you've already seen this attempt
 	float SoulHitGap = 0.7f;            // no hit of his lands within this many seconds after a soul reaches you
 	int32 SummonBelow = 2;              // Harvested Souls only while he has fewer souls than this ready
+	float SummonAfterLow = 0.f;         // ...and only once he's had that few for this many seconds
 };
 
 // Letting souls go (phase two): at one of his decisions, or when a string ends with you backed off, he may send one
@@ -224,6 +226,7 @@ public:
 	float GetReadingCooldownLeft(int32 Habit) const { return Habit >= 0 && Habit < BossHabitCount ? ReadingLeft[Habit] : 0.f; }
 
 	EBossBand GetBand() const { return Band; }
+	const FBossDirectorTuning& GetTuning() const { return Tuning; }
 	EBossAngleBand GetAngleBand() const { return AngleBand; }
 	float GetCooldownLeft(int32 Action) const;
 	static int32 ActionKey(int32 Action) { return Action; }

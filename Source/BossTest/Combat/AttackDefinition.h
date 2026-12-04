@@ -364,6 +364,15 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "How much bigger a soul grows while it brightens"))
 	float SoulTellScale = 1.6f;
 
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "The ball each soul is, while he carries it and while it flies (the delivery effect stays on it as its trail). None: only the effect"))
+	TObjectPtr<UStaticMesh> SoulMesh;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "The ball's material"))
+	TObjectPtr<UMaterialInterface> SoulMaterial;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Souls", meta = (ToolTip = "How wide the ball is (cm); keep it close to the soul's hit size, Delivery Radius x 2"))
+	float SoulSize = 50.f;
+
 	// ---- Rise: lifting the attacker during the windup (the Finale) ----
 	UPROPERTY(EditAnywhere, Category = "Rise", meta = (ToolTip = "How high he lifts during the windup (cm); only his mesh moves, his capsule stays on the floor. 0 = none"))
 	float RiseHeight = 0.f;

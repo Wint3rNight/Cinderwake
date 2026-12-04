@@ -34,7 +34,7 @@ int32 UDeliveryComponent::GetEffectCount() const
 	{
 		Count += IsValid(P) ? 1 : 0;
 	}
-	for (const TObjectPtr<UStaticMeshComponent>& E : OwnedEdges)
+	for (const TObjectPtr<UStaticMeshComponent>& E : OwnedMeshes)
 	{
 		Count += IsValid(E) ? 1 : 0;
 	}
@@ -63,14 +63,14 @@ void UDeliveryComponent::ClearAll()
 		}
 	}
 	Owned.Reset();
-	for (TObjectPtr<UStaticMeshComponent>& E : OwnedEdges)
+	for (TObjectPtr<UStaticMeshComponent>& E : OwnedMeshes)
 	{
 		if (IsValid(E))
 		{
 			E->DestroyComponent();
 		}
 	}
-	OwnedEdges.Reset();
+	OwnedMeshes.Reset();
 	Rings.Reset();
 	Projectiles.Reset();
 	Souls.Reset();
@@ -143,7 +143,7 @@ void UDeliveryComponent::LaunchRing(const UAttackDefinition& Definition, uint32 
 		Edge->RegisterComponent();
 		Edge->SetWorldLocationAndRotation(Floor + FVector(0.f, 0.f, 3.f), FRotator::ZeroRotator);
 		Edge->SetWorldScale3D(FVector(0.01f, 0.01f, 1.f));
-		OwnedEdges.Add(Edge);
+		OwnedMeshes.Add(Edge);
 		R.Edge = Edge;
 		R.EdgeScale = Definition.DeliveryRingMeshScale;
 	}
@@ -248,7 +248,7 @@ void UDeliveryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 			}
 			if (R.Ring.IsDone() && R.Edge.IsValid())
 			{
-				OwnedEdges.Remove(R.Edge.Get());
+				OwnedMeshes.Remove(R.Edge.Get());
 				R.Edge->DestroyComponent(); // the edge has gone as far as it hits
 				R.Edge = nullptr;
 			}
@@ -364,7 +364,11 @@ void UDeliveryComponent::SummonSouls(const UAttackDefinition& Definition, uint32
 	SpaceSouls(0.f); // the new ones start in their places, the old ones ease over to make room
 	for (FLiveSoul& S : Souls)
 	{
-		if (S.AttackInstance == AttackInstance && !S.Effect.IsValid() && Definition.DeliveryEffect)
+		if (S.AttackInstance != AttackInstance)
+		{
+			continue;
+		}
+		if (!S.Effect.IsValid() && Definition.DeliveryEffect)
 		{
 			if (UParticleSystemComponent* Look = UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Definition.DeliveryEffect, SoulPosition(S),
 				FRotator::ZeroRotator, FVector(S.EffectScale), false))
@@ -373,6 +377,27 @@ void UDeliveryComponent::SummonSouls(const UAttackDefinition& Definition, uint32
 				S.Effect = Look;
 			}
 		}
+		if (!S.Ball.IsValid() && Definition.SoulMesh)
+		{
+			// A plain mesh in the world, not attached to him, with no collision or shadow: the soul's body.
+			UStaticMeshComponent* Ball = NewObject<UStaticMeshComponent>(GetOwner());
+			Ball->SetStaticMesh(Definition.SoulMesh);
+			if (Definition.SoulMaterial)
+			{
+				Ball->SetMaterial(0, Definition.SoulMaterial);
+			}
+			Ball->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Ball->SetCastShadow(false);
+			Ball->SetUsingAbsoluteLocation(true);
+			Ball->SetUsingAbsoluteRotation(true);
+			Ball->SetUsingAbsoluteScale(true);
+			Ball->RegisterComponent();
+			const float MeshWidth = FMath::Max(1.f, 2.f * Definition.SoulMesh->GetBounds().BoxExtent.GetMax());
+			S.BallScale = FMath::Max(0.01f, Definition.SoulSize) / MeshWidth;
+			OwnedMeshes.Add(Ball);
+			S.Ball = Ball;
+		}
+		PlaceSoulLook(S, SoulPosition(S), 0.f);
 	}
 	UE_LOG(LogTemp, Log, TEXT("BossTest: %s summons %d souls (%d circling him, his in %.2f s)"), *GetOwner()->GetName(), Count, GetCirclingSouls(), BindIn);
 }
@@ -383,10 +408,46 @@ void UDeliveryComponent::DismissSouls(uint32 AttackInstance)
 	{
 		if (AttackInstance != 0 && Souls[i].AttackInstance == AttackInstance && !Souls[i].bFlying)
 		{
-			DestroyEffect(Souls[i].Effect);
+			DestroySoulLook(Souls[i]);
 			Souls.RemoveAt(i);
 		}
 	}
+}
+
+void UDeliveryComponent::PlaceSoulLook(FLiveSoul& Soul, const FVector& At, float Grow)
+{
+	const float Size = FMath::Lerp(1.f, Soul.TellScale, FMath::Clamp(Grow, 0.f, 1.f));
+	if (UParticleSystemComponent* Look = Soul.Effect.Get())
+	{
+		Look->SetWorldLocation(At);
+		Look->SetWorldScale3D(FVector(Soul.EffectScale * Size));
+	}
+	if (UStaticMeshComponent* Ball = Soul.Ball.Get())
+	{
+		Ball->SetWorldLocation(At);
+		Ball->SetWorldScale3D(FVector(Soul.BallScale * Size));
+	}
+}
+
+void UDeliveryComponent::DestroySoulLook(FLiveSoul& Soul)
+{
+	DestroyEffect(Soul.Effect);
+	if (UStaticMeshComponent* Ball = Soul.Ball.Get())
+	{
+		OwnedMeshes.Remove(Ball);
+		Ball->DestroyComponent();
+	}
+	Soul.Ball = nullptr;
+}
+
+int32 UDeliveryComponent::GetSoulBalls() const
+{
+	int32 Count = 0;
+	for (const FLiveSoul& S : Souls)
+	{
+		Count += S.Ball.IsValid() ? 1 : 0;
+	}
+	return Count;
 }
 
 int32 UDeliveryComponent::GetCirclingSouls() const
@@ -560,10 +621,7 @@ void UDeliveryComponent::ReleaseSoul(FLiveSoul& Soul)
 	Soul.Flight.CommitDistance = Soul.CommitDistance;
 	Soul.bFlying = true;
 	++SoulsReleased;
-	if (UParticleSystemComponent* Look = Soul.Effect.Get())
-	{
-		Look->SetWorldScale3D(FVector(Soul.EffectScale));
-	}
+	PlaceSoulLook(Soul, Here, 0.f); // back to its own size as it flies
 	UE_LOG(LogTemp, Log, TEXT("BossTest: %s's soul flies (arc %.0f deg, there in %.2f s)"), *GetOwner()->GetName(), Arc, Soul.Flight.ArriveAfter);
 }
 
@@ -584,7 +642,6 @@ void UDeliveryComponent::TickSouls(float DeltaTime, const TArray<UCombatantCompo
 				}
 			}
 			const FVector At = SoulPosition(S);
-			UParticleSystemComponent* Look = S.Effect.Get();
 			if (S.bScheduled)
 			{
 				S.FlyIn -= DeltaTime;
@@ -598,12 +655,7 @@ void UDeliveryComponent::TickSouls(float DeltaTime, const TArray<UCombatantCompo
 					}
 				}
 			}
-			if (Look)
-			{
-				const float Grow = S.bTold && S.Tell > 0.f ? FMath::Clamp(1.f - S.FlyIn / S.Tell, 0.f, 1.f) : 0.f;
-				Look->SetWorldLocation(At);
-				Look->SetWorldScale3D(FVector(S.EffectScale * FMath::Lerp(1.f, S.TellScale, Grow)));
-			}
+			PlaceSoulLook(S, At, S.bTold && S.Tell > 0.f ? 1.f - S.FlyIn / S.Tell : 0.f);
 			if (bDraw)
 			{
 				DrawDebugSphere(GetWorld(), At, S.Radius, 8, S.bTold ? FColor::White : FColor::Purple, false, 0.f);
@@ -638,10 +690,7 @@ void UDeliveryComponent::TickSouls(float DeltaTime, const TArray<UCombatantCompo
 			S.Flight.Position = To;
 			bEnded = true;
 		}
-		if (UParticleSystemComponent* Look = S.Effect.Get())
-		{
-			Look->SetWorldLocation(To);
-		}
+		PlaceSoulLook(S, To, 0.f);
 		if (bDraw)
 		{
 			DrawDebugSphere(GetWorld(), To, S.Radius, 8, FColor::Purple, false, 0.f);
@@ -652,7 +701,7 @@ void UDeliveryComponent::TickSouls(float DeltaTime, const TArray<UCombatantCompo
 			{
 				UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Impact, To, FRotator::ZeroRotator, true);
 			}
-			DestroyEffect(S.Effect);
+			DestroySoulLook(S);
 			Souls.RemoveAt(i);
 		}
 	}

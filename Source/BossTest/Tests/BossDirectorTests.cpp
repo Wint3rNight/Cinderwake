@@ -1187,6 +1187,26 @@ bool FDirectorSoulRules::RunTest(const FString& Parameters)
 	TestFalse(TEXT("two souls ready: no summon"), D.IsValidNow(SoulMark, Mid, false));
 	Mid.SoulsReady = 1;
 	TestTrue(TEXT("one left: he can summon"), D.IsValidNow(SoulMark, Mid, false));
+	{
+		// With a recast delay he also waits until he's been that low for a while (the boss counts phase two's start
+		// as running low, so the first summon waits too).
+		TArray<FBossOption> W = PhaseOne();
+		W[SoulMark].bSummonsSouls = true;
+		W[SoulMark].Cooldown = 0.f;
+		FBossDirectorTuning Slow;
+		Slow.SummonAfterLow = 15.f;
+		FBossDirector Waits;
+		Waits.Init(MoveTemp(W), TArray<FBossComboOption>(), Slow);
+		FBossPerception Low = See(500.f);
+		Waits.Observe(Low, false, 0.1f);
+		Low.SoulsReady = 1;
+		Low.SoulsLowFor = 14.f;
+		TestFalse(TEXT("low for 14 s of 15: no summon yet"), Waits.IsValidNow(SoulMark, Low, false));
+		Low.SoulsLowFor = 15.f;
+		TestTrue(TEXT("low for 15 s: he can summon"), Waits.IsValidNow(SoulMark, Low, false));
+		Low.SoulsReady = 2;
+		TestFalse(TEXT("however long it's been, two ready means no summon"), Waits.IsValidNow(SoulMark, Low, false));
+	}
 
 	FBossPerception Close = See(150.f);
 	D.Observe(Close, false, 0.1f);

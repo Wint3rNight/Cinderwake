@@ -175,9 +175,10 @@ bool FBossDirector::IsValidNow(int32 Action, const FBossPerception& InP, bool bA
 
 bool FBossDirector::SoulsFit(const FBossOption& O, const FBossPerception& P) const
 {
-	// He summons only when he's nearly out. While souls he let go are on their way, nothing of his can land within the
-	// hit gap after the last one arrives, so one dodge never has to cover a soul and a swing.
-	if (O.bSummonsSouls && P.SoulsReady >= Tuning.SummonBelow)
+	// He summons only when he's nearly out, and has been for a while, so he never refills right after his last throw.
+	// While souls he let go are on their way, nothing of his can land within the hit gap after the last one arrives, so
+	// one dodge never has to cover a soul and a swing.
+	if (O.bSummonsSouls && (P.SoulsReady >= Tuning.SummonBelow || P.SoulsLowFor < Tuning.SummonAfterLow))
 	{
 		return false;
 	}

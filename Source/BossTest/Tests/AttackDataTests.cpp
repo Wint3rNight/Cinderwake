@@ -794,6 +794,8 @@ bool FAttackDataSoulMoves::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Harvested Souls: they lead where you're heading, the second of two curves in"), Souls->DeliveryLeadMax > 0.f && Souls->SoulArcDegrees > 0.f);
 		TestTrue(TEXT("Harvested Souls: a steady 11 m/s, homing at 360 deg/s until 2 m from you, reach 45 m"),
 			Souls->DeliverySpeed == 1100.f && Souls->SoulHomingRate == 360.f && Souls->SoulCommitDistance == 200.f && Souls->DeliveryReach == 4500.f);
+		TestTrue(FString::Printf(TEXT("Harvested Souls: each is a %.0f cm ball in its own material, close to its %.0f cm hit size"), Souls->SoulSize, 2.f * Souls->DeliveryRadius),
+			Souls->SoulMesh != nullptr && Souls->SoulMaterial != nullptr && Souls->SoulSize >= 1.5f * Souls->DeliveryRadius && Souls->SoulSize <= 2.f * Souls->DeliveryRadius);
 	}
 	return true;
 }

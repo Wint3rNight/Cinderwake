@@ -295,6 +295,7 @@ void ABossCharacter::Tick(float DeltaSeconds)
 			}
 		}
 	}
+	TrackSouls();
 	if (Now != EBossState::Dormant)
 	{
 		ObservePlayer(ClampAttackStep(DeltaSeconds));
@@ -1422,6 +1423,7 @@ void ABossCharacter::InitDirector()
 	// Phase one's strings are short and only use moves you've already seen.
 	Tuning.ChainChances = PhaseOneChainChances;
 	Tuning.bChainOnlySeen = true;
+	Tuning.SummonAfterLow = SoulRecastDelay;
 	if (Phase == 2)
 	{
 		Tuning.ApproachWeights = { 0.f, 0.6f, 0.8f, 1.0f }; // section 10's phase-two approach row
@@ -1452,6 +1454,7 @@ FBossPerception ABossCharacter::Perception(bool bForDecision) const
 	P.Habits = bHabitOverride ? HabitOverride : Analyzer.GetSnapshot();
 	P.SoulsReady = Delivery->GetReadySouls();
 	P.SoulsBusyFor = Delivery->GetSoulsBusyFor();
+	P.SoulsLowFor = GetSoulsLowFor();
 	return P;
 }
 
@@ -1919,6 +1922,34 @@ int32 ABossCharacter::ReleaseSoulsNow(int32 Count)
 	return Player() ? Delivery->ReleaseSouls(Count, Player(), 0.5f) : 0;
 }
 
+void ABossCharacter::TrackSouls()
+{
+	// New souls he holds a while before letting any go, so you see him carry them. Once he's nearly out, a clock starts:
+	// he can only summon more when it has run for SoulRecastDelay (the director's SummonAfterLow).
+	const double Now = GetWorld()->GetTimeSeconds();
+	const int32 Ready = Delivery->GetReadySouls();
+	if (Ready > LastReadySouls)
+	{
+		const float Hold = VolleyRng.FRandRange(SoulHoldMin, FMath::Max(SoulHoldMin, SoulHoldMax));
+		NextVolleyTime = FMath::Max(NextVolleyTime, Now + Hold);
+		UE_LOG(LogBossTest, Log, TEXT("Sevarog: %d souls are his, held %.1f s before any go"), Ready, Hold);
+	}
+	LastReadySouls = Ready;
+	if (Ready >= Director.GetTuning().SummonBelow)
+	{
+		SoulsLowSince = -1.0;
+	}
+	else if (SoulsLowSince < 0.0)
+	{
+		SoulsLowSince = Now;
+	}
+}
+
+float ABossCharacter::GetSoulsLowFor() const
+{
+	return SoulsLowSince < 0.0 ? 0.f : static_cast<float>(GetWorld()->GetTimeSeconds() - SoulsLowSince);
+}
+
 bool ABossCharacter::TrySoulVolley(bool bStringEnd)
 {
 	ACharacter* You = Player();
@@ -2121,6 +2152,10 @@ TArray<FString> ABossCharacter::DebugLines() const
 			Lines.Add(FString::Printf(TEXT("  souls: %d ready, %d circling, on the way for %.1f s, next release in %.1f s"), Delivery->GetReadySouls(),
 				Delivery->GetCirclingSouls(), Delivery->GetSoulsBusyFor(), FMath::Max(0.0, NextVolleyTime - GetWorld()->GetTimeSeconds())));
 		}
+		if (Phase == 2 && SoulsLowSince >= 0.0)
+		{
+			Lines.Add(FString::Printf(TEXT("  souls low for %.0f s (he can summon after %.0f s)"), GetSoulsLowFor(), SoulRecastDelay));
+		}
 		const FHabitSnapshot& H = Analyzer.GetSnapshot();
 		Lines.Add(FString::Printf(TEXT("  habits: dodging %.2f  attacking %.2f  keeping away %.2f  circling %.2f  healing far %.2f  hit and run %.2f%s"),
 			H.Get(EBossHabit::Dodging), H.Get(EBossHabit::Attacking), H.Get(EBossHabit::Disengaged), H.Get(EBossHabit::Circling),
@@ -2271,6 +2306,8 @@ void ABossCharacter::ResetBoss(bool bDormant)
 	VolleyRng.Initialize(Rng.GetInitialSeed() * 31 + 7);
 	NextVolleyTime = 0.0;
 	LastOwnHitTime = -100.0;
+	LastReadySouls = 0;
+	SoulsLowSince = -1.0;
 	UE_LOG(LogBossTest, Log, TEXT("Sevarog: seed %d"), Rng.GetInitialSeed());
 	bRecoveringSent = false;
 	Combatant->ResetCombatant();
@@ -2511,6 +2548,7 @@ void ABossCharacter::BeginPhaseTwo()
 		SelectedAction = 0;
 	}
 	InitDirector();
+	SoulsLowSince = GetWorld()->GetTimeSeconds(); // he starts phase two with no souls: his first summon waits like a refill
 	Combatant->State.Poise.ResetRuntime();
 	Combatant->State.bImmune = false;
 	DarkenTarget = 1.f;

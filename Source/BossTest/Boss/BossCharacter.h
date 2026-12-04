@@ -647,6 +647,15 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two|Souls")
 	float SoulVolleyCooldownMax = 6.f;
 
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two|Souls", meta = (ToolTip = "Seconds he carries new souls before he can let any go, rolled between min and max, so you see him holding them"))
+	float SoulHoldMin = 5.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two|Souls")
+	float SoulHoldMax = 8.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two|Souls", meta = (ToolTip = "Seconds he must have had fewer than two souls ready before he can summon more. Phase two's start counts as running low, so his first summon waits too"))
+	float SoulRecastDelay = 15.f;
+
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Seconds of breather once he's done this many moves (a hit cuts it short)"))
 	float PhaseTwoBreather = 0.6f;
 
@@ -698,6 +707,7 @@ public:
 	FName GetSelectedActionName() const;
 	const UDeliveryComponent* GetDelivery() const { return Delivery; }
 	double GetNextVolleyTime() const { return NextVolleyTime; }
+	float GetSoulsLowFor() const;  // seconds he's had fewer souls ready than he summons below (0: he has enough)
 	void ForceStagger();
 	void ForcePosture();        // tests and debugging: the aura circle now (AI off)
 	void ForceTransformation(); // debugging: drops him to 60% so the transformation starts at its next safe moment
@@ -792,6 +802,8 @@ private:
 	void TrySidestep();
 	// Lets one or two of his souls go at you, if the moment is right (PlanSoulVolley). True if any went.
 	bool TrySoulVolley(bool bStringEnd);
+	// Every frame: starts the hold when new souls become his, and the low clock when he's nearly out.
+	void TrackSouls();
 	void StartActionEffect(int32 Action);
 	void EndActionEffect();
 	bool PunishTriggered() const;
@@ -871,6 +883,8 @@ private:
 	FRandomStream VolleyRng;             // his souls' rolls, kept apart so they never shift his move picks
 	double NextVolleyTime = 0.0;         // world seconds he may let souls go again
 	double LastOwnHitTime = -100.0;      // world seconds his last hit window was open
+	int32 LastReadySouls = 0;            // his ready souls last frame, to see new ones become his
+	double SoulsLowSince = -1.0;         // world seconds he went below the summon threshold (-1: he has enough)
 	FName ForcedLink;                    // tests: the next chain point's pick
 
 	UPROPERTY()

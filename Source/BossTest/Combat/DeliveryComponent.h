@@ -54,6 +54,7 @@ public:
 	// Below 0 if he has none ready.
 	float GetSoulArrival(const AActor* Target) const;
 	int32 GetSoulsReleased() const { return SoulsReleased; }
+	int32 GetSoulBalls() const;      // souls that have a ball showing
 
 	// The attack's sweep met this target (hit, dodged, blocked or deflected): its ring will skip them.
 	void NoteDirectResult(uint32 AttackInstance, int32 TargetKey);
@@ -128,9 +129,14 @@ private:
 		bool bSoulFragment = false;
 		FHitRegistry Registry;
 		TWeakObjectPtr<UParticleSystemComponent> Effect;
+		TWeakObjectPtr<UStaticMeshComponent> Ball;
+		float BallScale = 1.f;      // the ball's scale at its own size, before its tell grows it
 		TWeakObjectPtr<UParticleSystem> Impact;
 		TWeakObjectPtr<UParticleSystem> TellEffect;
 	};
+	// Moves a soul's ball and effect to At, Grow (0 to 1) of the way to its tell size.
+	void PlaceSoulLook(FLiveSoul& Soul, const FVector& At, float Grow);
+	void DestroySoulLook(FLiveSoul& Soul);
 
 	TArray<UCombatantComponent*> Targets() const;
 	FHitOutcome Resolve(UCombatantComponent* Victim, uint32 Id, float Damage, bool bSoulFragment, float Age, FHitRegistry& Registry, float HitStop);
@@ -177,7 +183,7 @@ private:
 	TArray<TObjectPtr<UParticleSystemComponent>> Owned;
 
 	UPROPERTY()
-	TArray<TObjectPtr<UStaticMeshComponent>> OwnedEdges;
+	TArray<TObjectPtr<UStaticMeshComponent>> OwnedMeshes; // ring edges and soul balls
 
 	static constexpr float RingLinger = 1.0f; // seconds the ring's look stays after it stops hitting
 	static constexpr float SoulEaseRate = 120.f; // degrees per second a soul slides round the circle to its new place

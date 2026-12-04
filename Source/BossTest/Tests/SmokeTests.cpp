@@ -3740,13 +3740,15 @@ struct FSoulMovesWatch
 	bool bReleased = false;
 	float LastHealth = 0.f;
 	TArray<double> HitTimes;   // when your health dropped, while souls were on their way
+	double CastWorld = 0.0;    // world seconds the souls' cast was forced
 };
 
 // His soul moves against a player who can be hit: Soul Eruption's burst catches you behind him and leaves him exposed;
-// Aerial Execution rises, dives across the gap and lands its burst. Harvested Souls summons six souls that stay with
-// him: none fly during the cast, they're still circling after another move and a stagger, and he lets them go one or
-// two at a time (one hits you standing still, two hit you 0.70 s or more apart). A cast cut short before its hit window
-// summons nothing.
+// Aerial Execution rises, dives across the gap and lands its burst. Phase two starts him low on souls, so his first
+// summon waits. Harvested Souls summons six souls, each a ball, that stay with him: none fly during the cast, he holds
+// them a few seconds before any can go, they're still circling after another move and a stagger, and he lets them go
+// one or two at a time (one hits you standing still, two hit you 0.70 s or more apart). A cast cut short before its hit
+// window summons nothing.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FWatchSoulMoves, FAutomationTestBase*, Test, TSharedRef<FSoulMovesWatch>, Watch);
 bool FWatchSoulMoves::Update()
 {
@@ -3813,6 +3815,9 @@ bool FWatchSoulMoves::Update()
 		{
 			return Now - W.StepStart > 15.0 ? (Test->AddError(TEXT("never reached phase two")), true) : false;
 		}
+		Test->TestTrue(FString::Printf(TEXT("phase two starts him low on souls (low for %.1f s), so his first summon waits %.0f s like a refill"),
+			Boss->GetSoulsLowFor(), Boss->SoulRecastDelay), Boss->GetSoulsLowFor() < 5.f
+			&& Boss->GetDirector().GetTuning().SummonAfterLow == Boss->SoulRecastDelay && Boss->SoulRecastDelay >= 10.f);
 		Next();
 		return false;
 	case 2: // Soul Eruption, you 1.5 m behind him
@@ -3854,6 +3859,7 @@ bool FWatchSoulMoves::Update()
 				Boss->ToggleAI();
 			}
 			Force(TEXT("HarvestedSouls"), 900.f, 0.f);
+			W.CastWorld = World->GetTimeSeconds();
 			return false;
 		}
 		if (S == EBossState::Attack)
@@ -3863,6 +3869,10 @@ bool FWatchSoulMoves::Update()
 		Test->TestEqual(TEXT("six souls circle him after the cast"), Delivery->GetCirclingSouls(), 6);
 		Test->TestEqual(TEXT("and all six are ready to go"), Delivery->GetReadySouls(), 6);
 		Test->TestEqual(TEXT("none flew during the cast"), Delivery->GetSoulsReleased() - W.ReleasedBefore, 0);
+		Test->TestEqual(TEXT("each one shows as a ball"), Delivery->GetSoulBalls(), 6);
+		Test->TestTrue(FString::Printf(TEXT("he holds them %.1f s from the cast before any can go (%.0f-%.0f s once they're his)"),
+			Boss->GetNextVolleyTime() - W.CastWorld, Boss->SoulHoldMin, Boss->SoulHoldMax),
+			Boss->GetNextVolleyTime() >= W.CastWorld + Boss->SoulHoldMin && Boss->GetNextVolleyTime() <= World->GetTimeSeconds() + Boss->SoulHoldMax);
 		Next();
 		return false;
 	case 5: // they stay through another move and a stagger
@@ -3977,6 +3987,7 @@ bool FWatchSoulMoves::Update()
 			return false;
 		}
 		Test->TestEqual(TEXT("the cast cut short: back to his three"), Delivery->GetCirclingSouls(), 3);
+		Test->TestEqual(TEXT("and the faded ones' balls are gone"), Delivery->GetSoulBalls(), 3);
 		PlayerCombat->State.bImmune = true;
 		Boss->ToggleAI();
 		return true;
