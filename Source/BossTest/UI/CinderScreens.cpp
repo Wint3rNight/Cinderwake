@@ -14,7 +14,9 @@
 #include "Input/UIActionBindingHandle.h"
 #include "Player/BossTestPlayerController.h"
 #include "Settings/CinderBindings.h"
+#include "Settings/CinderSettings.h"
 #include "UI/CinderButton.h"
+#include "UI/CinderControlsCard.h"
 #include "UI/CinderSettingsScreen.h"
 #include "UI/CinderStyle.h"
 
@@ -192,11 +194,30 @@ void UCinderMainMenu::Build(UOverlay& Root)
 {
 	UVerticalBox* Column = AddColumn(Root, HAlign_Left, VAlign_Center, FMargin(150.f, 0.f, 0.f, 0.f));
 	AddText(*Column, LOCTEXT("Title", "CINDERWAKE"), CinderStyle::Title(76), CinderStyle::Ember, FMargin(0.f, 0.f, 0.f, 40.f));
-	AddButton(*Column, LOCTEXT("Play", "Play"), [this]() { if (ABossTestGameMode* M = Mode()) M->PressPlay(); });
+	AddButton(*Column, LOCTEXT("Play", "Play"), [this]() { Play(); });
 	AddButton(*Column, LOCTEXT("Settings", "Settings"), [this]() { if (ABossTestPlayerController* C = Controller()) C->PushScreen(UCinderSettingsScreen::StaticClass()); });
 	AddButton(*Column, LOCTEXT("Credits", "Credits"), [this]() { if (ABossTestPlayerController* C = Controller()) C->PushScreen(UCinderCreditsScreen::StaticClass()); });
 	AddButton(*Column, LOCTEXT("Quit", "Quit"), [this]() { if (ABossTestGameMode* M = Mode()) M->PressQuitGame(); });
 	AddPrompts(Root, { UCinderPromptBar::Select() });
+}
+
+void UCinderMainMenu::Play()
+{
+	// Until the player has pressed OK on the controls card once, Play shows it first.
+	const UCinderSettings* Settings = UCinderSettings::Get();
+	ABossTestPlayerController* C = Controller();
+	if (Settings && !Settings->HasSeenControls() && C)
+	{
+		if (UCinderControlsCard* Card = Cast<UCinderControlsCard>(C->PushScreen(UCinderControlsCard::StaticClass())))
+		{
+			Card->SetStartsFight(true);
+			return;
+		}
+	}
+	if (ABossTestGameMode* M = Mode())
+	{
+		M->PressPlay();
+	}
 }
 
 // ---- Credits ----
@@ -242,6 +263,7 @@ void UCinderPauseMenu::Build(UOverlay& Root)
 	AddText(*Column, LOCTEXT("Paused", "PAUSED"), CinderStyle::Title(64), CinderStyle::Ember, FMargin(0.f, 0.f, 0.f, 36.f));
 	AddButton(*Column, LOCTEXT("Resume", "Resume"), [this]() { OnBack(); });
 	AddButton(*Column, LOCTEXT("Restart", "Restart the fight"), [this]() { if (ABossTestGameMode* M = Mode()) M->PressRestart(); });
+	AddButton(*Column, LOCTEXT("Controls", "Controls"), [this]() { if (ABossTestPlayerController* C = Controller()) C->PushScreen(UCinderControlsCard::StaticClass()); });
 	AddButton(*Column, LOCTEXT("Settings", "Settings"), [this]() { if (ABossTestPlayerController* C = Controller()) C->PushScreen(UCinderSettingsScreen::StaticClass()); });
 	AddButton(*Column, LOCTEXT("ToMenu", "Quit to menu"), [this]() { if (ABossTestGameMode* M = Mode()) M->PressToMenu(); });
 	AddPrompts(Root, { UCinderPromptBar::Select(), { CinderKeyLabel(EKeys::Escape), CinderKeyLabel(EKeys::Gamepad_FaceButton_Right), LOCTEXT("PromptResume", "Resume") } });

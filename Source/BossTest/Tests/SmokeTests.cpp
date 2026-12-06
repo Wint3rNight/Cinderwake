@@ -48,6 +48,7 @@
 #include "UI/CinderOptionRow.h"
 #include "Shell/CinderwakeSave.h"
 #include "UI/CinderButton.h"
+#include "UI/CinderControlsCard.h"
 #include "UI/CinderScreens.h"
 #include "UI/CinderSettingsScreen.h"
 #include "Engine/GameViewportClient.h"
@@ -68,8 +69,9 @@ namespace
 		}
 	}
 
-	// Every smoke test starts in the fight (no title), with its own empty records in a test save slot, never yours, and
-	// on the default bindings and camera, with the settings kept in memory so your settings file is never written.
+	// Every smoke test starts in the fight (no title), with its own empty records in a test save slot, never yours, on
+	// the default bindings and camera, and past the controls card (Play goes straight in), with the settings kept in
+	// memory so your settings file is never written.
 	void SetSmokeStartAwake(bool bAwake)
 	{
 		SetSmokeCVar(TEXT("BossTest.StartAwake"), bAwake ? TEXT("1") : TEXT("0"));
@@ -80,6 +82,7 @@ namespace
 		if (UCinderSettings* Settings = UCinderSettings::Get())
 		{
 			Settings->ResetControls();
+			Settings->SetSeenControls(true);
 		}
 	}
 
@@ -6076,6 +6079,273 @@ bool FSmokeSettings::RunTest(const FString& Parameters)
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FSettingsRun(this, MakeShared<FSettingsWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
+// ---- Step 10e: the controls card ----
+
+namespace
+{
+	struct FCardWatch
+	{
+		double Start = 0.0;
+		double PhaseStart = 0.0;
+		int32 Phase = 0;
+	};
+}
+
+// The controls card on a first launch: the first Play opens it over the menu with your own keys (a rebound one shows),
+// it switches to the pad's buttons when a pad is used and back, and Back returns to the menu without starting or
+// saving anything. OK starts the fight and saves that it was seen. The pause menu's Controls opens it too, and both
+// Back and OK return to the pause menu with the game still stopped. After Quit to menu, Play goes straight in.
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FControlsCardRun, FAutomationTestBase*, Test, TSharedRef<FCardWatch>, Watch);
+bool FControlsCardRun::Update()
+{
+	FCardWatch& W = Watch.Get();
+	UWorld* World = PlayWorld();
+	ABossTestGameMode* Mode = SmokeMode(World);
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	UCinderSettings* Settings = UCinderSettings::Get();
+	if (!Mode || !PC || !Settings)
+	{
+		Test->AddError(TEXT("no game mode, controller or settings"));
+		return true;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (W.Start <= 0.0)
+	{
+		W.Start = W.PhaseStart = Now;
+	}
+	UCommonInputSubsystem* InputType = UCommonInputSubsystem::Get(PC->GetLocalPlayer());
+	const FShellFlow& Shell = Mode->GetShell();
+	auto Next = [&](int32 Phase) { W.Phase = Phase; W.PhaseStart = Now; };
+	auto Waited = [&](double Seconds) { return Now - W.PhaseStart > Seconds; };
+	auto Tidy = [&]()
+	{
+		Settings->ResetControls();
+		Settings->SetSeenControls(true);
+		if (InputType)
+		{
+			InputType->SetCurrentInputType(ECommonInputType::MouseAndKeyboard);
+		}
+	};
+	auto Fail = [&](const TCHAR* What)
+	{
+		Tidy();
+		const UCommonActivatableWidget* Screen = ShellScreen(PC);
+		Test->AddError(FString::Printf(TEXT("%s (step %d, shell %s, screen %s)"), What, W.Phase, FShellFlow::StageName(Shell.GetStage()),
+			Screen ? *Screen->GetClass()->GetName() : TEXT("none")));
+		return true;
+	};
+	auto Press = [PC](const TCHAR* Label)
+	{
+		UCinderButton* Button = ShellButton(PC, Label);
+		if (Button)
+		{
+			Button->Press();
+		}
+		return Button != nullptr;
+	};
+	if (Now - W.Start > 60.0)
+	{
+		return Fail(TEXT("ran out of time"));
+	}
+	UCinderControlsCard* Card = Cast<UCinderControlsCard>(const_cast<UCommonActivatableWidget*>(ShellScreen(PC)));
+	switch (W.Phase)
+	{
+	case 0: // the title, then the menu
+		if (!ScreenIs<UCinderTitleScreen>(PC) || InputModeOf(PC) != ECommonInputMode::Menu)
+		{
+			return Waited(3.0) ? Fail(TEXT("no title")) : false;
+		}
+		TapThroughSlate(EKeys::SpaceBar);
+		Next(1);
+		return false;
+	case 1: // light rebound to K, then Play
+		if (!ScreenIs<UCinderMainMenu>(PC))
+		{
+			return Waited(2.0) ? Fail(TEXT("no main menu")) : false;
+		}
+		Test->TestTrue(TEXT("light to K"), Settings->Bind(ECinderAction::Light, EBindSlot::Key, EKeys::K));
+		if (!Press(TEXT("Play")))
+		{
+			return Fail(TEXT("no Play button"));
+		}
+		Next(2);
+		return false;
+	case 2: // the card over the menu, with your keys
+		if (!Card)
+		{
+			return Waited(2.0) ? Fail(TEXT("the first Play didn't open the controls card")) : false;
+		}
+		Test->TestTrue(TEXT("still the menu: the fight waits for OK"), Shell.GetStage() == EShellStage::Menu);
+		Test->TestTrue(TEXT("opened from Play"), Card->StartsFight());
+		Test->TestFalse(TEXT("the keyboard's keys"), Card->IsShowingPad());
+		Test->TestEqual(TEXT("move"), Card->GetKeysShown(TEXT("Move")), FString(TEXT("W A S D")));
+		Test->TestEqual(TEXT("the rebound light attack"), Card->GetKeysShown(TEXT("Light attack")), FString(TEXT("K")));
+		Test->TestEqual(TEXT("heavy's two keys"), Card->GetKeysShown(TEXT("Heavy attack")), FString(TEXT("RMB / F")));
+		Test->TestNotNull(TEXT("an OK button"), ShellButton(PC, TEXT("OK")));
+		if (InputType)
+		{
+			InputType->SetCurrentInputType(ECommonInputType::Gamepad);
+		}
+		Next(3);
+		return false;
+	case 3: // a pad: its buttons
+		if (!Card)
+		{
+			return Fail(TEXT("the card closed on its own"));
+		}
+		if (!Card->IsShowingPad())
+		{
+			return Waited(1.0) ? Fail(TEXT("the card didn't switch to the pad")) : false;
+		}
+		Test->TestEqual(TEXT("pad move"), Card->GetKeysShown(TEXT("Move")), FString(TEXT("Left stick")));
+		Test->TestEqual(TEXT("pad light"), Card->GetKeysShown(TEXT("Light attack")), FString(TEXT("RB")));
+		Test->TestEqual(TEXT("pad pause"), Card->GetKeysShown(TEXT("Pause")), FString(TEXT("Start")));
+		Test->TestTrue(TEXT("the prompts show the pad too"), Card->GetPrompts() && Card->GetPrompts()->IsShowingPad());
+		if (InputType)
+		{
+			InputType->SetCurrentInputType(ECommonInputType::MouseAndKeyboard);
+		}
+		Next(4);
+		return false;
+	case 4: // the keyboard again; Esc closes it
+		if (!Card)
+		{
+			return Fail(TEXT("the card closed on its own"));
+		}
+		if (Card->IsShowingPad())
+		{
+			return Waited(1.0) ? Fail(TEXT("the card didn't switch back to the keyboard")) : false;
+		}
+		Test->TestEqual(TEXT("keyboard light again"), Card->GetKeysShown(TEXT("Light attack")), FString(TEXT("K")));
+		PressAtViewport(PC, EKeys::Escape);
+		Next(5);
+		return false;
+	case 5: // back on the menu, nothing started or saved; Play again
+		if (!ScreenIs<UCinderMainMenu>(PC))
+		{
+			return Waited(2.0) ? Fail(TEXT("Esc didn't close the card")) : false;
+		}
+		Test->TestTrue(TEXT("still the menu after Back"), Shell.GetStage() == EShellStage::Menu);
+		Test->TestFalse(TEXT("Back doesn't mark it seen"), Settings->HasSeenControls());
+		Press(TEXT("Play"));
+		Next(6);
+		return false;
+	case 6: // the card again; OK
+		if (!Card)
+		{
+			return Waited(2.0) ? Fail(TEXT("Play didn't open the card again")) : false;
+		}
+		Press(TEXT("OK"));
+		Next(7);
+		return false;
+	case 7: // OK: the fight starts and the card is marked seen
+		if (Shell.GetStage() == EShellStage::Menu)
+		{
+			return Waited(2.0) ? Fail(TEXT("OK didn't start the fight")) : false;
+		}
+		Test->TestTrue(TEXT("OK marks it seen"), Settings->HasSeenControls());
+		if (Shell.GetStage() != EShellStage::Fight)
+		{
+			return Waited(5.0) ? Fail(TEXT("the fight never began")) : false;
+		}
+		Mode->PressPause();
+		Next(8);
+		return false;
+	case 8: // Controls from the pause menu
+		if (!ScreenIs<UCinderPauseMenu>(PC) || InputModeOf(PC) != ECommonInputMode::Menu)
+		{
+			return Waited(2.0) ? Fail(TEXT("no pause menu")) : false;
+		}
+		if (!Press(TEXT("Controls")))
+		{
+			return Fail(TEXT("the pause menu has no Controls"));
+		}
+		Next(9);
+		return false;
+	case 9: // the card over the stopped game; Esc
+		if (!Card)
+		{
+			return Waited(2.0) ? Fail(TEXT("Controls didn't open the card")) : false;
+		}
+		Test->TestFalse(TEXT("from the pause menu it starts nothing"), Card->StartsFight());
+		Test->TestTrue(TEXT("the game stays stopped under the card"), World->IsPaused());
+		Test->TestEqual(TEXT("still your keys"), Card->GetKeysShown(TEXT("Light attack")), FString(TEXT("K")));
+		PressAtViewport(PC, EKeys::Escape);
+		Next(10);
+		return false;
+	case 10: // the pause menu; Controls again, OK this time
+		if (!ScreenIs<UCinderPauseMenu>(PC))
+		{
+			return Waited(2.0) ? Fail(TEXT("Esc didn't return to the pause menu")) : false;
+		}
+		Test->TestTrue(TEXT("still paused after Back"), World->IsPaused() && Shell.GetStage() == EShellStage::Paused);
+		Press(TEXT("Controls"));
+		Next(11);
+		return false;
+	case 11:
+		if (!Card)
+		{
+			return Waited(2.0) ? Fail(TEXT("Controls didn't open the card again")) : false;
+		}
+		Press(TEXT("OK"));
+		Next(12);
+		return false;
+	case 12: // OK from the pause menu: back to it, still paused; Quit to menu
+		if (!ScreenIs<UCinderPauseMenu>(PC))
+		{
+			return Waited(2.0) ? Fail(TEXT("OK didn't return to the pause menu")) : false;
+		}
+		Test->TestTrue(TEXT("still paused after OK"), World->IsPaused() && Shell.GetStage() == EShellStage::Paused);
+		Press(TEXT("Quit to menu"));
+		Next(13);
+		return false;
+	case 13: // the title; the key waits for it to have the focus (the menus were already in Menu mode from the pause)
+		if (!ScreenIs<UCinderTitleScreen>(PC) || !ShellScreen(PC)->HasKeyboardFocus())
+		{
+			return Waited(3.0) ? Fail(TEXT("Quit to menu didn't reach the title")) : false;
+		}
+		TapThroughSlate(EKeys::SpaceBar);
+		Next(14);
+		return false;
+	case 14:
+		if (!ScreenIs<UCinderMainMenu>(PC))
+		{
+			return Waited(2.0) ? Fail(TEXT("no main menu the second time")) : false;
+		}
+		Press(TEXT("Play"));
+		Next(15);
+		return false;
+	default: // seen: Play goes straight in
+		if (Card)
+		{
+			return Fail(TEXT("the card opened again after OK"));
+		}
+		if (Shell.GetStage() == EShellStage::Menu)
+		{
+			return Waited(2.0) ? Fail(TEXT("Play didn't start")) : false;
+		}
+		Tidy();
+		return true;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeControlsCard, "BossTest.Smoke.ControlsCard", SmokeTestFlags)
+bool FSmokeControlsCard::RunTest(const FString& Parameters)
+{
+	SetSmokeStartAwake(false);
+	SetSmokeCVar(TEXT("BossTest.SkipTitle"), TEXT("0"));
+	if (UCinderSettings* Settings = UCinderSettings::Get())
+	{
+		Settings->SetSeenControls(false); // as on a first launch
+	}
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FControlsCardRun(this, MakeShared<FCardWatch>()));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	return true;
 }

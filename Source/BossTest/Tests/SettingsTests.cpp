@@ -1,11 +1,12 @@
 // The settings' rules: the bindings (the defaults, what each slot holds, the swap), the values the Settings screen
-// offers, and our settings through a config file and back.
+// offers, our settings through a config file and back, and the controls card's lines.
 #include "Misc/AutomationTest.h"
 #include "HAL/FileManager.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/Paths.h"
 #include "Settings/CinderBindings.h"
 #include "Settings/CinderSettings.h"
+#include "UI/CinderControlsCard.h"
 #include "Scalability.h"
 #include "HAL/IConsoleManager.h"
 #include "Tests/AutomationCommon.h"
@@ -152,7 +153,8 @@ bool FSettingsSavedTest::RunTest(const FString& Parameters)
 	Saved->SetBrightness(70);
 	Saved->SetMotionBlur(false);
 	Saved->SetVolume(ECinderVolume::Master, 55);
-	Saved->SetVolume(ECinderVolume::Voice, 20);
+	Saved->SetVolume(ECinderVolume::Effects, 20);
+	Saved->SetSeenControls(true);
 	Saved->SetMouseSensitivity(1.7f);
 	Saved->SetStickSensitivity(0.6f);
 	Saved->SetInvertY(true);
@@ -166,7 +168,8 @@ bool FSettingsSavedTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("brightness"), Loaded->GetBrightness(), 70);
 	TestFalse(TEXT("motion blur"), Loaded->IsMotionBlurOn());
 	TestEqual(TEXT("master volume"), Loaded->GetVolume(ECinderVolume::Master), 55);
-	TestEqual(TEXT("voice volume"), Loaded->GetVolume(ECinderVolume::Voice), 20);
+	TestEqual(TEXT("effects volume"), Loaded->GetVolume(ECinderVolume::Effects), 20);
+	TestTrue(TEXT("the controls card was seen"), Loaded->HasSeenControls());
 	TestEqual(TEXT("mouse sensitivity"), Loaded->GetMouseSensitivity(), 1.7f, 0.001f);
 	TestEqual(TEXT("stick sensitivity"), Loaded->GetStickSensitivity(), 0.6f, 0.001f);
 	TestTrue(TEXT("invert"), Loaded->IsInvertY());
@@ -188,9 +191,75 @@ bool FSettingsSavedTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("reset: sensitivity 1"), Loaded->GetMouseSensitivity(), 1.f, 0.001f);
 	TestFalse(TEXT("reset: no invert"), Loaded->IsInvertY());
 	TestTrue(TEXT("reset: shake on"), Loaded->IsScreenShakeOn());
+	TestTrue(TEXT("reset: the controls card stays seen"), Loaded->HasSeenControls());
 
 	GConfig->UnloadFile(File);
 	IFileManager::Get().Delete(*File);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FControlsCardLinesTest, "BossTest.UI.ControlsCardLines", SettingsTestFlags)
+bool FControlsCardLinesTest::RunTest(const FString& Parameters)
+{
+	auto KeysOn = [](const TArray<FCinderControlLine>& Lines, const TCHAR* What)
+	{
+		const FCinderControlLine* Found = Lines.FindByPredicate([What](const FCinderControlLine& L) { return L.What.ToString() == What; });
+		return Found ? Found->Keys.ToString() : FString(TEXT("(no line)"));
+	};
+	auto HintOn = [](const TArray<FCinderControlLine>& Lines, const TCHAR* What)
+	{
+		const FCinderControlLine* Found = Lines.FindByPredicate([What](const FCinderControlLine& L) { return L.What.ToString() == What; });
+		return Found ? Found->Hint.ToString() : FString();
+	};
+
+	// The default keyboard: both keys where an action has two.
+	FCinderBindings Bindings = FCinderBindings::Defaults();
+	TArray<FCinderControlLine> Keyboard = CinderControlLines(Bindings, false);
+	TestEqual(TEXT("ten lines"), Keyboard.Num(), 10);
+	TestEqual(TEXT("move"), KeysOn(Keyboard, TEXT("Move")), FString(TEXT("W A S D")));
+	TestEqual(TEXT("camera"), KeysOn(Keyboard, TEXT("Camera")), FString(TEXT("Mouse")));
+	TestEqual(TEXT("light"), KeysOn(Keyboard, TEXT("Light attack")), FString(TEXT("LMB")));
+	TestEqual(TEXT("heavy: both keys"), KeysOn(Keyboard, TEXT("Heavy attack")), FString(TEXT("RMB / F")));
+	TestEqual(TEXT("guard: both keys"), KeysOn(Keyboard, TEXT("Guard")), FString(TEXT("Q / Mouse 4")));
+	TestEqual(TEXT("dodge"), KeysOn(Keyboard, TEXT("Dodge")), FString(TEXT("Space")));
+	TestEqual(TEXT("sprint"), KeysOn(Keyboard, TEXT("Sprint")), FString(TEXT("Left Shift")));
+	TestEqual(TEXT("heal"), KeysOn(Keyboard, TEXT("Heal")), FString(TEXT("E")));
+	TestEqual(TEXT("lock on"), KeysOn(Keyboard, TEXT("Lock on")), FString(TEXT("Tab / MMB")));
+	TestEqual(TEXT("pause"), KeysOn(Keyboard, TEXT("Pause")), FString(TEXT("Esc")));
+	TestFalse(TEXT("the heavy says it charges"), HintOn(Keyboard, TEXT("Heavy attack")).IsEmpty());
+	TestFalse(TEXT("guard explains the perfect guard"), HintOn(Keyboard, TEXT("Guard")).IsEmpty());
+	TestFalse(TEXT("sprint says hold"), HintOn(Keyboard, TEXT("Sprint")).IsEmpty());
+
+	// The default pad: the souls layout.
+	const TArray<FCinderControlLine> Pad = CinderControlLines(Bindings, true);
+	TestEqual(TEXT("pad move"), KeysOn(Pad, TEXT("Move")), FString(TEXT("Left stick")));
+	TestEqual(TEXT("pad camera"), KeysOn(Pad, TEXT("Camera")), FString(TEXT("Right stick")));
+	TestEqual(TEXT("pad light"), KeysOn(Pad, TEXT("Light attack")), FString(TEXT("RB")));
+	TestEqual(TEXT("pad heavy"), KeysOn(Pad, TEXT("Heavy attack")), FString(TEXT("RT")));
+	TestEqual(TEXT("pad guard"), KeysOn(Pad, TEXT("Guard")), FString(TEXT("LB")));
+	TestEqual(TEXT("pad dodge"), KeysOn(Pad, TEXT("Dodge")), FString(TEXT("B")));
+	TestEqual(TEXT("pad sprint"), KeysOn(Pad, TEXT("Sprint")), FString(TEXT("A")));
+	TestEqual(TEXT("pad heal"), KeysOn(Pad, TEXT("Heal")), FString(TEXT("X")));
+	TestEqual(TEXT("pad lock on"), KeysOn(Pad, TEXT("Lock on")), FString(TEXT("R3")));
+	TestEqual(TEXT("pad pause"), KeysOn(Pad, TEXT("Pause")), FString(TEXT("Start")));
+
+	// Rebound keys show up. Light to K; then F onto light's second key, which leaves heavy with RMB alone.
+	TestTrue(TEXT("light to K"), Bindings.Bind(ECinderAction::Light, EBindSlot::Key, EKeys::K));
+	TestTrue(TEXT("F to light's second key"), Bindings.Bind(ECinderAction::Light, EBindSlot::AltKey, EKeys::F));
+	Keyboard = CinderControlLines(Bindings, false);
+	TestEqual(TEXT("light shows both new keys"), KeysOn(Keyboard, TEXT("Light attack")), FString(TEXT("K / F")));
+	TestEqual(TEXT("heavy shows its one key"), KeysOn(Keyboard, TEXT("Heavy attack")), FString(TEXT("RMB")));
+	TestTrue(TEXT("move forward to Up"), Bindings.Bind(ECinderAction::MoveForward, EBindSlot::Key, EKeys::Up));
+	TestEqual(TEXT("move shows the new key"), KeysOn(CinderControlLines(Bindings, false), TEXT("Move")), FString(TEXT("Up A S D")));
+
+	// Dodge's Space moved into its own second slot empties the first: the line shows Space alone, no stray slash.
+	TestTrue(TEXT("Space onto dodge's second key"), Bindings.Bind(ECinderAction::Dodge, EBindSlot::AltKey, EKeys::SpaceBar));
+	TestFalse(TEXT("dodge's first key is empty"), Bindings.Get(ECinderAction::Dodge, EBindSlot::Key).IsValid());
+	TestEqual(TEXT("dodge shows its one key"), KeysOn(CinderControlLines(Bindings, false), TEXT("Dodge")), FString(TEXT("Space")));
+	TestTrue(TEXT("dodge to A"), Bindings.Bind(ECinderAction::Dodge, EBindSlot::Pad, EKeys::Gamepad_FaceButton_Bottom));
+	const TArray<FCinderControlLine> PadAfter = CinderControlLines(Bindings, true);
+	TestEqual(TEXT("pad dodge shows A"), KeysOn(PadAfter, TEXT("Dodge")), FString(TEXT("A")));
+	TestEqual(TEXT("pad sprint took B"), KeysOn(PadAfter, TEXT("Sprint")), FString(TEXT("B")));
 	return true;
 }
 

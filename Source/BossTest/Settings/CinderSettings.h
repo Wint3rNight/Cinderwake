@@ -1,5 +1,6 @@
 // The player's settings in one object: Unreal's own (resolution, window mode, vsync, the frame cap, the quality groups,
-// render resolution) and ours (brightness, motion blur, the volumes, the camera, screen shake, the bindings). The
+// render resolution) and ours (brightness, motion blur, the volumes, the camera, screen shake, the bindings, whether
+// the controls card has been seen). The
 // engine makes it at startup from the class named in DefaultEngine.ini and reads the window and quality from it before
 // the first frame; it lives in GameUserSettings.ini.
 #pragma once
@@ -14,7 +15,6 @@ enum class ECinderVolume : uint8
 	Master,
 	Music,
 	Effects,
-	Voice,
 	Count
 };
 
@@ -86,6 +86,10 @@ public:
 	// Every binding and camera option back to the defaults.
 	void ResetControls();
 
+	// Whether the player has seen the controls card and pressed OK. Until then, Play opens the card first.
+	bool HasSeenControls() const { return bSeenControls; }
+	void SetSeenControls(bool bSeen) { bSeenControls = bSeen; }
+
 	// After the bindings change: the player controller rebuilds the fight's mapping context.
 	FSimpleMulticastDelegate OnBindingsChanged;
 
@@ -113,9 +117,6 @@ private:
 	int32 EffectsVolume = 100;
 
 	UPROPERTY(config)
-	int32 VoiceVolume = 100;
-
-	UPROPERTY(config)
 	float MouseSensitivity = 1.f;
 
 	UPROPERTY(config)
@@ -126,6 +127,9 @@ private:
 
 	UPROPERTY(config)
 	bool bScreenShake = true;
+
+	UPROPERTY(config)
+	bool bSeenControls = false;
 
 	// One line per action, "Light=LeftMouseButton,None,Gamepad_RightShoulder" (FCinderBindings::ToLine).
 	UPROPERTY(config)

@@ -67,10 +67,11 @@ void UCinderSettings::SetToDefaults()
 	Super::SetToDefaults();
 	Brightness = 50;
 	bMotionBlur = true;
-	MasterVolume = MusicVolume = EffectsVolume = VoiceVolume = 100;
+	MasterVolume = MusicVolume = EffectsVolume = 100;
 	MouseSensitivity = StickSensitivity = 1.f;
 	bInvertY = false;
 	bScreenShake = true;
+	bSeenControls = false;
 	Bindings = FCinderBindings::Defaults();
 	OnBindingsChanged.Broadcast();
 }
@@ -152,7 +153,6 @@ int32 UCinderSettings::GetVolume(ECinderVolume Which) const
 	case ECinderVolume::Master: return MasterVolume;
 	case ECinderVolume::Music: return MusicVolume;
 	case ECinderVolume::Effects: return EffectsVolume;
-	case ECinderVolume::Voice: return VoiceVolume;
 	default: return 0;
 	}
 }
@@ -163,10 +163,9 @@ void UCinderSettings::SetVolume(ECinderVolume Which, int32 Value)
 	switch (Which)
 	{
 	case ECinderVolume::Master: MasterVolume = Value; ApplyLook(); break;
-	// Music, effects and voice are kept for the sound classes Step 10d adds.
+	// Music and effects are kept for the sound classes Step 10d adds.
 	case ECinderVolume::Music: MusicVolume = Value; break;
 	case ECinderVolume::Effects: EffectsVolume = Value; break;
-	case ECinderVolume::Voice: VoiceVolume = Value; break;
 	default: break;
 	}
 }
@@ -235,7 +234,6 @@ void UCinderSettings::ReadBindingLines()
 	MasterVolume = ClampSettingPercent(MasterVolume);
 	MusicVolume = ClampSettingPercent(MusicVolume);
 	EffectsVolume = ClampSettingPercent(EffectsVolume);
-	VoiceVolume = ClampSettingPercent(VoiceVolume);
 	OnBindingsChanged.Broadcast();
 }
 

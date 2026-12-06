@@ -1,6 +1,6 @@
 // The game's screens, each a CommonUI activatable widget built in code: the title, the main menu, credits, the pause
 // menu, the death and victory cards, and an empty layer that hands input back to the fight (Settings is in
-// UI/CinderSettingsScreen.h). The player controller shows one at a time on its stack (UI/CinderRootLayout.h), following
+// UI/CinderSettingsScreen.h, the controls card in UI/CinderControlsCard.h). The player controller shows one at a time on its stack (UI/CinderRootLayout.h), following
 // the shell's stage.
 #pragma once
 
@@ -73,6 +73,7 @@ protected:
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& MouseEvent) override;
 };
 
+// Play, Settings, Credits, Quit. The first Play opens the controls card instead, and its OK starts the fight.
 UCLASS()
 class BOSSTEST_API UCinderMainMenu : public UCinderScreen
 {
@@ -80,6 +81,9 @@ class BOSSTEST_API UCinderMainMenu : public UCinderScreen
 
 protected:
 	virtual void Build(UOverlay& Root) override;
+
+private:
+	void Play();
 };
 
 UCLASS()

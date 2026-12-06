@@ -313,7 +313,6 @@ void UCinderSettingsScreen::BuildAudio()
 		{ LOCTEXT("Master", "Master volume"), ECinderVolume::Master },
 		{ LOCTEXT("Music", "Music"), ECinderVolume::Music },
 		{ LOCTEXT("EffectsVolume", "Effects"), ECinderVolume::Effects },
-		{ LOCTEXT("Voice", "Voice"), ECinderVolume::Voice },
 	};
 	for (const TPair<FText, ECinderVolume>& Volume : Volumes)
 	{
