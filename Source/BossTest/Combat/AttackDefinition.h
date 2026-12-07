@@ -9,6 +9,7 @@
 
 class UAnimSequenceBase;
 class UParticleSystem;
+class USoundBase;
 class UMaterialInterface;
 class UStaticMesh;
 
@@ -315,6 +316,12 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Where the projectile ends: on a hit or a wall"))
 	TObjectPtr<UParticleSystem> DeliveryImpactEffect;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Sound", meta = (ToolTip = "Played with the delivery's launch: the ring going off, the bolt leaving, souls appearing (one take each time, never the same twice running)"))
+	TArray<TObjectPtr<USoundBase>> DeliverySound;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Sound", meta = (ToolTip = "Played with the impact effect: a bolt or a soul landing, the tether draining"))
+	TArray<TObjectPtr<USoundBase>> DeliveryImpactSound;
 
 	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "Drain: the tether snaps for good once the target is further than this (cm)"))
 	float TetherBreakDistance = 1000.f;

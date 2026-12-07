@@ -1,5 +1,7 @@
 #include "UI/CinderScreens.h"
 
+#include "Audio/CinderAudio.h"
+#include "Audio/CinderAudioSettings.h"
 #include "Blueprint/WidgetTree.h"
 #include "BossTestGameMode.h"
 #include "Components/Border.h"
@@ -56,6 +58,7 @@ bool UCinderScreen::NativeOnHandleBackAction()
 	{
 		return false;
 	}
+	CinderAudio::PlayMenu(this, ECinderMenuSound::Back);
 	OnBack();
 	return true;
 }
@@ -241,6 +244,16 @@ void UCinderCreditsScreen::Build(UOverlay& Root)
 	for (const FText& Line : Lines)
 	{
 		AddText(*Column, Line, CinderStyle::Body(22), CinderStyle::Ash, FMargin(0.f, 6.f));
+	}
+	// Each sound pack and track with its author and licence, from Project Settings > Cinderwake Audio.
+	const TArray<FString>& SoundCredits = GetDefault<UCinderAudioSettings>()->SoundCredits;
+	if (SoundCredits.Num() > 0)
+	{
+		AddText(*Column, LOCTEXT("SoundCredits", "Sound and music"), CinderStyle::Body(26), CinderStyle::Ember, FMargin(0.f, 20.f, 0.f, 4.f));
+		for (const FString& Line : SoundCredits)
+		{
+			AddText(*Column, FText::FromString(Line), CinderStyle::Body(20), CinderStyle::Ash, FMargin(0.f, 4.f));
+		}
 	}
 	Column->AddChildToVerticalBox(WidgetTree->ConstructWidget<USizeBox>())->SetPadding(FMargin(0.f, 18.f));
 	AddButton(*Column, LOCTEXT("Back", "Back"), [this]() { OnBack(); });

@@ -11,6 +11,9 @@ public class BossTest : ModuleRules
 	
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "AIModule", "AssetRegistry" });
 
+		// Audio/CinderAudioSettings: the "Cinderwake Audio" page in Project Settings.
+		PublicDependencyModuleNames.Add("DeveloperSettings");
+
 		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "RHI" }); // frame timings in Tests/PerfTests.cpp
 
 		// The menus: CommonUI widgets built in C++ (UI/), on UMG and Slate.

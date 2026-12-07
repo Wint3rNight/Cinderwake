@@ -8,6 +8,7 @@
 #include "Components/TextBlock.h"
 #include "Framework/Application/SlateApplication.h"
 #include "UI/CinderButton.h"
+#include "Audio/CinderAudio.h"
 #include "UI/CinderStyle.h"
 
 namespace
@@ -68,7 +69,7 @@ bool UCinderOptionRow::Initialize()
 	const bool bFirstTime = Super::Initialize();
 	if (bFirstTime)
 	{
-		OnFocusReceived().AddWeakLambda(this, [this]() { bFocused = true; Paint(); });
+		OnFocusReceived().AddWeakLambda(this, [this]() { bFocused = true; Paint(); CinderAudio::PlayMenu(this, ECinderMenuSound::Move); });
 		OnFocusLost().AddWeakLambda(this, [this]() { bFocused = false; Paint(); });
 		StepOnNavigation.BindUObject(this, &UCinderOptionRow::HandleNavigation);
 	}
@@ -122,6 +123,7 @@ void UCinderOptionRow::Step(int32 Direction)
 	{
 		Setter(To);
 	}
+	CinderAudio::PlayMenu(this, ECinderMenuSound::Move); // after the setter, so a volume row is heard at its new level
 	Refresh();
 	if (OnStepped)
 	{

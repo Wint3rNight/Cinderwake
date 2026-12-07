@@ -1,5 +1,6 @@
 #include "Settings/CinderSettings.h"
 
+#include "Audio/CinderAudio.h"
 #include "AudioDevice.h"
 #include "AudioDeviceManager.h"
 #include "Engine/Engine.h"
@@ -110,6 +111,16 @@ void UCinderSettings::ApplyLook()
 	{
 		GEngine->GameViewport->EngineShowFlags.SetMotionBlur(bMotionBlur);
 	}
+	ApplyVolumes();
+}
+
+void UCinderSettings::ApplyVolumes()
+{
+	if (!GEngine || Get() != this)
+	{
+		return;
+	}
+	// Master is the audio device's own volume; Music and Effects are the two sound classes' volumes in the mix.
 	if (FAudioDeviceManager* Audio = GEngine->GetAudioDeviceManager())
 	{
 		const float Volume = MasterVolume / 100.f;
@@ -121,6 +132,7 @@ void UCinderSettings::ApplyLook()
 			}
 		});
 	}
+	CinderAudio::ApplyVolumes(MusicVolume, EffectsVolume);
 }
 
 void UCinderSettings::DetectQualityOnFirstLaunch()
@@ -162,12 +174,12 @@ void UCinderSettings::SetVolume(ECinderVolume Which, int32 Value)
 	Value = ClampSettingPercent(Value);
 	switch (Which)
 	{
-	case ECinderVolume::Master: MasterVolume = Value; ApplyLook(); break;
-	// Music and effects are kept for the sound classes Step 10d adds.
+	case ECinderVolume::Master: MasterVolume = Value; break;
 	case ECinderVolume::Music: MusicVolume = Value; break;
 	case ECinderVolume::Effects: EffectsVolume = Value; break;
-	default: break;
+	default: return;
 	}
+	ApplyVolumes(); // heard as the slider moves
 }
 
 void UCinderSettings::SetMouseSensitivity(float Value)

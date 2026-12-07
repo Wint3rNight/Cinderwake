@@ -1,5 +1,6 @@
 #include "Combat/DeliveryComponent.h"
 
+#include "Audio/CinderAudio.h"
 #include "Combat/AttackComponent.h"
 #include "Combat/AttackDefinition.h"
 #include "Combat/CombatantComponent.h"
@@ -148,6 +149,7 @@ void UDeliveryComponent::LaunchRing(const UAttackDefinition& Definition, uint32 
 		R.Edge = Edge;
 		R.EdgeScale = Definition.DeliveryRingMeshScale;
 	}
+	PlayDeliverySound(&Definition, false, Floor);
 	UE_LOG(LogTemp, Log, TEXT("BossTest: %s's %s ring from (%.0f, %.0f), skipping %d"), *GetOwner()->GetName(), *Definition.GetName(), Floor.X, Floor.Y, R.Ring.Skip.Num());
 }
 
@@ -163,6 +165,8 @@ void UDeliveryComponent::LaunchProjectile(const UAttackDefinition& Definition, c
 	P.HitStop = Definition.DeliveryHitStop;
 	P.bSoulFragment = Definition.bDeliverySoulFragment;
 	P.Impact = Definition.DeliveryImpactEffect;
+	P.Source = &Definition;
+	PlayDeliverySound(&Definition, false, Start);
 	if (Definition.DeliveryEffect)
 	{
 		if (UParticleSystemComponent* Look = UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Definition.DeliveryEffect, Start,
@@ -302,6 +306,7 @@ void UDeliveryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 			{
 				UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Impact, To, FRotator::ZeroRotator, true);
 			}
+			PlayDeliverySound(P.Source.Get(), true, To);
 			DestroyEffect(P.Effect);
 			DestroyMesh(P.Ball);
 			Projectiles.RemoveAtSwap(i);
@@ -372,7 +377,12 @@ void UDeliveryComponent::SummonSouls(const UAttackDefinition& Definition, uint32
 		S.EffectScale = Definition.DeliveryEffectScale;
 		S.bSoulFragment = Definition.bDeliverySoulFragment;
 		S.Impact = Definition.DeliveryImpactEffect;
+		S.Source = &Definition;
 		S.TellEffect = Definition.SoulTellEffect;
+	}
+	if (Count > 0)
+	{
+		PlayDeliverySound(&Definition, false, GetOwner()->GetActorLocation()); // one sound for the summon, not one per soul
 	}
 	SpaceSouls(0.f); // the new ones start in their places, the old ones ease over to make room
 	for (FLiveSoul& S : Souls)
@@ -755,6 +765,7 @@ void UDeliveryComponent::TickSouls(float DeltaTime, const TArray<UCombatantCompo
 			{
 				UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Impact, To, FRotator::ZeroRotator, true);
 			}
+			PlayDeliverySound(S.Source.Get(), true, To);
 			DestroySoulLook(S);
 			Souls.RemoveAt(i);
 		}
@@ -779,6 +790,8 @@ void UDeliveryComponent::StartTether(const UAttackDefinition& Definition, uint32
 	Tether.bSoulFragment = Definition.bDeliverySoulFragment;
 	Tether.HitStop = Definition.DeliveryHitStop;
 	Tether.ImpactEffect = Definition.DeliveryImpactEffect;
+	Tether.Source = &Definition;
+	PlayDeliverySound(&Definition, false, GetOwner()->GetActorLocation());
 	const ACharacter* Owner = Cast<ACharacter>(GetOwner());
 	if (Definition.TetherEffect && Owner)
 	{
@@ -864,6 +877,7 @@ bool UDeliveryComponent::Drain(uint32 AttackInstance)
 			{
 				UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Impact, Target->GetActorLocation(), FRotator::ZeroRotator, FVector(1.f), true);
 			}
+			PlayDeliverySound(Tether.Source.Get(), true, Target->GetActorLocation());
 		}
 	}
 	LetGoOfLine(3.f); // the drain's flash: the line flares and thins away, whether it caught you or you dodged
@@ -912,5 +926,14 @@ void UDeliveryComponent::TickFadingLines(float DeltaTime)
 		const float Across = Mesh ? FMath::Max(1.f, 2.f * Mesh->GetBounds().BoxExtent.X) : 100.f;
 		const float Width = F.Width * F.Flare * (1.f - F.Age / LineFade);
 		Line->SetWorldScale3D(FVector(FMath::Max(0.001f, Width) / Across, FMath::Max(0.001f, Width) / Across, Scale.Z));
+	}
+}
+
+void UDeliveryComponent::PlayDeliverySound(const UAttackDefinition* Source, bool bImpact, const FVector& At)
+{
+	if (Source && CinderAudio::PlayVariant(this, bImpact ? Source->DeliveryImpactSound : Source->DeliverySound,
+		bImpact ? LastImpactSound : LastLaunchSound, &At, 1.f, 1.f, 0.05f))
+	{
+		++DeliverySoundsPlayed;
 	}
 }

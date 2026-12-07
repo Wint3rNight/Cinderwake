@@ -6,6 +6,7 @@
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Audio/CinderAudio.h"
 #include "UI/CinderStyle.h"
 
 UCinderButtonStyle::UCinderButtonStyle()
@@ -51,7 +52,7 @@ bool UCinderButton::Initialize()
 	const bool bFirstTime = Super::Initialize();
 	if (bFirstTime)
 	{
-		OnFocusReceived().AddWeakLambda(this, [this]() { bFocused = true; Refresh(); });
+		OnFocusReceived().AddWeakLambda(this, [this]() { bFocused = true; Refresh(); CinderAudio::PlayMenu(this, ECinderMenuSound::Move); });
 		OnFocusLost().AddWeakLambda(this, [this]() { bFocused = false; Refresh(); });
 	}
 	Refresh();
@@ -101,6 +102,12 @@ void UCinderButton::NativeOnHovered()
 	bHovered = true;
 	SetFocus(); // the mouse moves the focus, so the lit entry is always the one a key or button would choose
 	Refresh();
+}
+
+void UCinderButton::NativeOnClicked()
+{
+	CinderAudio::PlayMenu(this, ECinderMenuSound::Confirm); // first, so the next screen's focus doesn't tick over it
+	Super::NativeOnClicked();
 }
 
 void UCinderButton::NativeOnUnhovered()

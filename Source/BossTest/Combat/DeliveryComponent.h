@@ -36,6 +36,7 @@ public:
 	bool IsTethered() const { return bTether && !Tether.Rule.bBroken; }
 	const UStaticMeshComponent* GetTetherLine() const { return Tether.Line.Get(); } // the tether's line while it holds
 	bool HasTether() const { return bTether; }
+	int32 GetDeliverySoundsPlayed() const { return DeliverySoundsPlayed; } // tests: counted even with no audio device
 	int32 GetDrainsLanded() const { return DrainsLanded; }
 
 	// Harvested Souls: souls appear circling his delivery socket, topping his souls up to the attack's Soul Count. Until
@@ -94,6 +95,7 @@ private:
 		TWeakObjectPtr<UParticleSystemComponent> Effect;
 		TWeakObjectPtr<UStaticMeshComponent> Ball;
 		TWeakObjectPtr<UParticleSystem> Impact;
+		TWeakObjectPtr<const UAttackDefinition> Source; // its sounds
 	};
 
 	struct FLiveSoul
@@ -136,6 +138,7 @@ private:
 		float BallScale = 1.f;      // the ball's scale at its own size, before its tell grows it
 		TWeakObjectPtr<UParticleSystem> Impact;
 		TWeakObjectPtr<UParticleSystem> TellEffect;
+		TWeakObjectPtr<const UAttackDefinition> Source; // its sounds
 	};
 	// Moves a soul's ball and effect to At, Grow (0 to 1) of the way to its tell size.
 	void PlaceSoulLook(FLiveSoul& Soul, const FVector& At, float Grow);
@@ -177,6 +180,7 @@ private:
 		TWeakObjectPtr<UStaticMeshComponent> Line; // a stretched mesh from his hand to your chest
 		float LineWidth = 8.f;
 		TWeakObjectPtr<UParticleSystem> ImpactEffect;
+		TWeakObjectPtr<const UAttackDefinition> Source; // its sounds
 	};
 	// A tether line that has let go: it stays where it was and thins away. It starts at Flare times its width (the drain's
 	// flash), or at its width when it simply ends.
@@ -200,6 +204,12 @@ private:
 	bool bTether = false;
 	FLiveTether Tether;
 	int32 DrainsLanded = 0;
+
+	// One take of a delivery's launch or impact sounds (Source's), never the same twice running.
+	void PlayDeliverySound(const UAttackDefinition* Source, bool bImpact, const FVector& At);
+	int32 LastLaunchSound = -1;
+	int32 LastImpactSound = -1;
+	int32 DeliverySoundsPlayed = 0;
 	void TickTether(); // per attack instance, until the attack ends
 
 	// Every effect this component spawned and hasn't destroyed yet, so none outlives a reset.

@@ -1,5 +1,6 @@
 #include "Player/PlayerCharacter.h"
 
+#include "Audio/CinderAudio.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequenceBase.h"
@@ -234,6 +235,7 @@ void APlayerCharacter::Tick(float DeltaSeconds)
 
 	TickRiposteSnap(DeltaSeconds);
 	TickMovement();
+	TickFootsteps(DeltaSeconds);
 	TickEvadeVisuals(DeltaSeconds);
 	TickGuardVisuals();
 	TickWarp(DeltaSeconds);
@@ -669,6 +671,10 @@ void APlayerCharacter::StartDodge(bool bBackstep)
 
 	Afterimages.Restart(); // copies follow the dodge's clock, from its next tick (this tick's pose is still the old one)
 	const FVector Feet = GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	if (CinderAudio::PlayVariant(this, MoveSounds.Dodge, LastDodgeSound, &Feet, MoveSounds.DodgeVolume, 1.f, MoveSounds.PitchJitter))
+	{
+		++DodgeSoundsPlayed;
+	}
 	if (EvadeStartEffect)
 	{
 		UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), EvadeStartEffect, Feet, Dir.Rotation());
@@ -933,6 +939,34 @@ void APlayerCharacter::TickMovement()
 		SetLegsRate(LegClips().Rate(GetVelocity().Size2D())); // the jog sped up or slowed to his speed
 	}
 	AddMovementInput(Dir, 1.f);
+}
+
+void APlayerCharacter::TickFootsteps(float DeltaSeconds)
+{
+	// A foot plants when its bone comes back down near the floor after it was lifted (Audio/Footsteps.h).
+	const float Floor = GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FVector Left = GetMesh()->GetSocketLocation(MoveSounds.LeftFoot);
+	const FVector Right = GetMesh()->GetSocketLocation(MoveSounds.RightFoot);
+	const float LeftHeight = Left.Z - Floor;
+	const float RightHeight = Right.Z - Floor;
+	const bool bGrounded = GetCharacterMovement()->IsMovingOnGround();
+	if (bGrounded)
+	{
+		LowestFoot = FMath::Min3(LowestFoot, LeftHeight, RightHeight);
+		HighestFoot = FMath::Max3(HighestFoot, LeftHeight, RightHeight);
+	}
+	Footsteps.UpHeight = MoveSounds.StepUpHeight;
+	Footsteps.DownHeight = MoveSounds.StepDownHeight;
+	const int32 Planted = Footsteps.Update(LeftHeight, RightHeight, GetVelocity().Size2D(), bGrounded, DeltaSeconds);
+	for (int32 Foot = 0; Foot < 2; ++Foot)
+	{
+		if (Planted & (1 << Foot))
+		{
+			++StepsTaken;
+			const FVector At = Foot == 0 ? Left : Right;
+			CinderAudio::PlayVariant(this, MoveSounds.Footstep, LastStepSound, &At, MoveSounds.FootstepVolume, 1.f, MoveSounds.PitchJitter);
+		}
+	}
 }
 
 FLegClips APlayerCharacter::LegClips() const
@@ -1453,6 +1487,7 @@ void APlayerCharacter::ResetPlayer()
 {
 	Attacks->StopAttack(0.1f);
 	SetLegsRate(1.f);
+	Footsteps.Reset(); // the teleport back to the start isn't a step
 	SnapLeft = 0.f;
 	Afterimages.HideAll();
 	EndDodgePush();

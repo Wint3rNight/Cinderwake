@@ -1,5 +1,6 @@
 #include "BossTestGameMode.h"
 
+#include "Audio/CinderAudioSettings.h"
 #include "Boss/BossCharacter.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -188,11 +189,14 @@ void ABossTestGameMode::OnStageChanged(EEncounterStage From, EEncounterStage To)
 {
 	UE_LOG(LogBossTest, Log, TEXT("Encounter: %s -> %s (attempt %d)"), FEncounterFlow::StageName(From), FEncounterFlow::StageName(To), Flow.GetAttempt());
 	// Phase one's music from his intro, phase two's from the transformation, silence after a death or the victory.
+	// The tracks are in Cinderwake Audio, in the Music sound class, so the Music slider sets their volume.
+	const UCinderAudioSettings* Audio = GetDefault<UCinderAudioSettings>();
+	const float MusicFade = Audio->MusicFade;
 	switch (To)
 	{
 	case EEncounterStage::Intro:
 		StopMusic(0.f);
-		if (PhaseOneMusic)
+		if (USoundBase* PhaseOneMusic = Audio->PhaseOneMusic.LoadSynchronous())
 		{
 			MusicOne = UGameplayStatics::SpawnSound2D(this, PhaseOneMusic, 1.f, 1.f, 0.f, nullptr, false, true);
 			if (MusicOne)
@@ -207,7 +211,7 @@ void ABossTestGameMode::OnStageChanged(EEncounterStage From, EEncounterStage To)
 			MusicOne->FadeOut(MusicFade, 0.f);
 		}
 		MusicOne = nullptr;
-		if (PhaseTwoMusic && !MusicTwo)
+		if (USoundBase* PhaseTwoMusic = Audio->PhaseTwoMusic.LoadSynchronous(); PhaseTwoMusic && !MusicTwo)
 		{
 			MusicTwo = UGameplayStatics::SpawnSound2D(this, PhaseTwoMusic, 1.f, 1.f, 0.f, nullptr, false, true);
 			if (MusicTwo)

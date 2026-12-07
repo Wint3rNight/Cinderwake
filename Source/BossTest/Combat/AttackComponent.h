@@ -118,6 +118,7 @@ public:
 	// The weapon's sounds: a hit, a block or a deflect plays where the blade met the body.
 	void SetWeaponSounds(const FWeaponSounds& InSounds) { Sounds = InSounds; }
 	int32 GetSoundsPlayed() const { return SoundsPlayed; } // tests: counted even with no audio device
+	int32 GetSwingsPlayed() const { return SwingsPlayed; }
 
 private:
 	void Pose(const FAttackSample& Sample);
@@ -133,6 +134,7 @@ private:
 	// Contacts: where the sweep first touched each victim (same order); empty for a scripted strike, which uses the blade's tip.
 	void ResolveVictims(const TArray<class UCombatantComponent*>& Victims, const TArray<FVector>& Contacts = TArray<FVector>());
 	void PlayWeaponSound(const TArray<TObjectPtr<USoundBase>>& Set, int32& Last, const FVector& At, float Volume);
+	void PlaySwing();
 	void ApplyLunge(float Duration);
 	void TrackTarget(float Step);
 	void SetOwnerArmor(EArmor Armor);
@@ -205,5 +207,8 @@ private:
 	int32 LastLayerSound = -1;
 	int32 LastBlockSound = -1;
 	int32 LastDeflectSound = -1;
+	int32 LastSwingSound = -1;
 	int32 SoundsPlayed = 0;
+	int32 SwingsPlayed = 0;
+	bool bSwingPlayed = false;
 };

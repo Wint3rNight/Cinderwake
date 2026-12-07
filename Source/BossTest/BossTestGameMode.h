@@ -32,14 +32,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Encounter", meta = (ToolTip = "Camera arm length while he transforms (cm)"))
 	float TransformationArmLength = 800.f;
 
-	UPROPERTY(EditAnywhere, Category = "Encounter|Music", meta = (ToolTip = "Plays from his intro until the transformation. Empty: no music"))
-	TObjectPtr<USoundBase> PhaseOneMusic;
-
-	UPROPERTY(EditAnywhere, Category = "Encounter|Music", meta = (ToolTip = "Takes over at the transformation"))
-	TObjectPtr<USoundBase> PhaseTwoMusic;
-
-	UPROPERTY(EditAnywhere, Category = "Encounter|Music", meta = (ToolTip = "Seconds the music takes to fade in or out"))
-	float MusicFade = 2.f;
+	// The two music tracks and their fade are in Project Settings > Cinderwake Audio (Audio/CinderAudioSettings.h).
 
 	UPROPERTY(EditAnywhere, Category = "Shell", meta = (ToolTip = "The title shot: how far behind your starting point the camera sits (cm)"))
 	float TitleCameraBack = 650.f;

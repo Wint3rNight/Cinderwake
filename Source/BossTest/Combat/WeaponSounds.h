@@ -1,5 +1,5 @@
-// What a fighter's weapon sounds like when it lands, is blocked or is deflected. The attack component plays them
-// where the blade met the body.
+// What a fighter's weapon sounds like: the swing as its hit window opens, and the hit, the block or the deflect where
+// the blade met the body. The attack component plays them.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -11,6 +11,12 @@ USTRUCT()
 struct FWeaponSounds
 {
 	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Sound", meta = (ToolTip = "The weapon cutting the air as the hit window opens (not before, so it never warns of a delayed swing)"))
+	TArray<TObjectPtr<USoundBase>> Swing;
+
+	UPROPERTY(EditAnywhere, Category = "Sound", meta = (ToolTip = "A heavy attack's swing (empty: Swing)"))
+	TArray<TObjectPtr<USoundBase>> HeavySwing;
 
 	UPROPERTY(EditAnywhere, Category = "Sound", meta = (ToolTip = "A hit landing on a body: one picked each time, never the same twice in a row"))
 	TArray<TObjectPtr<USoundBase>> Hit;
@@ -38,6 +44,9 @@ struct FWeaponSounds
 
 	UPROPERTY(EditAnywhere, Category = "Sound")
 	float LayerVolume = 0.7f;
+
+	UPROPERTY(EditAnywhere, Category = "Sound")
+	float SwingVolume = 0.8f;
 };
 
 namespace WeaponSound

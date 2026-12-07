@@ -14,6 +14,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimInstance.h"
 #include "Combat/AttackComponent.h"
+#include "Sound/SoundWave.h"
 #include "Combat/CombatantComponent.h"
 #include "Combat/DeliveryComponent.h"
 #include "Engine/Engine.h"
@@ -6349,5 +6350,158 @@ bool FSmokeControlsCard::RunTest(const FString& Parameters)
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	return true;
 }
+
+struct FSoundWatch
+{
+	double Start = 0.0;
+	int32 Phase = 0;
+	float Clock = 0.f;
+	float Dt = 1.f / 60.f;
+	int32 StepsBefore = 0;
+	int32 StepsStanding = 0;
+	int32 StepsRunning = 0;
+	int32 SwingsBefore = 0;
+	bool bSwingEarly = false;
+	bool bSawWindup = false;
+	bool bSawActive = false;
+};
+
+// Step 10d: with test sounds in the slots, a light attack plays its swing once, as its hit window opens and not before;
+// a dodge plays its whoosh; running plants steps and standing doesn't.
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FSoundsFollowActions, FAutomationTestBase*, Test, TSharedRef<FSoundWatch>, Watch);
+bool FSoundsFollowActions::Update()
+{
+	FSoundWatch& W = Watch.Get();
+	UWorld* World = PlayWorld();
+	APlayerCharacter* Player = SmokePlayer(World);
+	ABossCharacter* Boss = SmokeBoss(World);
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	if (!Player || !Boss || !PC)
+	{
+		Test->AddError(TEXT("no player, boss or controller"));
+		return true;
+	}
+	auto Finish = [PC]()
+	{
+		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::W, IE_Released, 0.f));
+		FApp::SetUseFixedTimeStep(false);
+	};
+	const double Now = FPlatformTime::Seconds();
+	if (W.Start <= 0.0)
+	{
+		W.Start = Now;
+	}
+	if (Now - W.Start > 40.0)
+	{
+		Finish();
+		Test->AddError(FString::Printf(TEXT("ran out of time in phase %d"), W.Phase));
+		return true;
+	}
+	UAttackComponent* Attacks = Player->GetAttacks();
+	const FPlayerActions& A = Player->GetActions();
+	W.Clock += W.Dt;
+	switch (W.Phase)
+	{
+	case 0:
+	{
+		if (!SmokeBossReady(Boss))
+		{
+			return false;
+		}
+		// A sound object with nothing in it: the game picks and counts it, and no audio plays in the test.
+		USoundWave* TestSound = NewObject<USoundWave>(GetTransientPackage());
+		Player->WeaponSounds.Swing = { TestSound };
+		Attacks->SetWeaponSounds(Player->WeaponSounds);
+		Player->MoveSounds.Dodge = { TestSound };
+		Player->MoveSounds.Footstep = { TestSound };
+		PlaceSmokePlayer(Player, Boss, 700.f, 90.f);
+		PC->SetControlRotation(Player->GetActorRotation());
+		FApp::SetUseFixedTimeStep(true);
+		FApp::SetFixedDeltaTime(W.Dt);
+		W.StepsBefore = Player->GetStepsTaken();
+		W.Clock = 0.f;
+		W.Phase = 1;
+		return false;
+	}
+	case 1: // standing still
+		if (W.Clock < 0.6f)
+		{
+			return false;
+		}
+		W.StepsStanding = Player->GetStepsTaken() - W.StepsBefore;
+		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::W, IE_Pressed, 1.f));
+		W.Phase = 2;
+		return false;
+	case 2: // up to speed
+		if (Player->GetVelocity().Size2D() < 300.f)
+		{
+			return false;
+		}
+		W.StepsBefore = Player->GetStepsTaken();
+		W.Clock = 0.f;
+		W.Phase = 3;
+		return false;
+	case 3: // a second and a half of running
+		if (W.Clock < 1.5f)
+		{
+			return false;
+		}
+		W.StepsRunning = Player->GetStepsTaken() - W.StepsBefore;
+		// Still running: the dodge comes out of the run.
+		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::SpaceBar, IE_Pressed, 1.f));
+		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::SpaceBar, IE_Released, 0.f));
+		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::W, IE_Released, 0.f));
+		W.Phase = 4;
+		return false;
+	case 4: // the dodge, then free again
+		if (A.GetState() != EPlayerState::Free || Player->GetVelocity().Size2D() > 10.f)
+		{
+			return false;
+		}
+		W.SwingsBefore = Attacks->GetSwingsPlayed();
+		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftMouseButton, IE_Pressed, 1.f));
+		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftMouseButton, IE_Released, 0.f));
+		W.Phase = 5;
+		return false;
+	case 5: // the light attack: no swing sound in the windup, one as the hit window opens
+		if (Attacks->IsAttacking())
+		{
+			const bool bWindup = Attacks->GetSample().Phase < EAttackPhase::Active;
+			W.bSawWindup |= bWindup;
+			W.bSawActive |= !bWindup;
+			W.bSwingEarly |= bWindup && Attacks->GetSwingsPlayed() != W.SwingsBefore;
+			return false;
+		}
+		if (!W.bSawActive)
+		{
+			return false; // not started yet
+		}
+		Finish();
+		Test->TestEqual(TEXT("standing still plants no steps"), W.StepsStanding, 0);
+		const FVector2D Feet = Player->GetFootHeightRange();
+		UE_LOG(LogTemp, Display, TEXT("BossTest: footsteps: %d in 1.5 s of running; feet %.1f to %.1f cm over the floor"), W.StepsRunning, Feet.X, Feet.Y);
+		Test->TestTrue(FString::Printf(TEXT("running plants steps (%d in 1.5 s; his feet ranged %.1f to %.1f cm over the floor)"),
+			W.StepsRunning, Feet.X, Feet.Y), W.StepsRunning >= 3);
+		Test->TestEqual(TEXT("one whoosh for the dodge"), Player->GetDodgeSoundsPlayed(), 1);
+		Test->TestTrue(TEXT("the attack's windup was seen"), W.bSawWindup);
+		Test->TestFalse(TEXT("no swing sound before the hit window"), W.bSwingEarly);
+		Test->TestEqual(TEXT("one swing sound for the attack"), Attacks->GetSwingsPlayed() - W.SwingsBefore, 1);
+		return true;
+	}
+	return false;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeSoundsFollowActions, "BossTest.Smoke.SoundsFollowActions", SmokeTestFlags)
+bool FSmokeSoundsFollowActions::RunTest(const FString& Parameters)
+{
+	SetSmokeStartAwake(true);
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FSoundsFollowActions(this, MakeShared<FSoundWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
 
 #endif

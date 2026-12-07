@@ -11,6 +11,8 @@
 #include "Settings/CinderBindings.h"
 #include "Combat/Afterimages.h"
 #include "Combat/WeaponSounds.h"
+#include "Audio/Footsteps.h"
+#include "Audio/MoveSounds.h"
 #include "PlayerCharacter.generated.h"
 
 class UAnimMontage;
@@ -301,8 +303,11 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Player|Movement", meta = (ToolTip = "cm/s. His sprint clip was made for about Sprint Clip Speed. Keep it above his chase speed in both phases"))
 	float SprintSpeed = 720.f;
 
-	UPROPERTY(EditAnywhere, Category = "Player|Sound", meta = (ToolTip = "His sword hitting a body, a guard, or being deflected"))
+	UPROPERTY(EditAnywhere, Category = "Player|Sound", meta = (ToolTip = "His sword cutting the air, and hitting a body, a guard, or being deflected"))
 	FWeaponSounds WeaponSounds;
+
+	UPROPERTY(EditAnywhere, Category = "Player|Sound", meta = (ToolTip = "His dodges and his footsteps"))
+	FMoveSounds MoveSounds;
 
 	// The dodge's distance: 3.0 m while invulnerable (an Elden Ring medium roll covers 3.2 m in its 0.43 s), and at the
 	// steering point it's moving at the run's speed, so steering out of it doesn't jerk. Docs/tools/movement_study.py
@@ -362,6 +367,11 @@ public:
 	void SetInputBlocked(bool bBlocked) { bInputBlocked = bBlocked; }
 	bool IsInputBlocked() const { return bInputBlocked; }
 	void SetStaminaForTesting(float Value) { Actions.Stamina.Current = Value; }
+	// Tests: feet planted while moving (counted with or without footstep sounds), dodge sounds played, and the lowest
+	// and highest a foot has been over the floor (to set the step heights from).
+	int32 GetStepsTaken() const { return StepsTaken; }
+	int32 GetDodgeSoundsPlayed() const { return DodgeSoundsPlayed; }
+	FVector2D GetFootHeightRange() const { return FVector2D(LowestFoot, HighestFoot); }
 
 protected:
 	UPROPERTY(VisibleAnywhere)
@@ -408,6 +418,14 @@ private:
 	void TickHealVisuals();
 	FLegClips LegClips() const;
 	void SetLegsRate(float Rate); // how fast his whole animation plays; 1 except while his blend space plays the walk or jog
+	void TickFootsteps(float DeltaSeconds);
+	FFootstepDetector Footsteps;
+	int32 LastStepSound = -1;
+	int32 LastDodgeSound = -1;
+	int32 StepsTaken = 0;
+	int32 DodgeSoundsPlayed = 0;
+	float LowestFoot = 1e6f;
+	float HighestFoot = -1e6f;
 	void StopHealEffect();
 	void TickMovement();
 	void SyncCombatant();

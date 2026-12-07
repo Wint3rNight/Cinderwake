@@ -1,6 +1,7 @@
 #include "Combat/AttackComponent.h"
 
 #include "Animation/AnimInstance.h"
+#include "Audio/CinderAudio.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Combat/AttackDefinition.h"
@@ -282,6 +283,7 @@ bool UAttackComponent::StartAttack(UAttackDefinition* Definition, AActor* InTarg
 	Target = InTarget;
 	bDeliveryDone = false;
 	bStruckTarget = false;
+	bSwingPlayed = false;
 	CueFired.Init(false, Definition->Cues.Num());
 	CueComponents.SetNum(Definition->Cues.Num());
 	PrevPoints.Reset();
@@ -653,6 +655,10 @@ void UAttackComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 
 	// No sockets, no sweep: an empty socket name gives the mesh's own transform, which would sweep his feet.
 	const bool bHasWeapon = !CurrentDefinition->SocketStart.IsNone() && !CurrentDefinition->SocketEnd.IsNone();
+	if (!bSwingPlayed && bHasWeapon && Sample.Phase >= EAttackPhase::Active)
+	{
+		PlaySwing();
+	}
 	if (CurrentDefinition->bStrikesTarget)
 	{
 		// The finishing blow: no sweep, one guaranteed hit on the target as the hit window opens (the clip and the snap
@@ -1075,15 +1081,28 @@ void UAttackComponent::SweepWeapon()
 
 void UAttackComponent::PlayWeaponSound(const TArray<TObjectPtr<USoundBase>>& Set, int32& Last, const FVector& At, float Volume)
 {
-	const int32 Pick = WeaponSound::PickVariant(Set.Num(), Last, FMath::FRand());
-	if (Pick < 0 || !Set[Pick])
+	if (CinderAudio::PlayVariant(this, Set, Last, &At, Volume * Sounds.Volume, Sounds.Pitch, Sounds.PitchJitter))
+	{
+		++SoundsPlayed;
+	}
+}
+
+void UAttackComponent::PlaySwing()
+{
+	// Once per attack, as its hit window opens: the sound comes with the blade's fastest moment, never ahead of it.
+	bSwingPlayed = true;
+	USkeletalMeshComponent* Mesh = GetOwnerMesh();
+	if (!Mesh || !CurrentDefinition)
 	{
 		return;
 	}
-	Last = Pick;
-	++SoundsPlayed;
-	const float Pitch = Sounds.Pitch * FMath::FRandRange(1.f - Sounds.PitchJitter, 1.f + Sounds.PitchJitter);
-	UGameplayStatics::PlaySoundAtLocation(this, Set[Pick], At, Volume * Sounds.Volume, Pitch);
+	const bool bHeavy = CurrentDefinition->bHeavy && Sounds.HeavySwing.Num() > 0;
+	const FVector At = Mesh->GetSocketLocation(CurrentDefinition->SocketEnd);
+	if (CinderAudio::PlayVariant(this, bHeavy ? Sounds.HeavySwing : Sounds.Swing, LastSwingSound, &At,
+		Sounds.SwingVolume * Sounds.Volume, Sounds.Pitch, Sounds.PitchJitter))
+	{
+		++SwingsPlayed;
+	}
 }
 
 void UAttackComponent::ResolveVictims(const TArray<UCombatantComponent*>& Victims, const TArray<FVector>& Contacts)

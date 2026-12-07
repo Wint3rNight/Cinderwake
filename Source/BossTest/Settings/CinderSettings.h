@@ -55,9 +55,12 @@ public:
 	virtual void SaveSettings() override;
 	virtual void ApplyNonResolutionSettings() override;
 
-	// Brightness, motion blur and the master volume, applied now. Also run once the game's viewport exists, since the
+	// Brightness, motion blur and the volumes, applied now. Also run once the game's viewport exists, since the
 	// motion blur switch lives on the viewport.
 	void ApplyLook();
+
+	// The three volume sliders, applied now: Master on the audio device, Music and Effects in the volume mix.
+	void ApplyVolumes();
 
 	// On a first launch outside the editor, Unreal's hardware benchmark picks the quality (in the editor it would change
 	// the editor's own quality).
