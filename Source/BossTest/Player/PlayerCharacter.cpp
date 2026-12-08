@@ -1,4 +1,5 @@
 #include "Player/PlayerCharacter.h"
+#include "BossTestLog.h"
 
 #include "Audio/CinderAudio.h"
 #include "Animation/AnimInstance.h"
@@ -99,7 +100,8 @@ void APlayerCharacter::BeginPlay()
 	StartLocation = GetActorLocation();
 	StartRotation = GetActorRotation();
 	BaseSocketOffset = Arm->SocketOffset;
-	BaseArmLength = Arm->TargetArmLength;
+	CameraNow = CameraProfiles.Normal;
+	Arm->TargetArmLength = CameraNow.ArmLength;
 	Attacks->SetWeaponSounds(WeaponSounds);
 	Afterimages.Make(this, GetMesh(), AfterimageMaterial, AfterimageCount, AfterimageColor);
 	GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
@@ -131,21 +133,21 @@ void APlayerCharacter::BeginPlay()
 	ApplyGuardTuning();
 	if (HeavyAttack && HeavyAttack->BranchVariant != ChargedHeavyAttack)
 	{
-		UE_LOG(LogTemp, Error, TEXT("BossTest: DA_Heavy's branch variant isn't the charged heavy set on %s; the charge won't match"), *GetName());
+		UE_LOG(LogBossTest, Error, TEXT("BossTest: DA_Heavy's branch variant isn't the charged heavy set on %s; the charge won't match"), *GetName());
 	}
 
 	if (!LightRiseAttack)
 	{
-		UE_LOG(LogTemp, Error, TEXT("BossTest: %s is missing its Step 4d data (the stand-up Light 1); run Docs/tools/setup_player.py"), *GetName());
+		UE_LOG(LogBossTest, Error, TEXT("BossTest: %s is missing the stand-up Light 1; run Docs/tools/setup_player.py"), *GetName());
 	}
 	if (!Heavy2Attack)
 	{
-		UE_LOG(LogTemp, Error, TEXT("BossTest: %s is missing its Step 4e data (the second heavy); run Docs/tools/setup_player.py"), *GetName());
+		UE_LOG(LogBossTest, Error, TEXT("BossTest: %s is missing the second heavy; run Docs/tools/setup_player.py"), *GetName());
 	}
 	// The borrowed clips live in the git-ignored /Game/Retargeted: without them these attacks would swing nothing.
 	if (!RiposteAttack)
 	{
-		UE_LOG(LogTemp, Error, TEXT("BossTest: %s is missing its finishing blow; run Docs/tools/setup_player.py"), *GetName());
+		UE_LOG(LogBossTest, Error, TEXT("BossTest: %s is missing its finishing blow; run Docs/tools/setup_player.py"), *GetName());
 	}
 	TArray<const UAttackDefinition*> All = { HeavyAttack, Heavy2Attack, ChargedHeavyAttack, DodgeHeavyAttack, SprintAttack, LightRiseAttack, RiposteAttack };
 	for (const UAttackDefinition* Light : LightAttacks) { All.Add(Light); }
@@ -154,16 +156,16 @@ void APlayerCharacter::BeginPlay()
 	{
 		if (Attack && !Attack->Clip)
 		{
-			UE_LOG(LogTemp, Error, TEXT("BossTest: %s has no clip; borrowed clips come from Scripts/build_borrowed_clips.py (needs Paragon Kwang and Aurora)"), *Attack->GetName());
+			UE_LOG(LogBossTest, Error, TEXT("BossTest: %s has no clip; borrowed clips come from Scripts/build_borrowed_clips.py (needs Paragon Kwang and Aurora)"), *Attack->GetName());
 		}
 	}
 	if (!ChargedHeavyAttack || !SprintAttack || !GuardRaiseClip || !GuardLoopClip || !BlockClip || !GuardBreakClip)
 	{
-		UE_LOG(LogTemp, Error, TEXT("BossTest: %s is missing its Step 4b data (charged heavy, sprint attack or guard clips); run Docs/tools/setup_player.py"), *GetName());
+		UE_LOG(LogBossTest, Error, TEXT("BossTest: %s is missing the charged heavy, the sprint attack or the guard clips; run Docs/tools/setup_player.py"), *GetName());
 	}
 	if (LightAttacks.IsEmpty() || !HeavyAttack || DodgeLightAttacks.IsEmpty() || !DodgeHeavyAttack || !DodgeClip || !BackstepClip || !HealClip || !SprintClip || !DeathClip)
 	{
-		UE_LOG(LogTemp, Error, TEXT("BossTest: %s is missing attack assets or clips; set them on BP_FengMao (Docs/tools/setup_player.py)"), *GetName());
+		UE_LOG(LogBossTest, Error, TEXT("BossTest: %s is missing attack assets or clips; set them on BP_FengMao (Docs/tools/setup_player.py)"), *GetName());
 	}
 
 	BuildDodgeProfile();
@@ -481,7 +483,7 @@ void APlayerCharacter::Execute(const FPlayerCommands& Commands)
 				// The clip ends mid-fall: a ragdoll finishes it.
 				Combatant->RagdollAfter(ClipMontage ? ClipMontage->GetPlayLength() : DeathClip->GetPlayLength());
 			}
-			SetEvent(TEXT("YOU DIED  (R to retry)"), 1000.f);
+			SetEvent(TEXT("YOU DIED"), 1000.f);
 			break;
 		}
 	}
@@ -551,7 +553,7 @@ void APlayerCharacter::StartRiposte()
 	if (!RiposteAttack || !Boss || !Boss->BeginFinisher(this))
 	{
 		// Checked this same tick, so this shouldn't happen; with no attack running the rules free him next tick.
-		UE_LOG(LogTemp, Warning, TEXT("BossTest: the finishing blow had no window to start in"));
+		UE_LOG(LogBossTest, Warning, TEXT("BossTest: the finishing blow had no window to start in"));
 		return;
 	}
 	// The snap: over RiposteSnapTime to his fixed spot in front of the boss. The spot is swept from the boss's side
@@ -660,7 +662,7 @@ void APlayerCharacter::StartDodge(bool bBackstep)
 	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
 	if (Anim && Clip)
 	{
-		EvadeMontage = Anim->PlaySlotAnimationAsDynamicMontage(Clip, MontageSlot, 0.02f, 0.15f, 1.f); // leaning on the first frame
+		EvadeMontage = Anim->PlaySlotAnimationAsDynamicMontage(Clip, MontageSlot, DodgeBlendIn, 0.15f, 1.f);
 		if (EvadeMontage)
 		{
 			Anim->Montage_Pause(EvadeMontage);
@@ -674,18 +676,6 @@ void APlayerCharacter::StartDodge(bool bBackstep)
 	if (CinderAudio::PlayVariant(this, MoveSounds.Dodge, LastDodgeSound, &Feet, MoveSounds.DodgeVolume, 1.f, MoveSounds.PitchJitter))
 	{
 		++DodgeSoundsPlayed;
-	}
-	if (EvadeStartEffect)
-	{
-		UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), EvadeStartEffect, Feet, Dir.Rotation());
-	}
-	for (UParticleSystem* Trail : EvadeTrailEffects)
-	{
-		if (Trail)
-		{
-			EvadeTrails.Add(UGameplayStatics::SpawnEmitterAttached(Trail, GetCapsuleComponent(), NAME_None,
-				EvadeTrailOffset - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight()), FRotator::ZeroRotator, EAttachLocation::KeepRelativeOffset, true));
-		}
 	}
 
 	TSharedPtr<FRootMotionSource_MoveToDynamicForce> Push = MakeShared<FRootMotionSource_MoveToDynamicForce>();
@@ -770,14 +760,6 @@ void APlayerCharacter::EndEvadeVisuals(float BlendOut)
 		Anim->Montage_Stop(BlendOut, EvadeMontage);
 	}
 	EvadeMontage = nullptr;
-	for (UParticleSystemComponent* Trail : EvadeTrails)
-	{
-		if (Trail)
-		{
-			Trail->Deactivate(); // what's already spawned fades out on its own
-		}
-	}
-	EvadeTrails.Reset();
 }
 
 void APlayerCharacter::ReleaseDodgePush()
@@ -1072,7 +1054,7 @@ void APlayerCharacter::TickWarp(float DeltaSeconds)
 	else if (!bWarpWarned && WarpAngle != 0.f)
 	{
 		bWarpWarned = true;
-		UE_LOG(LogTemp, Warning, TEXT("Feng Mao's animation blueprint isn't a UPlayerAnimInstance: run Docs/tools/setup_player.py, or the diagonals won't warp"));
+		UE_LOG(LogBossTest, Warning, TEXT("Feng Mao's animation blueprint isn't a UPlayerAnimInstance: run Docs/tools/setup_player.py, or the diagonals won't warp"));
 	}
 }
 
@@ -1354,6 +1336,8 @@ void APlayerCharacter::TickCamera()
 {
 	// Camera work runs on real time, so hit-stop doesn't freeze the camera.
 	const float RealDt = FApp::GetDeltaTime();
+	CameraNow = EaseProfile(CameraNow, CameraProfiles.Pick(CameraSituation()), RealDt, CameraProfiles.BlendSpeed);
+
 	AController* C = GetController();
 	// Framing (the transformation) looks at its target whether or not you're locked on, from further back.
 	if (const AActor* Framed = FrameTarget.Get(); C && Framed)
@@ -1365,24 +1349,48 @@ void APlayerCharacter::TickCamera()
 	}
 	else if (C && LockOn->IsLocked())
 	{
+		// Aims a little below his lock-on point when he's high up, so the camera frames his chest, not his head.
 		const FVector Eye = GetActorLocation() + FVector(0.f, 0.f, 80.f);
-		FRotator Want = (LockOn->GetAimPoint() - Eye).Rotation();
-		Want.Pitch = FMath::Clamp(Want.Pitch - 8.f, -40.f, 20.f);
+		FRotator Want = (LockOn->GetAimPoint() - FVector(0.f, 0.f, CameraNow.AimDrop) - Eye).Rotation();
+		Want.Pitch = FMath::Clamp(Want.Pitch - 8.f, CameraNow.PitchMin, CameraNow.PitchMax);
 		C->SetControlRotation(FMath::RInterpTo(C->GetControlRotation(), Want, RealDt, 8.f));
 	}
 
+	// The shake: smooth waves that fade out over the kick, not a fresh random offset every frame.
 	if (KickTime > 0.f)
 	{
 		KickTime = FMath::Max(0.f, KickTime - RealDt);
-		const float Strength = KickAmplitude * (KickTime / FMath::Max(KickDuration, 0.01f));
-		Arm->SocketOffset = BaseSocketOffset + FVector(0.f, FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f)) * Strength;
+		const float Left = KickTime / FMath::Max(KickDuration, 0.01f);
+		const FVector2D Shake = ShakeOffset(KickDuration - KickTime, KickAmplitude * Left * Left, KickPhase);
+		Arm->SocketOffset = BaseSocketOffset + FVector(0.f, Shake.X, Shake.Y);
 	}
 	else
 	{
 		Arm->SocketOffset = BaseSocketOffset;
 	}
-	const float WantArm = FrameTarget.IsValid() ? FrameArmLength : BaseArmLength;
-	Arm->TargetArmLength = FMath::FInterpTo(Arm->TargetArmLength, WantArm, RealDt, 2.5f);
+	Arm->TargetArmLength = FrameTarget.IsValid() ? FMath::FInterpTo(Arm->TargetArmLength, FrameArmLength, RealDt, 2.5f) : CameraNow.ArmLength;
+}
+
+FCameraSituation APlayerCharacter::CameraSituation() const
+{
+	FCameraSituation S;
+	const ABossCharacter* Boss = FindBoss();
+	if (!Boss)
+	{
+		return S;
+	}
+	const float Gap = FVector::Dist2D(GetActorLocation(), Boss->GetActorLocation());
+	S.EdgeDistance = Gap - GetCapsuleComponent()->GetScaledCapsuleRadius() - Boss->GetCapsuleComponent()->GetScaledCapsuleRadius();
+	if (const UAttackComponent* BossAttacks = Boss->GetAttacks())
+	{
+		S.BossRise = BossAttacks->GetRiseOffset();
+		// His wide attacks: a ring or a soul volley. While he's up in the air the air profile wins (it can tilt up to him).
+		if (const UAttackDefinition* Current = BossAttacks->IsAttacking() ? BossAttacks->GetCurrent() : nullptr)
+		{
+			S.bWideAttack = Current->Delivery == EAttackDelivery::Ring || Current->Delivery == EAttackDelivery::Souls;
+		}
+	}
+	return S;
 }
 
 void APlayerCharacter::SetFraming(const AActor* Target, float ArmLength)
@@ -1401,6 +1409,7 @@ void APlayerCharacter::CameraKick(float Amplitude, float Duration)
 	KickAmplitude = Amplitude;
 	KickDuration = Duration;
 	KickTime = Duration;
+	KickPhase = FVector4f(FMath::FRandRange(0.f, 2.f * PI), FMath::FRandRange(0.f, 2.f * PI), FMath::FRandRange(0.f, 2.f * PI), FMath::FRandRange(0.f, 2.f * PI));
 }
 
 void APlayerCharacter::SetEvent(const FString& Text, float Seconds)
@@ -1474,7 +1483,7 @@ void APlayerCharacter::OnHitLanded(const FHitOutcome& Outcome, AActor* Victim)
 		SetEvent(TEXT("soul reclaimed"), 1.5f);
 		return;
 	}
-	// "Tick, tick, thud": lights don't kick the camera; the heavy does, the charged heavy and the slam harder.
+	// Lights don't kick the camera; the heavy does, and the charged heavy and the slam harder.
 	if (const UAttackDefinition* Landed = Attacks->GetCurrent(); Landed && Landed->bHeavy)
 	{
 		const bool bBig = Landed == ChargedHeavyAttack || Landed == DodgeHeavyAttack;
@@ -1518,7 +1527,8 @@ void APlayerCharacter::ResetPlayer()
 	LockOn->Unlock();
 	Combatant->State.bImmune = bInvincible;
 	FrameTarget = nullptr;
-	Arm->TargetArmLength = BaseArmLength;
+	CameraNow = CameraProfiles.Normal;
+	Arm->TargetArmLength = CameraNow.ArmLength;
 	TeleportTo(StartLocation, StartRotation);
 	GetCharacterMovement()->StopMovementImmediately();
 	if (AController* C = GetController())

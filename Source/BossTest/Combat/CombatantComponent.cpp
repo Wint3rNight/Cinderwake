@@ -7,7 +7,7 @@
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "HAL/PlatformTime.h"
+#include "Misc/App.h"
 
 int32 UCombatantComponent::NextTargetKey = 0;
 
@@ -54,10 +54,11 @@ void UCombatantComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	// DeltaTime is already scaled by the owner's time dilation, so hit-stop pauses these timers too.
 	State.Poise.Tick(DeltaTime);
 
-	// Hit-stop ends in real time. Only touch the owner's dilation while ours is running or just ended,
+	// Hit-stop ends in real time: the engine's app clock, which ignores time dilation (and on a fixed step moves one step
+	// per frame, so a test plays the same every run). Only touch the owner's dilation while ours is running or just ended,
 	// so other code that sets it isn't overwritten every frame.
 	AActor* Owner = GetOwner();
-	const double Now = FPlatformTime::Seconds();
+	const double Now = FApp::GetCurrentTime();
 	if (HitStop.IsActive(Now))
 	{
 		Owner->CustomTimeDilation = FHitStop::FrozenDilation;
@@ -99,7 +100,7 @@ void UCombatantComponent::TickTremble()
 		return;
 	}
 	USkeletalMeshComponent* Mesh = OwnerMesh();
-	const float T = static_cast<float>(FPlatformTime::Seconds() - TrembleStart);
+	const float T = static_cast<float>(FApp::GetCurrentTime() - TrembleStart);
 	if (!Mesh || T >= TrembleDuration)
 	{
 		StopTremble();
@@ -134,7 +135,7 @@ FHitOutcome UCombatantComponent::ReceiveHit(FCombatHitContext Hit, FHitRegistry&
 
 void UCombatantComponent::StartHitStop(float Duration, const FVector& InTrembleDir, float InTrembleCm)
 {
-	HitStop.Start(Duration, FPlatformTime::Seconds());
+	HitStop.Start(Duration, FApp::GetCurrentTime());
 	if (InTrembleCm > 0.f && !InTrembleDir.IsNearlyZero())
 	{
 		if (!bTrembling)
@@ -148,7 +149,7 @@ void UCombatantComponent::StartHitStop(float Duration, const FVector& InTrembleD
 		TrembleDir = InTrembleDir;
 		TrembleCm = InTrembleCm;
 		TrembleDuration = Duration;
-		TrembleStart = FPlatformTime::Seconds();
+		TrembleStart = FApp::GetCurrentTime();
 	}
 	GetOwner()->CustomTimeDilation = FHitStop::FrozenDilation;
 	bHitStopApplied = true;

@@ -39,7 +39,7 @@ private:
 	void DrawDebugText() const;
 	ABossCharacter* Boss() const;
 
-	bool bShowHelp = true;
+	bool bShowDebug = false; // H: the keys, his state and yours, and the event line; off so a fight starts on a clean screen
 	mutable TWeakObjectPtr<ABossCharacter> CachedBoss;
 
 	UPROPERTY()

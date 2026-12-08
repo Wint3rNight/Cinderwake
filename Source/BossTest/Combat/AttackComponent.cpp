@@ -1,4 +1,5 @@
 #include "Combat/AttackComponent.h"
+#include "BossTestLog.h"
 
 #include "Animation/AnimInstance.h"
 #include "Audio/CinderAudio.h"
@@ -25,7 +26,7 @@
 
 uint32 UAttackComponent::NextInstanceId = 0;
 
-static TAutoConsoleVariable<bool> CVarDrawHitboxes(TEXT("BossTest.DrawHitboxes"), true,
+static TAutoConsoleVariable<bool> CVarDrawHitboxes(TEXT("BossTest.DrawHitboxes"), false,
 	TEXT("Draw attack hitboxes, hits and lunge targets"), ECVF_Default);
 
 bool UAttackComponent::ShouldDrawDebug()
@@ -175,7 +176,7 @@ bool UAttackComponent::SwapRecovery(UAttackDefinition* SameClip)
 	ClearQueue();
 	CurrentDefinition = SameClip;
 	Timing = New;
-	UE_LOG(LogTemp, Log, TEXT("BossTest: %s swaps to %s at %.2f s"), *GetOwner()->GetName(), *SameClip->GetName(), Elapsed);
+	UE_LOG(LogBossTest, Log, TEXT("BossTest: %s swaps to %s at %.2f s"), *GetOwner()->GetName(), *SameClip->GetName(), Elapsed);
 	return true;
 }
 
@@ -207,7 +208,7 @@ bool UAttackComponent::StartQueued()
 	}
 	else if (CanContinue && !CanContinue())
 	{
-		UE_LOG(LogTemp, Log, TEXT("BossTest: %s doesn't continue into %s"), *GetOwner()->GetName(), *Next->GetName());
+		UE_LOG(LogBossTest, Log, TEXT("BossTest: %s doesn't continue into %s"), *GetOwner()->GetName(), *Next->GetName());
 		ClearQueue();
 		return false;
 	}
@@ -318,7 +319,7 @@ bool UAttackComponent::StartAttack(UAttackDefinition* Definition, AActor* InTarg
 		}
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("BossTest: %s starts %s (instance %u)"), *GetOwner()->GetName(), *Definition->GetName(), InstanceId);
+	UE_LOG(LogBossTest, Log, TEXT("BossTest: %s starts %s (instance %u)"), *GetOwner()->GetName(), *Definition->GetName(), InstanceId);
 	return true;
 }
 
@@ -559,7 +560,7 @@ bool UAttackComponent::SwitchTo(UAttackDefinition* Definition)
 	}
 	bLungeDone = Elapsed >= LungeWindow(Timing, Definition->LungeStartsBeforeActive, Definition->LungeEndsIntoActive).Start;
 	SetOwnerArmor(ArmorAt(EvaluateAttack(Timing, Elapsed).Phase, Definition->GetWindupArmor(), Definition->GetActiveArmor()));
-	UE_LOG(LogTemp, Log, TEXT("BossTest: %s switches to %s at %.2f s"), *GetOwner()->GetName(), *Definition->GetName(), Elapsed);
+	UE_LOG(LogBossTest, Log, TEXT("BossTest: %s switches to %s at %.2f s"), *GetOwner()->GetName(), *Definition->GetName(), Elapsed);
 	return true;
 }
 
@@ -829,7 +830,7 @@ void UAttackComponent::Deliver()
 	const UAttackDefinition* Def = CurrentDefinition;
 	if (!Delivery || !Mesh || !Def)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("BossTest: %s can't launch %s's delivery (no delivery component or mesh)"), *GetOwner()->GetName(), Def ? *Def->GetName() : TEXT("?"));
+		UE_LOG(LogBossTest, Warning, TEXT("BossTest: %s can't launch %s's delivery (no delivery component or mesh)"), *GetOwner()->GetName(), Def ? *Def->GetName() : TEXT("?"));
 		return;
 	}
 	const FVector From = Def->DeliverySocket.IsNone() ? GetOwner()->GetActorLocation() : Mesh->GetSocketLocation(Def->DeliverySocket);
@@ -867,12 +868,14 @@ void UAttackComponent::Deliver()
 
 void UAttackComponent::Pose(const FAttackSample& Sample)
 {
-	// Crossing into another clip: the chained clips join exactly, so the switch is instant.
+	// Crossing into another clip. Chained clips join exactly, so the switch is instant, except into a tail that doesn't
+	// quite match (its Tail Blend): the recovery has no hit window, so a short blend there costs nothing.
 	if (Sample.Span != CurrentSpan)
 	{
 		if (UAnimSequenceBase* Clip = SpanClip(Sample.Span))
 		{
-			if (UAnimMontage* Next = PlayPaused(Clip, 0.f, false))
+			const float Blend = Sample.Span == EAttackSpan::Tail ? CurrentDefinition->TailBlend : 0.f;
+			if (UAnimMontage* Next = PlayPaused(Clip, Blend, Blend > 0.f))
 			{
 				Montage = Next;
 			}
@@ -1024,8 +1027,8 @@ void UAttackComponent::SweepWeapon()
 	const float Radius = Def->Radius;
 
 	const int32 BladeSamples = BladeSampleCount(FVector::Dist(A, B), Radius);
-	TArray<FVector> Points;
-	Points.SetNum(BladeSamples);
+	TArray<FVector>& Points = SweepPoints;
+	Points.SetNum(BladeSamples, EAllowShrinking::No);
 	for (int32 i = 0; i < BladeSamples; ++i)
 	{
 		Points[i] = FMath::Lerp(A, B, static_cast<float>(i) / (BladeSamples - 1));
@@ -1044,8 +1047,8 @@ void UAttackComponent::SweepWeapon()
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(AttackSweep), false, GetOwner());
 	const FCollisionShape Sphere = FCollisionShape::MakeSphere(Radius);
-	TArray<UCombatantComponent*> Victims;
-	TArray<FVector> Contacts; // where the blade first touched each victim, for the hit effect
+	TArray<UCombatantComponent*, TInlineAllocator<4>> Victims;
+	TArray<FVector, TInlineAllocator<4>> Contacts; // where the blade first touched each victim, for the hit effect
 	for (int32 Step = 1; Step <= Substeps; ++Step)
 	{
 		const float From = static_cast<float>(Step - 1) / Substeps;
@@ -1054,7 +1057,8 @@ void UAttackComponent::SweepWeapon()
 		{
 			const FVector Start = FMath::Lerp(PrevPoints[i], Points[i], From);
 			const FVector End = FMath::Lerp(PrevPoints[i], Points[i], To);
-			TArray<FHitResult> Hits;
+			TArray<FHitResult>& Hits = SweepHits;
+			Hits.Reset();
 			GetWorld()->SweepMultiByObjectType(Hits, Start, End, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn), Sphere, Params);
 			for (const FHitResult& Hit : Hits)
 			{
@@ -1075,7 +1079,7 @@ void UAttackComponent::SweepWeapon()
 			}
 		}
 	}
-	PrevPoints = Points;
+	Swap(PrevPoints, SweepPoints);
 	ResolveVictims(Victims, Contacts);
 }
 
@@ -1105,7 +1109,7 @@ void UAttackComponent::PlaySwing()
 	}
 }
 
-void UAttackComponent::ResolveVictims(const TArray<UCombatantComponent*>& Victims, const TArray<FVector>& Contacts)
+void UAttackComponent::ResolveVictims(TConstArrayView<UCombatantComponent*> Victims, TConstArrayView<FVector> Contacts)
 {
 	USkeletalMeshComponent* Mesh = GetOwnerMesh();
 	const UAttackDefinition* Def = CurrentDefinition;
@@ -1151,7 +1155,7 @@ void UAttackComponent::ResolveVictims(const TArray<UCombatantComponent*>& Victim
 				Delivery->NoteDirectResult(InstanceId, Victim->GetTargetKey());
 			}
 		}
-		UE_LOG(LogTemp, Log, TEXT("BossTest: %s -> %s with %s: %s, %.0f damage%s%s%s"),
+		UE_LOG(LogBossTest, Log, TEXT("BossTest: %s -> %s with %s: %s, %.0f damage%s%s%s"),
 			*GetOwner()->GetName(), *Victim->GetOwner()->GetName(), *Def->GetName(), AttackResultName(Outcome.Result), Outcome.DamageDealt,
 			Outcome.Poise == EPoiseOutcome::Stagger ? TEXT(", STAGGER") : Outcome.Poise == EPoiseOutcome::DeferredStagger ? TEXT(", deferred stagger") : TEXT(""),
 			Outcome.bCastBroken ? TEXT(", cast broken") : TEXT(""), Outcome.bKilled ? TEXT(", KILLED") : TEXT(""));

@@ -9,10 +9,9 @@ FBossPerception FBossDirector::Touching(FBossPerception P)
 	return P;
 }
 
-void FBossDirector::Init(TArray<FBossOption> InOptions, TArray<FBossComboOption> InCombos, const FBossDirectorTuning& InTuning)
+void FBossDirector::Init(TArray<FBossOption> InOptions, const FBossDirectorTuning& InTuning)
 {
 	Options = MoveTemp(InOptions);
-	Combos = MoveTemp(InCombos);
 	Tuning = InTuning;
 	Reset();
 }
@@ -22,7 +21,6 @@ void FBossDirector::Reset()
 	Cooldowns.Reset();
 	Seen.Reset();
 	History.Reset();
-	LastCombo = -1;
 	Majors = 0;
 	NeutralTime = 0.f;
 	FarTime = 0.f;
@@ -187,7 +185,7 @@ bool FBossDirector::SoulsFit(const FBossOption& O, const FBossPerception& P) con
 
 bool FBossDirector::StepFits(const FBossOption& O, const FBossPerception& P) const
 {
-	// A step only ever opens one of its combos, so it needs a combo that can play with its follow-up in reach. Never while
+	// A step only ever opens a string, so it needs a move its string can go on into, in reach. Never while
 	// you're attacking (it would look like he reads your buttons), never right after a hit broke his beat (that gets an
 	// answer), never while you're running from him (what follows couldn't reach you), and only with room to go.
 	if (!O.bIsStep)
@@ -198,18 +196,11 @@ bool FBossDirector::StepFits(const FBossOption& O, const FBossPerception& P) con
 	{
 		return false;
 	}
-	for (const FBossComboOption& C : Combos)
-	{
-		if (C.Opener == O.Id && ComboValid(C) && C.FollowUps.Num() > 0 && IsValidNow(C.FollowUps[0], P, true))
-		{
-			return true;
-		}
-	}
 	for (const FBossChainOption& L : O.Chains)
 	{
 		if (GetCooldownLeft(L.Action) <= 0.f && IsValidNow(L.Action, P, true))
 		{
-			return true; // or a move its string can go on into
+			return true;
 		}
 	}
 	return false;
@@ -320,86 +311,6 @@ float FBossDirector::RepetitionScale(int32 Key) const
 		Uses += H == Key ? 1 : 0;
 	}
 	return FMath::Max(0.4f, 1.f - 0.2f * Uses);
-}
-
-bool FBossDirector::ComboValid(const FBossComboOption& C) const
-{
-	if (C.Id == LastCombo)
-	{
-		return false; // never the same combo twice in a row
-	}
-	if ((C.bNeedsFreshBeat && Majors > 0) || GetCooldownLeft(ComboKey(C.Id)) > 0.f)
-	{
-		return false;
-	}
-	if (C.bNeedsSeen)
-	{
-		// A long combo only uses moves you've already seen, so it tests whether you know him, not surprise.
-		if (!Seen.Contains(C.Opener))
-		{
-			return false;
-		}
-		for (const int32 F : C.FollowUps)
-		{
-			if (!Seen.Contains(F))
-			{
-				return false;
-			}
-		}
-	}
-	for (const int32 F : C.FollowUps)
-	{
-		if (GetCooldownLeft(F) > 0.f || !Find(F))
-		{
-			return false;
-		}
-	}
-	return true;
-}
-
-float FBossDirector::ComboWeight(int32 Combo) const
-{
-	const FBossComboOption* C = Combos.FindByPredicate([Combo](const FBossComboOption& X) { return X.Id == Combo; });
-	return C ? C->Weight * FMath::Min(RepetitionScale(ComboKey(C->Id)), RepetitionScale(ActionKey(C->Opener))) : 0.f;
-}
-
-int32 FBossDirector::RollCombo(int32 Opener, FRandomStream& Rng) const
-{
-	if (Pinned >= 0)
-	{
-		return -1;
-	}
-	TArray<TPair<int32, float>, TInlineAllocator<8>> Choices;
-	Choices.Add({ -1, 0.f });
-	float Base = 0.f;
-	float Total = 0.f;
-	for (const FBossComboOption& C : Combos)
-	{
-		if (C.Opener == Opener && ComboValid(C))
-		{
-			const float W = ComboWeight(C.Id) * HabitScale(C.Habits, Habits, Tuning.HabitCaps);
-			Choices.Add({ C.Id, W });
-			Base += FMath::Max(0.f, C.Weight);
-			Total += W;
-		}
-	}
-	if (Choices.Num() == 1)
-	{
-		return -1; // nothing valid to chain
-	}
-	const FBossOption* First = Find(Opener);
-	Choices[0].Value = First && First->bIsStep ? 0.f : Tuning.StopShare * Base; // a step never stops alone
-	Total += Choices[0].Value;
-	float Roll = Rng.FRand() * Total;
-	for (const TPair<int32, float>& Choice : Choices)
-	{
-		Roll -= Choice.Value;
-		if (Roll <= 0.f)
-		{
-			return Choice.Key;
-		}
-	}
-	return Choices.Last().Key;
 }
 
 FBossDecision FBossDirector::Decide(const FBossPerception& InP, FRandomStream& Rng)
@@ -563,30 +474,15 @@ FBossDecision FBossDirector::Decide(const FBossPerception& InP, FRandomStream& R
 	return D;
 }
 
-void FBossDirector::NoteCommitted(int32 Opener, int32 Combo)
+void FBossDirector::NoteCommitted(int32 Action)
 {
-	auto Push = [this](int32 Key)
+	History.Add(ActionKey(Action));
+	while (History.Num() > Tuning.RepetitionWindow)
 	{
-		History.Add(Key);
-		while (History.Num() > Tuning.RepetitionWindow)
-		{
-			History.RemoveAt(0);
-		}
-	};
-	Push(ActionKey(Opener));
-	if (Combo >= 0)
-	{
-		Push(ComboKey(Combo));
+		History.RemoveAt(0);
 	}
-	LastCombo = Combo >= 0 ? Combo : LastCombo;
-	const FBossComboOption* C = Combo >= 0 ? Combos.FindByPredicate([Combo](const FBossComboOption& X) { return X.Id == Combo; }) : nullptr;
-	const FBossOption* O = Find(Opener);
-	const int32 Own = O ? FMath::Max(1, O->Majors) : 1; // a long action (the Harvest) counts as more than one
-	Majors += C ? FMath::Max(Own, C->Majors) : Own;
-	if (C && C->Cooldown > 0.f)
-	{
-		Cooldowns.Add(ComboKey(Combo), C->Cooldown);
-	}
+	const FBossOption* O = Find(Action);
+	Majors += O ? FMath::Max(1, O->Majors) : 1; // a long action (the Harvest) counts as more than one
 	NeutralTime = 0.f;
 }
 
@@ -639,7 +535,7 @@ bool ShouldPosture(const FPostureInputs& In, const FPostureRules& Rules)
 
 int32 PlanSoulVolley(const FSoulVolleyInputs& In)
 {
-	if (In.Ready <= 0 || In.bPlayerDown || In.CooldownLeft > 0.f || (In.bStringEnd && In.Band == EBossBand::Close))
+	if (In.Ready <= 0 || In.bPlayerDown || (In.bStringEnd && In.Band == EBossBand::Close))
 	{
 		return 0;
 	}

@@ -159,7 +159,7 @@ void ABossTestPlayerController::HandleDebugKeys()
 	APlayerCharacter* Player = Cast<APlayerCharacter>(GetPawn());
 	ABossCharacter* B = Boss();
 
-	if (WasInputKeyJustPressed(EKeys::H)) bShowHelp = !bShowHelp;
+	if (WasInputKeyJustPressed(EKeys::H)) bShowDebug = !bShowDebug;
 	if (WasInputKeyJustPressed(EKeys::Two)) UAttackComponent::SetDrawDebug(!UAttackComponent::ShouldDrawDebug());
 	// R: on a card, its Retry or Fight again; any other time, the debug reset.
 	if (ABossTestGameMode* Mode = GetWorld()->GetAuthGameMode<ABossTestGameMode>())
@@ -199,7 +199,7 @@ void ABossTestPlayerController::HandleDebugKeys()
 
 void ABossTestPlayerController::DrawDebugText() const
 {
-	if (!GEngine)
+	if (!GEngine || !bShowDebug)
 	{
 		return;
 	}
@@ -209,9 +209,8 @@ void ABossTestPlayerController::DrawDebugText() const
 		GEngine->AddOnScreenDebugMessage(Key++, 0.f, Color, Text);
 	};
 
-	if (bShowHelp)
 	{
-		Line(TEXT("H hide help | WASD move, mouse look, Shift sprint (LMB = sprint attack) | LMB light, RMB or F heavy (hold to charge) | Space dodge (LMB / RMB after: dodge attacks) | Q or mouse back button: guard | E heal | Tab lock-on"), FColor::Silver);
+		Line(TEXT("H hide this | WASD move, mouse look, Shift sprint (LMB = sprint attack) | LMB light, RMB or F heavy (hold to charge) | Space dodge (LMB / RMB after: dodge attacks) | Q or mouse back button: guard | E heal | Tab lock-on"), FColor::Silver);
 		Line(TEXT("1 boss AI on/off | 2 hitboxes | 3 force his selected action, 4 select the next (shown in his debug lines) | 8 force his aura circle (stand at mid range) | 9 force a stagger | 7 take a soul fragment | R reset"), FColor::Silver);
 		Line(TEXT("5 transform him now (phase two) | 0 kill him | 6 you're invincible on/off"), FColor::Silver);
 	}

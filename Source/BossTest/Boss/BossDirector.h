@@ -1,4 +1,4 @@
-// Makes the boss's decisions in phase one: what to do next, which combo to play, and every timer behind that.
+// Makes the boss's decisions: what to do next, which move a string goes on into, and every timer behind that.
 // The character tells it what it sees (distance, angle, the player's habits), does what it's told and reports back.
 #pragma once
 
@@ -50,27 +50,13 @@ struct FBossOption
 	float RearWeight = 1.f;             // FrontSidesAndRear: weight multiplier when you're behind him
 	FBossBandWeights Weights;
 	float Cooldown = 0.f;
-	bool bNeedsPunishTrigger = false;   // only when he wants to punish you, and only to start a combo
+	bool bNeedsPunishTrigger = false;   // only when he wants to punish you
 	uint8 Habits = 0;                   // the habits it answers (HabitBit)
-	bool bIsStep = false;               // a quick step (Soul Step): only ever opens one of its combos, needs room, never while you attack
+	bool bIsStep = false;               // a quick step (Soul Step): only ever opens a string, needs room, never while you attack
 	int32 Majors = 1;                   // how many big attacks it counts as, toward his next breather
 	TArray<FBossChainOption> Chains;    // what a string can go on into after it (none: it ends the string)
 	float FirstHit = 0.f;               // seconds from its start to the soonest its first step goes active
 	bool bSummonsSouls = false;         // Harvested Souls: only when he's nearly out of souls
-};
-
-// A combo: the first attack and its follow-ups, by action id.
-struct FBossComboOption
-{
-	int32 Id = 0;
-	int32 Opener = 0;
-	TArray<int32> FollowUps;
-	float Weight = 1.f;
-	float Cooldown = 0.f;               // seconds before it can be picked again
-	bool bNeedsFreshBeat = false;       // only right after a breather, so he never strings too many swings without a break
-	bool bNeedsSeen = false;            // only once its opener and every follow-up have played this attempt
-	int32 Majors = 1;                   // how many big attacks it counts as, toward his next breather
-	uint8 Habits = 0;                   // the habits it answers
 };
 
 struct FBossPerception
@@ -115,7 +101,6 @@ struct FBossDirectorTuning
 	FBossBandWeights CircleWeights = { 0.8f, 1.0f, 0.5f, 0.f };
 	FBossBandWeights RepositionWeights = { 0.25f, 0.f, 0.f, 0.f }; // backing off on purpose, so his mid-range moves get used
 	float MustAttackAfter = 2.5f;       // seconds without attacking after which a movement never beats an attack that fits
-	float StopShare = 0.5f;             // when picking a combo: how much stopping after the first attack weighs against its combos
 	float CommitPause = 0.25f;          // the commitment cooldown after any action
 	float Breather = 1.0f;              // a pause after every second big attack: your window to hit back
 	int32 MajorsBeforeBreather = 2;
@@ -152,10 +137,9 @@ struct FSoulVolleyInputs
 	EBossBand Band = EBossBand::Close;
 	bool bStringEnd = false;            // a string just ended: only if you've backed off to mid range or further
 	bool bPlayerDown = false;
-	float CooldownLeft = 0.f;           // seconds until he may let souls go again
 	float Arrival = 0.f;                // seconds a soul let go now takes to reach you
 	float SinceOwnHit = 1000.f;         // seconds since his last hit window ended
-	float HitGap = 0.7f;
+	float HitGap = 0.7f;                // no hit of his lands this soon after a soul reaches you (the director's SoulHitGap)
 	FBossBandWeights Chances = { 0.1f, 0.4f, 0.75f, 0.75f }; // the chance at each distance
 	float HabitScale = 1.f;             // keeping away and healing far off make it likelier
 	float PairChance = 0.35f;           // two instead of one
@@ -191,21 +175,18 @@ BOSSTEST_API int32 PlanSoulVolley(const FSoulVolleyInputs& In); // how many soul
 class BOSSTEST_API FBossDirector
 {
 public:
-	void Init(TArray<FBossOption> InOptions, TArray<FBossComboOption> InCombos, const FBossDirectorTuning& InTuning);
-	// New pause, breather and stop weight, keeping everything he remembers.
-	void SetPauses(float InCommitPause, float InBreather, float InStopShare)
+	void Init(TArray<FBossOption> InOptions, const FBossDirectorTuning& InTuning);
+	// New pause and breather, keeping everything he remembers.
+	void SetPauses(float InCommitPause, float InBreather)
 	{
 		Tuning.CommitPause = InCommitPause;
 		Tuning.Breather = InBreather;
-		Tuning.StopShare = InStopShare;
 	}
 	void Reset();   // forget everything for a new attempt, but keep the moves
 
 	// Called every frame to update distances, cooldowns and timers. Returns true when the distance band changed.
 	bool Observe(const FBossPerception& P, bool bNeutral, float Dt);
 	FBossDecision Decide(const FBossPerception& P, FRandomStream& Rng);
-	// When an attack starts: pick one of its combos, or -1 to stop after it.
-	int32 RollCombo(int32 Opener, FRandomStream& Rng) const;
 	// At a string's chain point, after From, the Length-th move of the string: what he goes on into, or -1 to stop.
 	// Only moves that fit right now (in reach, roughly in front, off cooldown, not From again), by link weight and
 	// his distance weights. The less likely the longer the string; a step always goes on if anything fits.
@@ -215,7 +196,7 @@ public:
 	// Whether the action fits right now: range, angle, and for a first attack its cooldown.
 	bool IsValidNow(int32 Action, const FBossPerception& P, bool bAsFollowUp) const;
 
-	void NoteCommitted(int32 Opener, int32 Combo);  // remembers what he just committed to, so he doesn't repeat it too much
+	void NoteCommitted(int32 Action);                // remembers what he just committed to, so he doesn't repeat it too much
 	void NoteStepStarted(int32 Action);              // an action starts playing: its cooldown begins
 	float PauseAfterAttack();                        // the pause before he decides again (and the count it resets)
 	void NoteBeatBroken();                           // a hit ended his pause or movement: the next decision won't circle
@@ -223,36 +204,32 @@ public:
 	bool ShouldRedecide(EBossMove Move, float TimeInMove) const; // whether to rethink a movement after the distance band changed
 	void NoteNoProgress(EBossMove Move) { ExcludeOnce = Move; }  // that movement sits out the next roll
 	bool PursuitActive() const;   // whether he should chase you down right now
-	void PinAction(int32 Action) { Pinned = Action; } // tests: that action whenever it fits, no combos or beats (-1 = none)
+	void PinAction(int32 Action) { Pinned = Action; } // tests: that action whenever it fits, no strings or beats (-1 = none)
 	float GetReadingCooldownLeft(int32 Habit) const { return Habit >= 0 && Habit < BossHabitCount ? ReadingLeft[Habit] : 0.f; }
 
 	EBossBand GetBand() const { return Band; }
 	const FBossDirectorTuning& GetTuning() const { return Tuning; }
+	bool WasBeatBroken() const { return bJustHit; } // a hit broke his pause and he hasn't decided since
 	EBossAngleBand GetAngleBand() const { return AngleBand; }
 	float GetCooldownLeft(int32 Action) const;
 	static int32 ActionKey(int32 Action) { return Action; }
-	static int32 ComboKey(int32 Combo) { return 1000 + Combo; }
 	float RepetitionScale(int32 Key) const;           // lowers the weight of moves he used recently
-	float ComboWeight(int32 Combo) const;             // its weight, lowered if it or its first attack was used recently
 
 private:
 	static FBossPerception Touching(FBossPerception P);
 	const FBossOption* Find(int32 Action) const;
 	bool AngleFits(const FBossOption& O) const;
 	float AngleScale(const FBossOption& O) const;
-	bool ComboValid(const FBossComboOption& C) const;
 	bool StepFits(const FBossOption& O, const FBossPerception& P) const; // a step's own rules (always true for other actions)
 	bool SoulsFit(const FBossOption& O, const FBossPerception& P) const; // his souls' rules: the summon, and no hit right on a soul
 	EBossBand RawBand(float Edge) const;
 	EBossAngleBand RawAngleBand(float Angle) const;
 
 	TArray<FBossOption> Options;
-	TArray<FBossComboOption> Combos;
 	FBossDirectorTuning Tuning;
 	TMap<int32, float> Cooldowns;
 	TSet<int32> Seen;                 // actions that have played this attempt
 	TArray<int32> History;            // offensive entries, newest last
-	int32 LastCombo = -1;
 	int32 Majors = 0;
 	float NeutralTime = 0.f;
 	float FarTime = 0.f;
@@ -264,6 +241,6 @@ private:
 	bool bJustHit = false;
 	EBossMove ExcludeOnce = EBossMove::Wait; // Wait = nothing excluded
 	int32 Pinned = -1;
-	FHabitSnapshot Habits;            // from the last Observe: combos and pursuit read it
+	FHabitSnapshot Habits;            // from the last Observe: pursuit reads it
 	float ReadingLeft[BossHabitCount] = {};
 };

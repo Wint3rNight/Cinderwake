@@ -96,4 +96,32 @@ bool FFlinchHoldStrain::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFlinchStruggle, "BossTest.Boss.Flinch.StruggleBuildsThenStops", FlinchTestFlags)
+bool FFlinchStruggle::RunTest(const FString& Parameters)
+{
+	// The struggle shakes more as it goes on, never past its size, and is back to nothing at both ends, so the haul
+	// out of the floor starts from his own pose.
+	const float Length = 0.6f, Shake = 1.2f;
+	TestEqual(TEXT("before it: nothing"), HitFlinch::StruggleShake(0.f, Length, Shake), 0.f);
+	TestEqual(TEXT("after it: nothing"), HitFlinch::StruggleShake(Length, Length, Shake), 0.f);
+	float EarlyMost = 0.f, LateMost = 0.f, Most = 0.f;
+	for (float T = 0.005f; T < Length; T += 0.002f)
+	{
+		const float A = FMath::Abs(HitFlinch::StruggleShake(T, Length, Shake));
+		Most = FMath::Max(Most, A);
+		if (T < Length * 0.3f)
+		{
+			EarlyMost = FMath::Max(EarlyMost, A);
+		}
+		else
+		{
+			LateMost = FMath::Max(LateMost, A);
+		}
+	}
+	TestTrue(FString::Printf(TEXT("never past its size (%.2f)"), Most), Most <= Shake + 0.001f);
+	TestTrue(FString::Printf(TEXT("harder late than early (%.2f vs %.2f)"), LateMost, EarlyMost), LateMost > EarlyMost * 1.3f);
+	TestTrue(TEXT("the last moment fades out"), FMath::Abs(HitFlinch::StruggleShake(Length - 0.001f, Length, Shake)) < 0.05f);
+	return true;
+}
+
 #endif

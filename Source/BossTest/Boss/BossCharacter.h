@@ -82,7 +82,7 @@ struct FBossActionVariant
 	UPROPERTY(EditAnywhere, Category = "Action")
 	float HoldExtraMax = 0.f;
 
-	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "This version ends the action: no combo follows it"))
+	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "This version ends the action: no string goes on after it"))
 	bool bEndsAlone = false;
 
 	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "Habits this version answers: they make it more likely"))
@@ -108,22 +108,6 @@ struct FBossActionWeights
 	float Extreme = 0.f;
 };
 
-// One link of a combo: the next action, and when it starts during the previous one's recovery.
-USTRUCT()
-struct FBossComboLink
-{
-	GENERATED_BODY()
-
-	UPROPERTY(EditAnywhere, Category = "Combo")
-	FName Action;
-
-	UPROPERTY(EditAnywhere, Category = "Combo", meta = (ToolTip = "Seconds into the previous action's recovery that this one starts"))
-	float ChainIntoRecovery = 0.2f;
-
-	UPROPERTY(EditAnywhere, Category = "Combo", meta = (ToolTip = "This combo's own version of the action, used instead of its usual versions. Empty: the usual pick"))
-	TObjectPtr<UAttackDefinition> Attack;
-};
-
 // A move a string can go on into, decided at the chain point.
 USTRUCT()
 struct FBossChainLink
@@ -141,40 +125,6 @@ struct FBossChainLink
 
 	UPROPERTY(EditAnywhere, Category = "Chain", meta = (ToolTip = "This link's own version of the action's first attack, used instead of its usual versions (a sweep that starts at the exact pose the move ends in). Empty: the usual pick"))
 	TObjectPtr<UAttackDefinition> Attack;
-};
-
-// A combo: a first attack and its follow-ups.
-USTRUCT()
-struct FBossCombo
-{
-	GENERATED_BODY()
-
-	UPROPERTY(EditAnywhere, Category = "Combo")
-	FName Name;
-
-	UPROPERTY(EditAnywhere, Category = "Combo")
-	FName Opener;
-
-	UPROPERTY(EditAnywhere, Category = "Combo")
-	TArray<FBossComboLink> FollowUps;
-
-	UPROPERTY(EditAnywhere, Category = "Combo")
-	float Weight = 1.f;
-
-	UPROPERTY(EditAnywhere, Category = "Combo", meta = (ToolTip = "Seconds before it can be picked again"))
-	float Cooldown = 0.f;
-
-	UPROPERTY(EditAnywhere, Category = "Combo", meta = (ToolTip = "Only right after a breather"))
-	bool bNeedsFreshBeat = false;
-
-	UPROPERTY(EditAnywhere, Category = "Combo", meta = (ToolTip = "Only once you've seen every attack in it this attempt"))
-	bool bNeedsSeen = false;
-
-	UPROPERTY(EditAnywhere, Category = "Combo", meta = (ToolTip = "How many big attacks it counts as, toward his next breather"))
-	int32 Majors = 1;
-
-	UPROPERTY(EditAnywhere, Category = "Combo", meta = (ToolTip = "Habits it answers: they make it more likely"))
-	FBossHabitCounters Counters;
 };
 
 // One of his actions: what it plays, where it's allowed, and how much he wants it.
@@ -225,7 +175,7 @@ struct FBossAction
 	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "If your guard breaks on the first hit, he switches to this and stops, so the second hit can't land while you're stunned"))
 	TObjectPtr<UAttackDefinition> GuardBreakRecovery;
 
-	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "A quick step (Soul Step): it only ever opens one of its combos, never while you're attacking, and only with somewhere clear to go. Its versions are left, right and back, in that order"))
+	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "A quick step (Soul Step): it only ever opens a string, never while you're attacking, and only with somewhere clear to go. Its versions are left, right and back, in that order"))
 	bool bIsStep = false;
 
 	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "How many big attacks it counts as, toward his next breather. A long string counts as two", ClampMin = "1"))
@@ -263,6 +213,9 @@ struct FPostureRulesData
 	float Chance = 0.5f;
 };
 
+// Sevarog. His code is split by theme: BossCharacter.cpp (setup, the frame, hits), BossCharacterPlan.cpp (choosing
+// and running actions), BossCharacterMotion.cpp (moving and turning), BossCharacterPosture.cpp (stagger and the
+// finisher), BossCharacterLifecycle.cpp (dormant, reset, the transformation) and BossCharacterDebug.cpp.
 UCLASS()
 class BOSSTEST_API ABossCharacter : public ACharacter
 {
@@ -279,16 +232,9 @@ public:
 #endif
 
 	// ---- Attacks ----
-	UPROPERTY(EditDefaultsOnly, Category = "Boss|Attacks")
-	TObjectPtr<UAttackDefinition> ExecutionersSwing;
-
-	// Everything he can pick. Empty: he only uses Executioner's Swing.
+	// Everything he can pick.
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Attacks")
 	TArray<FBossAction> Actions;
-
-	// His combos.
-	UPROPERTY(EditDefaultsOnly, Category = "Boss|Attacks")
-	TArray<FBossCombo> Combos;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "How far from the arena's centre he's allowed to move (cm). An ArenaBounds in the level replaces it"))
 	float ArenaRadius = 1300.f;
@@ -314,9 +260,6 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "Seconds of breather after every second action. A hit cuts it down to the normal pause"))
 	float Breather = 1.0f;
 
-	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "When picking a combo: how much stopping after the first attack weighs against its combos"))
-	float ComboStopShare = 0.5f;
-
 	UPROPERTY(EditAnywhere, Category = "Boss|Attacks", meta = (ToolTip = "The random seed for his rolls. 0 = a new one every play"))
 	int32 Seed = 0;
 
@@ -332,7 +275,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Attacks", meta = (ToolTip = "Seconds he recoils when a cast is broken"))
 	float CastBrokenTime = 0.8f;
 
-	// ---- Soul Step: a burst to his side that opens a combo (phase two) ----
+	// ---- Soul Step: a burst to his side that opens a string (phase two) ----
 	UPROPERTY(EditAnywhere, Category = "Boss|Soul Step", meta = (ToolTip = "cm he steps"))
 	float StepDistance = 250.f;
 
@@ -530,9 +473,6 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Movement", meta = (ToolTip = "Degrees per second he turns outside attacks; attacks have their own turn rate"))
 	float TurnRate = 150.f;
 
-	UPROPERTY(EditAnywhere, Category = "Boss|Movement", meta = (ToolTip = "Seconds an approach lasts at most"))
-	float ApproachTime = 3.f;
-
 	UPROPERTY(EditAnywhere, Category = "Boss|Movement", meta = (ToolTip = "Seconds he holds still, facing you, after each swing"))
 	float NeutralBeat = 1.f;
 
@@ -540,8 +480,11 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Encounter")
 	FText DisplayName = FText::FromString(TEXT("The Soul Harvester")); // his public name, on his health bar
 
-	UPROPERTY(EditAnywhere, Category = "Boss|Encounter", meta = (ToolTip = "Health where the transformation starts; marked on his health bar"))
-	float PhaseTransitionHealth = 2700.f;
+	UPROPERTY(EditAnywhere, Category = "Boss|Encounter", meta = (ToolTip = "Share of his full health where the transformation starts (0.6 = at 60%); marked on his health bar", ClampMin = "0.05", ClampMax = "0.95"))
+	float PhaseTransitionShare = 0.6f;
+
+	// Health where the transformation starts: his full health times the share above, so changing his health keeps it at 60%.
+	float PhaseTransitionHealth() const;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Encounter")
 	bool bAIEnabled = true;
@@ -623,8 +566,6 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Phase two", meta = (ToolTip = "Everything he can pick in phase two (replaces Actions at the transformation)"))
 	TArray<FBossAction> PhaseTwoActions;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Boss|Phase two", meta = (ToolTip = "Phase two's combos (replace Combos at the transformation)"))
-	TArray<FBossCombo> PhaseTwoCombos;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "While exposed, his poise takes this many times the usual damage"))
 	float ExposurePoiseScale = 1.5f;
@@ -665,6 +606,15 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Seconds without attacking after which an attack that fits always beats moving"))
 	float PhaseTwoMustAttackAfter = 1.2f;
 
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "How much he wants to close in on you, by how far you are"))
+	FBossActionWeights PhaseTwoApproachWeights; // set in the constructor: 0 close, 0.6 mid, 0.8 far, 1.0 extreme
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "How much he wants to circle you, by how far you are. Little: phase two keeps attacking"))
+	FBossActionWeights PhaseTwoCircleWeights; // set in the constructor: 0.2 close, 0.3 mid, 0.2 far, 0 extreme
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "How much he wants to back off on purpose, by how far you are. All zero: phase two never backs off"))
+	FBossActionWeights PhaseTwoRepositionWeights;
+
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "The chance he sidesteps one of your slow attacks he sees starting (Soul Step), then his string follows. Phase two only"))
 	float SidestepChance = 0.3f;
 
@@ -690,7 +640,8 @@ public:
 	bool ForceAction(int32 Index, int32 Variant = -1);
 	int32 ReleaseSoulsNow(int32 Count); // lets that many of his souls go at you right away, whatever the rules (tests)
 	void ForceNextLink(FName Action) { ForcedLink = Action; } // the next chain point goes on into this move if it fits (tests)
-	void PinAction(int32 Index);  // tests: that action whenever it fits, no combos (-1 = none)
+	void PinAction(int32 Index);  // tests: that action whenever it fits, no strings (-1 = none)
+	void UseSeed(int32 NewSeed); // tests: his rolls from this seed from now on, so a run plays the same fight every time
 	const FBossDirector& GetDirector() const { return Director; }
 	const FBehaviourAnalyzer& GetAnalyzer() const { return Analyzer; }
 	float GetFlinchAngle() const { return FlinchAngleNow; }
@@ -698,8 +649,6 @@ public:
 	int32 GetReadingsPlayed() const { return ReadingsPlayed; }
 	// Tests: his decisions use these habits instead of the real ones (the analyzer keeps watching).
 	void OverrideHabitsForTesting(const FHabitSnapshot& Habits) { HabitOverride = Habits; bHabitOverride = true; }
-	bool ForceCombo(int32 ComboIndex);                  // tests and debugging: its opener, then its follow-ups
-	int32 GetCurrentCombo() const { return CurrentCombo; }
 	int32 GetStringLength() const { return StringLength; }   // moves in the string he's in (phase two)
 	float GetPauseLength() const { return PauseLength; }
 	FVector GetArenaCentre() const { return ArenaCentre; } // the ArenaBounds' centre, or his spawn point without one
@@ -742,7 +691,6 @@ public:
 	bool BeginFinisher(const AActor* Who);
 	// Where the player stands for the finisher: in front of him, facing him.
 	FTransform FinisherSpot(const AActor* Who) const;
-	bool IsFinisherTaken() const { return bFinisherTaken; }
 	float GetFinisherGlow() const;
 
 protected:
@@ -758,7 +706,6 @@ protected:
 private:
 	void ApplyScale();
 	void IgnoreCamera();
-	float SwingRange() const;
 	void StartIntro();
 	void EnterDormant();
 	void ShowForFight();
@@ -773,9 +720,7 @@ private:
 	class UParticleSystemComponent* SpawnAttached(class UParticleSystem* Effect, FName Socket);
 	bool PlayerIsDead() const;
 	void Evaluate();
-	void StartSwing(const FString& Reason);
-	// With bRollCombo, the combo is picked after the action's version, so a version that ends alone gets no combo.
-	bool StartAction(int32 Index, const FString& Reason, EBossPriority Priority = EBossPriority::CommittedAttack, int32 Combo = -1, int32 ForcedVariant = -1, bool bRollCombo = false);
+	bool StartAction(int32 Index, const FString& Reason, EBossPriority Priority = EBossPriority::CommittedAttack, int32 ForcedVariant = -1);
 	void OnOwnSweep(const FHitOutcome& Outcome, AActor* Victim, uint32 InstanceId);
 	void TickStagger(float DeltaSeconds);
 	void TickPosture(float DeltaSeconds);
@@ -856,10 +801,8 @@ private:
 	int32 StringLength = 0;            // moves in the string he's in (phase two)
 	double LastSidestepTime = -1000.0;
 	uint32 SidestepSeenAttack = 0;     // your attack he last considered sidestepping
-	int32 CurrentCombo = -1;
 	FBossDirector Director;
 	FBehaviourAnalyzer Analyzer;
-	TArray<FName> ComboNames;
 	float PauseLength = 0.25f;
 	EBossMove CurrentMove = EBossMove::Wait;
 	float MoveLength = 0.f;
@@ -869,17 +812,17 @@ private:
 	float ProgressTime = 0.f;
 	double LastStaggerTime = -1.0;
 	FString LastWhy;
-	bool bTickOrdered = false;
+	TWeakObjectPtr<ACharacter> TickOrderedAfter; // the player his attacks and deliveries tick after
 	bool bKeepCircle = false;
 	float CircleLeft = 0.f;
 	double FightStartTime = 0.0;
 	int32 CurrentAction = -1;
-	int32 LastAction = -1;
 	int32 SelectedAction = 0;
 	bool bCastOpen = false;
 	TArray<double> PlayerHitTimes;
 	double LastPlayerAttackTime = -100.0; // world seconds the player was last seen attacking
 	FRandomStream Rng;
+	void SeedRolls();                    // starts both streams from Seed, or a fresh seed when it's 0
 	FRandomStream VolleyRng;             // his souls' rolls, kept apart so they never shift his move picks
 	double NextVolleyTime = 0.0;         // world seconds he may let souls go again
 	double LastOwnHitTime = -100.0;      // world seconds his last hit window was open
@@ -917,8 +860,6 @@ private:
 	UPROPERTY()
 	TArray<FBossAction> PhaseOneActions;  // Actions as set on him, kept for a reset after phase two swapped its own in
 
-	UPROPERTY()
-	TArray<FBossCombo> PhaseOneCombos;
 
 	UPROPERTY()
 	TObjectPtr<class UParticleSystemComponent> ExposureFX;
@@ -976,6 +917,7 @@ private:
 	int32 ReadingsPlayed = 0;
 	FHabitSnapshot HabitOverride;
 	bool bHabitOverride = false;
+	FHabitSnapshot CurrentHabits() const; // the analyzer's read of you, or the test's override; every rule reads this
 	// The flinch: starts on your hit and runs on world time, so it keeps moving during his hit-stop.
 	double FlinchStart = -100.0;
 	float FlinchAmplitude = 0.f;

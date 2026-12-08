@@ -19,7 +19,7 @@ public class BossTest : ModuleRules
 		// The menus: CommonUI widgets built in C++ (UI/), on UMG and Slate.
 		PublicDependencyModuleNames.AddRange(new string[] { "UMG", "Slate", "SlateCore", "CommonUI", "CommonInput" });
 
-		// The PIE smoke test (Tests/SmokeTests.cpp) uses the editor's automation helpers.
+		// The PIE smoke tests (Tests/Smoke*.cpp) use the editor's automation helpers.
 		if (Target.bBuildEditor)
 		{
 			PrivateDependencyModuleNames.Add("UnrealEd");

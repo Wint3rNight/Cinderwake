@@ -1,4 +1,5 @@
 #include "Tools/BossTestEditorTools.h"
+#include "BossTestLog.h"
 
 #if WITH_EDITOR
 #include "AnimationModifier.h"
@@ -25,7 +26,7 @@ UPhysicsAsset* UBossTestEditorTools::CreateRagdollPhysicsAsset(USkeletalMesh* Me
 	FText Error;
 	if (!FPhysicsAssetUtils::CreateFromSkeletalMesh(Asset, Mesh, Params, Error, /*bSetToMesh*/ false, /*bShowProgress*/ false))
 	{
-		UE_LOG(LogTemp, Error, TEXT("BossTest: couldn't build a physics asset from %s: %s"), *Mesh->GetName(), *Error.ToString());
+		UE_LOG(LogBossTest, Error, TEXT("BossTest: couldn't build a physics asset from %s: %s"), *Mesh->GetName(), *Error.ToString());
 		return nullptr;
 	}
 	FAssetRegistryModule::AssetCreated(Asset);
@@ -62,7 +63,7 @@ bool UBossTestEditorTools::MirrorAnimation(UAnimSequence* Sequence, UMirrorDataT
 	FObjectProperty* TableProperty = ModifierClass ? FindFProperty<FObjectProperty>(ModifierClass, TEXT("MirrorDataTable")) : nullptr;
 	if (!TableProperty)
 	{
-		UE_LOG(LogTemp, Error, TEXT("BossTest: the AnimationModifierLibrary plugin's MirrorModifier isn't available"));
+		UE_LOG(LogBossTest, Error, TEXT("BossTest: the AnimationModifierLibrary plugin's MirrorModifier isn't available"));
 		return false;
 	}
 	UAnimationModifier* Modifier = NewObject<UAnimationModifier>(GetTransientPackage(), ModifierClass);
@@ -82,7 +83,7 @@ UFontFace* UBossTestEditorTools::CreateFontFace(const FString& FontFile, const F
 	TArray<uint8> Bytes;
 	if (!FFileHelper::LoadFileToArray(Bytes, *FontFile) || Bytes.Num() == 0)
 	{
-		UE_LOG(LogTemp, Error, TEXT("BossTest: couldn't read the font %s"), *FontFile);
+		UE_LOG(LogBossTest, Error, TEXT("BossTest: couldn't read the font %s"), *FontFile);
 		return nullptr;
 	}
 	UPackage* Package = CreatePackage(*(PackagePath / AssetName));

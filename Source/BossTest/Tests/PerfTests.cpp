@@ -3,6 +3,7 @@
 //   UnrealEditor-Cmd BossTest.uproject -ExecCmds="Automation RunTests BossTestPerf;Quit" -RenderOffscreen -unattended
 // Each map plays in the editor; after a warm-up, every quality preset is measured for a few seconds.
 #include "Misc/AutomationTest.h"
+#include "BossTestLog.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 
@@ -71,7 +72,7 @@ bool FMeasurePreset::Update()
 	}
 	const double N = FMath::Max(1.0, A[2]);
 	static const TCHAR* Names[] = { TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic"), TEXT("Cinematic") };
-	UE_LOG(LogTemp, Display, TEXT("PERF %s %s%s: frame %.1f ms (%.0f fps), game %.1f, render %.1f, GPU %.1f ms, %dx%d, %d frames"),
+	UE_LOG(LogBossTest, Display, TEXT("PERF %s %s%s: frame %.1f ms (%.0f fps), game %.1f, render %.1f, GPU %.1f ms, %dx%d, %d frames"),
 		*Map, Names[FMath::Clamp(Level, 0, 4)], bVirtualShadows ? TEXT("") : TEXT(" (no virtual shadow maps)"),
 		A[3] / N, 1000.0 / FMath::Max(0.01, A[3] / N), A[4] / N, A[5] / N, A[6] / N, Size.X, Size.Y, static_cast<int32>(N));
 	return true;

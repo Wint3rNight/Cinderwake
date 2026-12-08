@@ -163,6 +163,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Animation|Spans")
 	float TailTo = 0.f;
 
+	UPROPERTY(EditAnywhere, Category = "Animation|Spans", meta = (ToolTip = "Seconds to blend from the main clip into the tail. 0: an instant switch, for a tail that starts exactly where the main clip ends (feet included)"))
+	float TailBlend = 0.f;
+
 
 	UPROPERTY(EditAnywhere, Category = "Timing")
 	float Active = 0.f;
@@ -398,6 +401,16 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Rise", meta = (ToolTip = "Real seconds he takes to drop back down, ending as the hit window opens"))
 	float DropTime = 0.2f;
+
+	// ---- Struggle: he shakes while he works a stuck weapon free (Crushing Overhead's hammer in the floor) ----
+	UPROPERTY(EditAnywhere, Category = "Struggle", meta = (ToolTip = "Clip second the weapon gets stuck (the main clip's own time). Below 0: no struggle"))
+	float StruggleFrom = -1.f;
+
+	UPROPERTY(EditAnywhere, Category = "Struggle", meta = (ToolTip = "Clip second it comes free"))
+	float StruggleTo = -1.f;
+
+	UPROPERTY(EditAnywhere, Category = "Struggle", meta = (ToolTip = "Degrees his upper body shakes at the hardest moment, just before it comes free"))
+	float StruggleShake = 1.2f;
 
 	// ---- Soul Exposure: part of the recovery where his poise takes extra damage ----
 	UPROPERTY(EditAnywhere, Category = "Exposure", meta = (ToolTip = "Real seconds into the recovery the exposure starts"))

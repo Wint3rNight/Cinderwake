@@ -508,7 +508,6 @@ bool FAttackDataPhaseTwoChains::RunTest(const FString& Parameters)
 		{ TEXT("TheHarvest"), 0.6f, 0.3f, 0.f, 0.f }, { TEXT("SoulStep"), 0.5f, 0.5f, 0.f, 0.f },
 	};
 	TestEqual(TEXT("eleven phase-two moves"), Boss->PhaseTwoActions.Num(), 11);
-	TestEqual(TEXT("no fixed combos in phase two: strings are decided as they go"), Boss->PhaseTwoCombos.Num(), 0);
 	for (const FWeights& W : Table)
 	{
 		const FBossAction* A = Find(W.Name);
@@ -609,7 +608,7 @@ bool FAttackDataPhaseTwoChains::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataPhaseOneChains, "BossTest.Data.PhaseOneChains", AttackDataTestFlags)
 bool FAttackDataPhaseOneChains::RunTest(const FString& Parameters)
 {
-	// Phase one's strings as built: no fixed combos, at most three moves, and every link is as fair as the old combos
+	// Phase one's strings as built: at most three moves, and every link is as fair as the old combos
 	// were (DECISIONS.md): its follow-up goes active at least 1.40 s after the move's hit, so one dodge light is always
 	// safe; its start sits inside the move's recovery, never before the move's decision; it turns 90 degrees or more
 	// before it commits. The old combos' tuned links are kept: E's own sweep at the exact clip join, F's swing long enough
@@ -619,7 +618,6 @@ bool FAttackDataPhaseOneChains::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	TestEqual(TEXT("no fixed combos in phase one: strings are decided as they go"), Boss->Combos.Num(), 0);
 	TestTrue(TEXT("half the time after the first move, 30% after the second, never a fourth"), Boss->PhaseOneChainChances.Num() == 2
 		&& FMath::IsNearlyEqual(Boss->PhaseOneChainChances[0], 0.5f) && FMath::IsNearlyEqual(Boss->PhaseOneChainChances[1], 0.3f));
 	for (const TCHAR* Name : { TEXT("JudgmentSlam"), TEXT("PunishmentSweep") })

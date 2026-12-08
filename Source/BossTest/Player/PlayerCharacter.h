@@ -5,6 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "Player/CameraProfiles.h"
 #include "Player/DodgeProfile.h"
 #include "Player/LegsRate.h"
 #include "Player/PlayerActions.h"
@@ -167,6 +168,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Player|Evade", meta = (ToolTip = "... crept to by Re Dodge At (the clip's deepest lean)"))
 	float DodgeLeanTo = 0.43f;
 
+	UPROPERTY(EditDefaultsOnly, Category = "Player|Evade", meta = (ToolTip = "Seconds to blend into the dodge's lean. 0.02: he's leaning on the first frame, a snap that reads as a burst; 0.05-0.08 softens it into a few frames"))
+	float DodgeBlendIn = 0.02f;
+
 	UPROPERTY(EditDefaultsOnly, Category = "Player|Evade", meta = (ToolTip = "Clip seconds: the push-off played on at normal speed when the stick takes over, then blended out"))
 	float DodgePushOffTo = 0.63f;
 
@@ -190,15 +194,6 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Player|Evade")
 	float BackstepClipEnd = 0.f;
-
-	UPROPERTY(EditDefaultsOnly, Category = "Player|Evade", meta = (ToolTip = "Spawned at his feet where the evade starts"))
-	TObjectPtr<UParticleSystem> EvadeStartEffect;
-
-	UPROPERTY(EditDefaultsOnly, Category = "Player|Evade", meta = (ToolTip = "Attached to him while he evades, then left to fade"))
-	TArray<TObjectPtr<UParticleSystem>> EvadeTrailEffects;
-
-	UPROPERTY(EditDefaultsOnly, Category = "Player|Evade", meta = (ToolTip = "Where the trails sit, relative to his feet"))
-	FVector EvadeTrailOffset = FVector(0.f, 0.f, 100.f);
 
 	// Afterimages: fading copies of his pose left where he was. A fixed pool made once, so a dodge allocates nothing.
 	UPROPERTY(EditDefaultsOnly, Category = "Player|Evade", meta = (ToolTip = "Translucent, works on skeletal meshes, with Opacity and Color parameters. None: no afterimages"))
@@ -337,8 +332,12 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Player|Camera", meta = (ToolTip = "Degrees per second up and down with the right stick all the way over"))
 	float StickPitchRate = 110.f;
 
+	UPROPERTY(EditAnywhere, Category = "Player|Camera", meta = (ToolTip = "How far back the camera sits and how far it tilts: normal, close to him, him in the air, his wide attacks"))
+	FCameraProfiles CameraProfiles;
+
 	// ---- Read by the HUD and the debug controller ----
 	const FPlayerActions& GetActions() const { return Actions; }
+	const FCameraProfile& GetCameraNow() const { return CameraNow; } // the camera profile it's easing through now
 	const UCombatantComponent* GetCombatant() const { return Combatant; }
 	bool IsStaminaFlashing() const;   // a press was just refused (the HUD flashes the stamina bar)
 	UAttackComponent* GetAttacks() const { return Attacks; }
@@ -346,7 +345,6 @@ public:
 	const UAnimSequenceBase* GetStrafeClip() const { return StrafeClipShown; }
 	const UAnimSequenceBase* GetGuardClip() const { return GuardClipShown; }
 	float GetWarpAngle() const { return WarpAngle; } // degrees the skeleton is turned now (+ right)
-	float GetWarpTarget() const { return WarpTarget; }
 	bool IsLockedOn() const;
 	FString DebugLine() const;
 	FString LastEventText() const { return LastEventTime > 0.f ? LastEvent : FString(); }
@@ -432,6 +430,7 @@ private:
 	void ApplyGuardTuning();
 	void BuildDodgeProfile();
 	void TickCamera();
+	FCameraSituation CameraSituation() const; // what the camera's profile depends on this frame
 	void PlayReaction(bool bKnockdown);
 	float KnockdownGetUpIn = -1.f; // gameplay seconds until the knockdown's get-up clip starts; below 0 when none waits
 	float KnockdownRate = 1.f;
@@ -476,9 +475,6 @@ private:
 	TObjectPtr<UAnimMontage> HealMontage; // the heal clip on the slot, posed every tick while healing
 
 	UPROPERTY()
-	TArray<TObjectPtr<UParticleSystemComponent>> EvadeTrails;
-
-	UPROPERTY()
 	FAfterimagePool Afterimages;    // copies follow the dodge's clock
 	int32 EvadePhase = 0;           // 0 the creeping lean, 1 the push-off, 2 the plant
 	bool bEvadeBackstep = false;
@@ -506,7 +502,8 @@ private:
 	FVector StartLocation = FVector::ZeroVector;
 	FRotator StartRotation = FRotator::ZeroRotator;
 	FVector BaseSocketOffset = FVector::ZeroVector;
-	float BaseArmLength = 0.f;
+	FCameraProfile CameraNow;          // the profile the camera is easing through right now
+	FVector4f KickPhase = FVector4f::Zero(); // the shake's wave offsets, picked once per kick
 	bool bInvincible = false;
 	float FrameArmLength = 0.f;
 	TWeakObjectPtr<const AActor> FrameTarget;

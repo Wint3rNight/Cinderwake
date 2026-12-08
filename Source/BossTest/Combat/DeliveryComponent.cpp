@@ -1,4 +1,5 @@
 #include "Combat/DeliveryComponent.h"
+#include "BossTestLog.h"
 
 #include "Audio/CinderAudio.h"
 #include "Combat/AttackComponent.h"
@@ -150,7 +151,7 @@ void UDeliveryComponent::LaunchRing(const UAttackDefinition& Definition, uint32 
 		R.EdgeScale = Definition.DeliveryRingMeshScale;
 	}
 	PlayDeliverySound(&Definition, false, Floor);
-	UE_LOG(LogTemp, Log, TEXT("BossTest: %s's %s ring from (%.0f, %.0f), skipping %d"), *GetOwner()->GetName(), *Definition.GetName(), Floor.X, Floor.Y, R.Ring.Skip.Num());
+	UE_LOG(LogBossTest, Log, TEXT("BossTest: %s's %s ring from (%.0f, %.0f), skipping %d"), *GetOwner()->GetName(), *Definition.GetName(), Floor.X, Floor.Y, R.Ring.Skip.Num());
 }
 
 void UDeliveryComponent::LaunchProjectile(const UAttackDefinition& Definition, const FVector& Start, const FVector& Direction)
@@ -182,12 +183,12 @@ void UDeliveryComponent::LaunchProjectile(const UAttackDefinition& Definition, c
 		P.Ball = SpawnBody(Definition.DeliveryBodyMesh, Definition.DeliveryBodyMaterial, Definition.DeliveryBodySize, Scale);
 		P.Ball->SetWorldLocation(Start);
 	}
-	UE_LOG(LogTemp, Log, TEXT("BossTest: %s's %s projectile launched"), *GetOwner()->GetName(), *Definition.GetName());
+	UE_LOG(LogBossTest, Log, TEXT("BossTest: %s's %s projectile launched"), *GetOwner()->GetName(), *Definition.GetName());
 }
 
-TArray<UCombatantComponent*> UDeliveryComponent::Targets() const
+TArray<UCombatantComponent*, TInlineAllocator<4>> UDeliveryComponent::Targets() const
 {
-	TArray<UCombatantComponent*> Out;
+	TArray<UCombatantComponent*, TInlineAllocator<4>> Out;
 	for (TActorIterator<ACharacter> It(GetWorld()); It; ++It)
 	{
 		if (*It == GetOwner())
@@ -218,7 +219,7 @@ FHitOutcome UDeliveryComponent::Resolve(UCombatantComponent* Victim, uint32 Id, 
 	if (Outcome.Result == EHitResult::Hit)
 	{
 		Victim->StartHitStop(HitStop); // the victim only: he's metres away
-		UE_LOG(LogTemp, Log, TEXT("BossTest: %s's delivery hits %s for %.0f%s"), *GetOwner()->GetName(), *Victim->GetOwner()->GetName(),
+		UE_LOG(LogBossTest, Log, TEXT("BossTest: %s's delivery hits %s for %.0f%s"), *GetOwner()->GetName(), *Victim->GetOwner()->GetName(),
 			Outcome.DamageDealt, Outcome.bFragmentTaken ? TEXT(", a soul fragment") : TEXT(""));
 	}
 	return Outcome;
@@ -233,7 +234,7 @@ void UDeliveryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 	{
 		return;
 	}
-	const TArray<UCombatantComponent*> Victims = Targets();
+	const TArray<UCombatantComponent*, TInlineAllocator<4>> Victims = Targets();
 	const bool bDraw = UAttackComponent::ShouldDrawDebug();
 
 	for (int32 i = Rings.Num() - 1; i >= 0; --i)
@@ -316,7 +317,7 @@ void UDeliveryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 }
 
 bool UDeliveryComponent::StepShot(const FVector& From, FVector& To, float Radius, uint32 Id, float Damage, bool bSoulFragment, float Age,
-	FHitRegistry& Registry, float HitStop, const TArray<UCombatantComponent*>& Victims)
+	FHitRegistry& Registry, float HitStop, TConstArrayView<UCombatantComponent*> Victims)
 {
 	bool bEnded = false;
 	// Walls stop it. Static geometry only: a channel trace would also stop at the player's capsule, and a dodged shot must
@@ -406,7 +407,7 @@ void UDeliveryComponent::SummonSouls(const UAttackDefinition& Definition, uint32
 		}
 		PlaceSoulLook(S, SoulPosition(S), 0.f);
 	}
-	UE_LOG(LogTemp, Log, TEXT("BossTest: %s summons %d souls (%d circling him, his in %.2f s)"), *GetOwner()->GetName(), Count, GetCirclingSouls(), BindIn);
+	UE_LOG(LogBossTest, Log, TEXT("BossTest: %s summons %d souls (%d circling him, his in %.2f s)"), *GetOwner()->GetName(), Count, GetCirclingSouls(), BindIn);
 }
 
 void UDeliveryComponent::DismissSouls(uint32 AttackInstance)
@@ -608,7 +609,7 @@ int32 UDeliveryComponent::ReleaseSouls(int32 Count, AActor* Target, float GapRol
 	}
 	if (Going > 0)
 	{
-		UE_LOG(LogTemp, Log, TEXT("BossTest: %s lets %d soul%s go (%d left circling)"), *GetOwner()->GetName(), Going, Going == 1 ? TEXT("") : TEXT("s"),
+		UE_LOG(LogBossTest, Log, TEXT("BossTest: %s lets %d soul%s go (%d left circling)"), *GetOwner()->GetName(), Going, Going == 1 ? TEXT("") : TEXT("s"),
 			GetCirclingSouls() - Going);
 	}
 	return Going;
@@ -686,10 +687,10 @@ void UDeliveryComponent::ReleaseSoul(FLiveSoul& Soul)
 	Soul.bFlying = true;
 	++SoulsReleased;
 	PlaceSoulLook(Soul, Here, 0.f); // back to its own size as it flies
-	UE_LOG(LogTemp, Log, TEXT("BossTest: %s's soul flies (arc %.0f deg, there in %.2f s)"), *GetOwner()->GetName(), Arc, Soul.Flight.ArriveAfter);
+	UE_LOG(LogBossTest, Log, TEXT("BossTest: %s's soul flies (arc %.0f deg, there in %.2f s)"), *GetOwner()->GetName(), Arc, Soul.Flight.ArriveAfter);
 }
 
-void UDeliveryComponent::TickSouls(float DeltaTime, const TArray<UCombatantComponent*>& Victims, bool bDraw)
+void UDeliveryComponent::TickSouls(float DeltaTime, TConstArrayView<UCombatantComponent*> Victims, bool bDraw)
 {
 	SpaceSouls(DeltaTime);
 	for (int32 i = Souls.Num() - 1; i >= 0; --i)
@@ -841,7 +842,7 @@ void UDeliveryComponent::TickTether()
 	UParticleSystemComponent* FX = Tether.Effect.Get();
 	if (Tether.Rule.bBroken)
 	{
-		UE_LOG(LogTemp, Log, TEXT("BossTest: %s's tether snapped: %s got too far"), *GetOwner()->GetName(), *Target->GetName());
+		UE_LOG(LogBossTest, Log, TEXT("BossTest: %s's tether snapped: %s got too far"), *GetOwner()->GetName(), *Target->GetName());
 		if (FX)
 		{
 			FX->DeactivateSystem();

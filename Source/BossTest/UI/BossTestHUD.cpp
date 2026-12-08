@@ -163,7 +163,7 @@ void ABossTestHUD::DrawBossBar()
 	const float Height = 12.f;
 	const float X = (Canvas->ClipX - Width) * 0.5f;
 	const float Y = Canvas->ClipY - 70.f;
-	const FBossBarLayout Bar = LayoutBossBar(Health.Current, Health.Max(), BossTrail.Value(), Boss->PhaseTransitionHealth, Width);
+	const FBossBarLayout Bar = LayoutBossBar(Health.Current, Health.Max(), BossTrail.Value(), Boss->PhaseTransitionHealth(), Width);
 
 	if (GEngine && GEngine->GetMediumFont())
 	{

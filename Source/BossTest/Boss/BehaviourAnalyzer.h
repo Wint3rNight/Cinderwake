@@ -66,6 +66,7 @@ class BOSSTEST_API FBehaviourAnalyzer
 {
 public:
 	void Init(const FAnalyzerTuning& InTuning) { Tuning = InTuning; Reset(); }
+	float GetPerceptionDelay() const { return Tuning.PerceptionDelay; } // how late he sees anything you do
 	void Reset();   // forget everything, for a new attempt
 
 	// Takes one frame of what he sees. It only counts once it's PerceptionDelay old.

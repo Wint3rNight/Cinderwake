@@ -1,4 +1,4 @@
-// The boss's phase-one director: distance bands, scoring, combos, the rhythm and fallbacks.
+// The boss's director: distance bands, scoring, strings, the rhythm and fallbacks.
 #include "Misc/AutomationTest.h"
 #include "Boss/BossDirector.h"
 #include "Boss/BossMovement.h"
@@ -42,26 +42,10 @@ namespace
 		return O;
 	}
 
-	FBossComboOption Combo(int32 Id, int32 Opener, TArray<int32> FollowUps)
-	{
-		FBossComboOption C;
-		C.Id = Id;
-		C.Opener = Opener;
-		C.FollowUps = MoveTemp(FollowUps);
-		return C;
-	}
-
-	// His combos.
-	TArray<FBossComboOption> CombosAF()
-	{
-		return { Combo(0, Swing, { Punish }), Combo(1, Swing, { Delayed }), Combo(2, Reverse, { Crushing }),
-			Combo(3, Crushing, { Delayed }), Combo(4, Swing, { Reverse, Judgment }), Combo(5, SoulMark, { Advance }) };
-	}
-
-	FBossDirector Make(TArray<FBossComboOption> Combos = TArray<FBossComboOption>())
+	FBossDirector Make()
 	{
 		FBossDirector D;
-		D.Init(PhaseOne(), MoveTemp(Combos), FBossDirectorTuning());
+		D.Init(PhaseOne(), FBossDirectorTuning());
 		return D;
 	}
 
@@ -188,59 +172,17 @@ bool FDirectorRepetition::RunTest(const FString& Parameters)
 	// Repetition: each recent use lowers a move's weight, down to a floor.
 	FBossDirector D = Make();
 	TestEqual(TEXT("unused: 1"), D.RepetitionScale(FBossDirector::ActionKey(Swing)), 1.f);
-	D.NoteCommitted(Swing, -1);
-	D.NoteCommitted(Swing, -1);
+	D.NoteCommitted(Swing);
+	D.NoteCommitted(Swing);
 	TestEqual(TEXT("twice: 0.6"), D.RepetitionScale(FBossDirector::ActionKey(Swing)), 0.6f, 0.001f);
-	D.NoteCommitted(Swing, -1);
-	D.NoteCommitted(Swing, -1);
+	D.NoteCommitted(Swing);
+	D.NoteCommitted(Swing);
 	TestEqual(TEXT("four times: floored at 0.4"), D.RepetitionScale(FBossDirector::ActionKey(Swing)), 0.4f, 0.001f);
 	for (int32 i = 0; i < 5; ++i)
 	{
-		D.NoteCommitted(Reverse, -1);
+		D.NoteCommitted(Reverse);
 	}
 	TestEqual(TEXT("pushed out of the last five: 1 again"), D.RepetitionScale(FBossDirector::ActionKey(Swing)), 1.f);
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorComboStop, "BossTest.Boss.Director.ComboStopWeight", DirectorTestFlags)
-bool FDirectorComboStop::RunTest(const FString& Parameters)
-{
-	// At commit: stopping weighs half the opener's valid combos' weights, so it stops alone about a third of the time
-	// whether it opens three combos or one.
-	FBossDirector D = Make(CombosAF());
-	FRandomStream Rng(5);
-	TMap<int32, int32> R;
-	int32 ReverseStops = 0;
-	for (int32 i = 0; i < 6000; ++i)
-	{
-		R.FindOrAdd(D.RollCombo(Swing, Rng))++;
-		ReverseStops += D.RollCombo(Reverse, Rng) == -1 ? 1 : 0;
-	}
-	const float Stop = R.FindRef(-1) / 6000.f;
-	TestTrue(FString::Printf(TEXT("the swing stops about a third of the time (%.3f)"), Stop), FMath::Abs(Stop - 1.f / 3.f) < 0.02f);
-	TestTrue(FString::Printf(TEXT("Reverse Sweep too (%.3f)"), ReverseStops / 6000.f), FMath::Abs(ReverseStops / 6000.f - 1.f / 3.f) < 0.02f);
-	TestTrue(TEXT("A, B and E all come out, never C, D or F"), R.Contains(0) && R.Contains(1) && R.Contains(4) && !R.Contains(2) && !R.Contains(3) && !R.Contains(5));
-	TestEqual(TEXT("an opener with no combo always stops"), D.RollCombo(Punish, Rng), -1);
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorComboStopBase, "BossTest.Boss.Director.ComboStopUsesBaseWeights", DirectorTestFlags)
-bool FDirectorComboStopBase::RunTest(const FString& Parameters)
-{
-	// The stop weighs the combos' base weights, not their repetition-lowered ones: after several swings every swing
-	// combo is lowered, so stopping wins more often. Lowering the stop with them would cancel that (and the habit boosts).
-	FBossDirector D = Make(CombosAF());
-	D.NoteCommitted(Swing, -1);
-	D.NoteCommitted(Swing, -1);
-	D.NoteCommitted(Swing, -1);
-	FRandomStream Rng(17);
-	int32 Stops = 0;
-	for (int32 i = 0; i < 6000; ++i)
-	{
-		Stops += D.RollCombo(Swing, Rng) == -1 ? 1 : 0;
-	}
-	const float Stop = Stops / 6000.f;
-	TestTrue(FString::Printf(TEXT("stops about 1.5/2.7 of the time (%.3f)"), Stop), FMath::Abs(Stop - 1.5f / 2.7f) < 0.02f);
 	return true;
 }
 
@@ -265,100 +207,16 @@ bool FDirectorMustAttack::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorComboGGates, "BossTest.Boss.Director.ComboGGates", DirectorTestFlags)
-bool FDirectorComboGGates::RunTest(const FString& Parameters)
-{
-	// Combo G: Double Execution, Crushing Overhead, Delayed Execution. Only once all three have played this attempt,
-	// only right after a breather, not too often, and it counts as two big attacks.
-	TArray<FBossComboOption> Combos = CombosAF();
-	FBossComboOption G = Combo(6, Double, { Crushing, Delayed });
-	G.Cooldown = 25.f;
-	G.bNeedsFreshBeat = true;
-	G.bNeedsSeen = true;
-	G.Majors = 2;
-	Combos.Add(G);
-	FBossDirector D = Make(Combos);
-	FRandomStream Rng(21);
-	auto Rolls = [&D, &Rng]() { bool bG = false; for (int32 i = 0; i < 400; ++i) { bG |= D.RollCombo(Double, Rng) == 6; } return bG; };
-	TestFalse(TEXT("not before its moves have played"), Rolls());
-	D.NoteStepStarted(Double);
-	D.NoteStepStarted(Crushing);
-	TestFalse(TEXT("not with one still unseen"), Rolls());
-	D.NoteStepStarted(Delayed);
-	TestTrue(TEXT("once all three have played"), Rolls());
-	D.NoteCommitted(Swing, -1);
-	TestFalse(TEXT("not right after another major"), Rolls());
-	TestEqual(TEXT("one major: a pause, not a breather"), D.PauseAfterAttack(), 0.25f, 0.001f);
-	D.NoteCommitted(Swing, -1);
-	TestEqual(TEXT("two majors: the breather resets the count"), D.PauseAfterAttack(), 1.f, 0.001f);
-	TestTrue(TEXT("after a breather it can come"), Rolls());
-	D.NoteCommitted(Double, 6);
-	TestEqual(TEXT("it counts as two majors: a breather follows at once"), D.PauseAfterAttack(), 1.f, 0.001f);
-	D.Observe(See(200.f), true, 24.f);
-	TestFalse(TEXT("24 s later, still cooling down"), Rolls());
-	D.Observe(See(200.f), true, 1.1f);
-	D.NoteCommitted(Reverse, 2); // another combo in between, so G isn't "the same combo twice"
-	D.PauseAfterAttack();
-	D.Observe(See(200.f), true, 1.1f); // a long enough pause counts as a breather
-	TestTrue(TEXT("after 25 s it can come again"), Rolls());
-	D.Reset();
-	TestFalse(TEXT("a retry forgets what he has shown"), Rolls());
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorComboNoRepeat, "BossTest.Boss.Director.ComboNoRepeat", DirectorTestFlags)
-bool FDirectorComboNoRepeat::RunTest(const FString& Parameters)
-{
-	FBossDirector D = Make(CombosAF());
-	D.NoteCommitted(Reverse, 2); // Combo C
-	FRandomStream Rng(9);
-	bool bRepeat = false;
-	for (int32 i = 0; i < 500; ++i)
-	{
-		bRepeat |= D.RollCombo(Reverse, Rng) == 2;
-	}
-	TestFalse(TEXT("never the same combo twice in a row"), bRepeat);
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorComboCooldown, "BossTest.Boss.Director.ComboCooldownInvalid", DirectorTestFlags)
-bool FDirectorComboCooldown::RunTest(const FString& Parameters)
-{
-	// Combo E ends in Judgment Slam: while the slam cools down, E can't be rolled.
-	FBossDirector D = Make(CombosAF());
-	D.NoteStepStarted(Judgment);
-	FRandomStream Rng(11);
-	bool bE = false;
-	for (int32 i = 0; i < 500; ++i)
-	{
-		bE |= D.RollCombo(Swing, Rng) == 4;
-	}
-	TestFalse(TEXT("a combo with an attack on cooldown is invalid"), bE);
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorComboRepetition, "BossTest.Boss.Director.ComboRepetitionUsesLower", DirectorTestFlags)
-bool FDirectorComboRepetition::RunTest(const FString& Parameters)
-{
-	// A combo's weight uses the lower of its own and its opener's repetition multipliers.
-	FBossDirector D = Make(CombosAF());
-	D.NoteCommitted(Swing, -1);
-	D.NoteCommitted(Swing, -1);
-	D.NoteCommitted(Swing, -1); // the swing used recently
-	TestEqual(TEXT("Combo A's weight is the opener's 0.4"), D.ComboWeight(0), 0.4f, 0.001f);
-	return true;
-}
-
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorBreather, "BossTest.Boss.Director.BreatherAfterTwo", DirectorTestFlags)
 bool FDirectorBreather::RunTest(const FString& Parameters)
 {
 	// The punish windows: a short pause after each action, a longer breather after every second big attack.
 	FBossDirector D = Make();
-	D.NoteCommitted(Swing, -1);
+	D.NoteCommitted(Swing);
 	TestEqual(TEXT("after one: the 0.25 s commitment pause"), D.PauseAfterAttack(), 0.25f);
-	D.NoteCommitted(Reverse, -1);
+	D.NoteCommitted(Reverse);
 	TestEqual(TEXT("after the second: the 1.0 s breather"), D.PauseAfterAttack(), 1.0f);
-	D.NoteCommitted(Swing, -1);
+	D.NoteCommitted(Swing);
 	TestEqual(TEXT("the count starts again"), D.PauseAfterAttack(), 0.25f);
 	return true;
 }
@@ -368,11 +226,11 @@ bool FDirectorHitEndsBreather::RunTest(const FString& Parameters)
 {
 	// A hit during the breather ends it (the character leaves Neutral); the breather still counts as taken.
 	FBossDirector D = Make();
-	D.NoteCommitted(Swing, -1);
-	D.NoteCommitted(Swing, -1);
+	D.NoteCommitted(Swing);
+	D.NoteCommitted(Swing);
 	TestEqual(TEXT("the breather"), D.PauseAfterAttack(), 1.0f);
 	D.NoteBeatBroken();
-	D.NoteCommitted(Swing, -1);
+	D.NoteCommitted(Swing);
 	TestEqual(TEXT("broken by a hit, it still reset the count"), D.PauseAfterAttack(), 0.25f);
 	return true;
 }
@@ -382,10 +240,10 @@ bool FDirectorNeutralClears::RunTest(const FString& Parameters)
 {
 	// A long enough stretch without attacking counts as a breather too: the next action counts as the first again.
 	FBossDirector D = Make();
-	D.NoteCommitted(Swing, -1);
+	D.NoteCommitted(Swing);
 	D.PauseAfterAttack();
 	D.Observe(See(300.f), true, 1.0f);
-	D.NoteCommitted(Swing, -1);
+	D.NoteCommitted(Swing);
 	TestEqual(TEXT("one second of neutral cleared the count"), D.PauseAfterAttack(), 0.25f);
 	return true;
 }
@@ -394,7 +252,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorChainValidity, "BossTest.Boss.Director
 bool FDirectorChainValidity::RunTest(const FString& Parameters)
 {
 	// At the chain point a follow-up checks range and angle (its cooldown was checked at commit).
-	FBossDirector D = Make(CombosAF());
+	FBossDirector D = Make();
 	D.Observe(See(200.f), true, 0.1f);
 	TestTrue(TEXT("Crushing Overhead after Reverse Sweep at 2 m: valid"), D.IsValidNow(Crushing, See(200.f), true));
 	TestFalse(TEXT("at 5 m: out of range, the opener's full recovery plays"), D.IsValidNow(Crushing, See(500.f), true));
@@ -424,7 +282,7 @@ bool FDirectorFallbacks::RunTest(const FString& Parameters)
 	const EBossMove Mid = BehindMid.Decide(See(350.f, 160.f), Rng).Move;
 	TestTrue(TEXT("behind at medium: he turns, or moves"), Mid == EBossMove::Turn || Mid == EBossMove::Approach || Mid == EBossMove::Circle);
 	FBossDirector Empty;
-	Empty.Init(TArray<FBossOption>(), TArray<FBossComboOption>(), FBossDirectorTuning());
+	Empty.Init(TArray<FBossOption>(), FBossDirectorTuning());
 	Empty.Observe(See(150.f), true, 0.1f);
 	const EBossMove None = Empty.Decide(See(150.f), Rng).Move;
 	TestTrue(TEXT("nothing valid: he repositions or circles, never stands still forever"), None == EBossMove::Reposition || None == EBossMove::Circle);
@@ -493,8 +351,8 @@ bool FDirectorPursuitCarriesOn::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorSeed, "BossTest.Boss.Director.SameSeedSameDecisions", DirectorTestFlags)
 bool FDirectorSeed::RunTest(const FString& Parameters)
 {
-	FBossDirector A = Make(CombosAF());
-	FBossDirector B = Make(CombosAF());
+	FBossDirector A = Make();
+	FBossDirector B = Make();
 	FRandomStream RA(42), RB(42);
 	bool bSame = true;
 	for (int32 i = 0; i < 60; ++i)
@@ -507,10 +365,8 @@ bool FDirectorSeed::RunTest(const FString& Parameters)
 		bSame &= X.Move == Y.Move && X.Action == Y.Action && FMath::IsNearlyEqual(X.Duration, Y.Duration);
 		if (X.Move == EBossMove::Attack)
 		{
-			const int32 CA = A.RollCombo(X.Action, RA);
-			bSame &= CA == B.RollCombo(Y.Action, RB);
-			A.NoteCommitted(X.Action, CA);
-			B.NoteCommitted(Y.Action, CA);
+			A.NoteCommitted(X.Action);
+			B.NoteCommitted(Y.Action);
 		}
 	}
 	TestTrue(TEXT("the same seed gives the same 60 decisions"), bSame);
@@ -520,14 +376,12 @@ bool FDirectorSeed::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorPin, "BossTest.Boss.Director.PinAction", DirectorTestFlags)
 bool FDirectorPin::RunTest(const FString& Parameters)
 {
-	// Tests (the guard smoke tests) pin him to one action: that action whenever it fits, and no combos.
-	FBossDirector D = Make(CombosAF());
+	// Tests (the guard smoke tests) pin him to one action: that action whenever it fits.
+	FBossDirector D = Make();
 	D.PinAction(Swing);
 	D.Observe(See(200.f), true, 0.1f);
 	const TMap<int32, int32> R = Picks(D, See(200.f), 300);
 	TestTrue(TEXT("only the pinned action"), R.Num() == 1 && R.Contains(Swing));
-	FRandomStream Rng(1);
-	TestEqual(TEXT("no combos"), D.RollCombo(Swing, Rng), -1);
 	return true;
 }
 
@@ -579,7 +433,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorFollowUpAngle, "BossTest.Boss.Director
 bool FDirectorFollowUpAngle::RunTest(const FString& Parameters)
 {
 	// He can't turn in recovery and a sidestep leaves you well off to his side, so follow-ups accept anything roughly
-	// in front. One sidestep can't skip Combo E's front-only finisher.
+	// in front. One sidestep can't skip a string's front-only last move.
 	FBossDirector D = Make();
 	D.Observe(See(300.f, 70.f), true, 0.1f);
 	TestTrue(TEXT("Judgment Slam as a follow-up at 70 deg"), D.IsValidNow(Judgment, See(300.f, 70.f), true));
@@ -592,7 +446,7 @@ bool FDirectorFollowUpAngle::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorFollowUpDown, "BossTest.Boss.Director.FollowUpRefusedWhenDown", DirectorTestFlags)
 bool FDirectorFollowUpDown::RunTest(const FString& Parameters)
 {
-	// Combo D's chain point can come while a landed Overhead still has you down: never then.
+	// A string's chain point can come while a landed Overhead still has you down: never then.
 	FBossDirector D = Make();
 	FBossPerception P = See(200.f);
 	D.Observe(P, true, 0.1f);
@@ -625,19 +479,6 @@ bool FDirectorBandWiggle::RunTest(const FString& Parameters)
 	FBossDirector A = Make();
 	A.Observe(See(700.f), true, 0.1f);
 	TestTrue(TEXT("an approach re-decides at once when the band gets closer"), A.Observe(See(570.f), true, 0.05f) && A.ShouldRedecide(EBossMove::Approach, 0.05f));
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorComboOneMajor, "BossTest.Boss.Director.ComboIsOneMajor", DirectorTestFlags)
-bool FDirectorComboOneMajor::RunTest(const FString& Parameters)
-{
-	// Combo E is one big attack: the opener and the combo each count once in his recent history.
-	FBossDirector D = Make(CombosAF());
-	D.NoteCommitted(Swing, 4);
-	TestEqual(TEXT("one major: the short pause"), D.PauseAfterAttack(), 0.25f);
-	TestEqual(TEXT("the swing counted once"), D.RepetitionScale(FBossDirector::ActionKey(Swing)), 0.8f, 0.001f);
-	TestEqual(TEXT("the combo counted once"), D.RepetitionScale(FBossDirector::ComboKey(4)), 0.8f, 0.001f);
-	TestEqual(TEXT("its follow-ups not at all"), D.RepetitionScale(FBossDirector::ActionKey(Judgment)), 1.f);
 	return true;
 }
 
@@ -790,7 +631,7 @@ bool FDirectorHabitCounter::RunTest(const FString& Parameters)
 	// Score = distance weight x habit boost x repetition. A full dodging habit makes Delayed Execution come out more
 	// at Close, but it never becomes certain.
 	FBossDirector D;
-	D.Init(TaggedPhaseOne(), {}, FBossDirectorTuning());
+	D.Init(TaggedPhaseOne(), FBossDirectorTuning());
 	D.Observe(See(150.f), true, 0.1f);
 	const float Plain = Picks(D, See(150.f), 6000).FindRef(Delayed) / 6000.f;
 	const FBossPerception Dodger = SeeWith(150.f, EBossHabit::Dodging, 1.f);
@@ -815,7 +656,7 @@ bool FDirectorReadingBeat::RunTest(const FString& Parameters)
 	T.RepositionWeights = {};
 	FRandomStream Rng(3);
 	FBossDirector D;
-	D.Init(Only, {}, T);
+	D.Init(Only, T);
 	const FBossPerception Dodger = SeeWith(150.f, EBossHabit::Dodging, 0.8f);
 	D.Observe(Dodger, true, 0.1f);
 	const FBossDecision First = D.Decide(Dodger, Rng);
@@ -828,7 +669,7 @@ bool FDirectorReadingBeat::RunTest(const FString& Parameters)
 	TestTrue(TEXT("20 s later: again"), D.Decide(Dodger, Rng).bReadingBeat);
 
 	FBossDirector Mild;
-	Mild.Init(Only, {}, T);
+	Mild.Init(Only, T);
 	const FBossPerception Some = SeeWith(150.f, EBossHabit::Dodging, 0.5f);
 	Mild.Observe(Some, true, 0.1f);
 	const FBossDecision M = Mild.Decide(Some, Rng);
@@ -836,40 +677,17 @@ bool FDirectorReadingBeat::RunTest(const FString& Parameters)
 	TestFalse(TEXT("...but isn't a habit worth a beat"), M.bReadingBeat);
 
 	FBossDirector Heal;
-	Heal.Init(Only, {}, T);
+	Heal.Init(Only, T);
 	FBossPerception Healing = Dodger;
 	Healing.bAnswerHeal = true;
 	Heal.Observe(Healing, true, 0.1f);
 	TestFalse(TEXT("answering a heal: no beat"), Heal.Decide(Healing, Rng).bReadingBeat);
 
 	FBossDirector Pinned;
-	Pinned.Init(Only, {}, T);
+	Pinned.Init(Only, T);
 	Pinned.PinAction(Delayed);
 	Pinned.Observe(Dodger, true, 0.1f);
 	TestFalse(TEXT("a pinned action: no beat"), Pinned.Decide(Dodger, Rng).bReadingBeat);
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorHabitCombos, "BossTest.Boss.Director.HabitRaisesItsCombo", DirectorTestFlags)
-bool FDirectorHabitCombos::RunTest(const FString& Parameters)
-{
-	// A combo whose purpose matches a habit gets its boost (B, swing into Delayed Execution, is for panic dodging);
-	// stopping still weighs the base weights, so the habit doesn't shrink it.
-	TArray<FBossComboOption> Combos = CombosAF();
-	Combos[1].Habits = HabitBit(EBossHabit::Dodging);
-	FBossDirector D;
-	D.Init(TaggedPhaseOne(), MoveTemp(Combos), FBossDirectorTuning());
-	D.Observe(SeeWith(150.f, EBossHabit::Dodging, 1.f), true, 0.1f);
-	FRandomStream Rng(11);
-	TMap<int32, int32> R;
-	for (int32 i = 0; i < 6000; ++i)
-	{
-		R.FindOrAdd(D.RollCombo(Swing, Rng))++;
-	}
-	const float B = R.FindRef(1) / 6000.f;
-	const float Stop = R.FindRef(-1) / 6000.f;
-	TestTrue(FString::Printf(TEXT("B about 1.6/5.1 (%.3f)"), B), FMath::Abs(B - 1.6f / 5.1f) < 0.02f);
-	TestTrue(FString::Printf(TEXT("stopping about 1.5/5.1 (%.3f)"), Stop), FMath::Abs(Stop - 1.5f / 5.1f) < 0.02f);
 	return true;
 }
 
@@ -917,19 +735,21 @@ bool FDirectorHealAnswer::RunTest(const FString& Parameters)
 
 namespace
 {
-	// Phase one plus a step (id 9) whose combos lead into the Swing (combo 6) and Crushing Overhead (combo 7).
+	// Phase one plus a step (id 9) whose string goes on into the Swing or Crushing Overhead.
 	constexpr int32 StepId = 9;
+	FBossOption StepOption()
+	{
+		FBossOption S = Opt(StepId, 0.f, 380.f, EBossAngleRule::FrontAndSides, { 5.f, 5.f, 0.f, 0.f }, 8.f);
+		S.bIsStep = true;
+		S.Chains = { { Swing, 1.f, -1 }, { Crushing, 1.f, -1 } };
+		return S;
+	}
 	FBossDirector MakeWithStep()
 	{
 		TArray<FBossOption> O = PhaseOne();
-		FBossOption S = Opt(StepId, 0.f, 380.f, EBossAngleRule::FrontAndSides, { 5.f, 5.f, 0.f, 0.f }, 8.f);
-		S.bIsStep = true;
-		O.Add(S);
-		TArray<FBossComboOption> C = CombosAF();
-		C.Add(Combo(6, StepId, { Swing }));
-		C.Add(Combo(7, StepId, { Crushing }));
+		O.Add(StepOption());
 		FBossDirector D;
-		D.Init(MoveTemp(O), MoveTemp(C), FBossDirectorTuning());
+		D.Init(MoveTemp(O), FBossDirectorTuning());
 		return D;
 	}
 }
@@ -937,9 +757,9 @@ namespace
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorStepOnlyOpens, "BossTest.Boss.Director.StepOnlyOpens", DirectorTestFlags)
 bool FDirectorStepOnlyOpens::RunTest(const FString& Parameters)
 {
-	// Soul Step's rules: it only ever opens one of its combos, so its roll never stops; it's never picked while you're
+	// Soul Step's rules: it only ever opens a string, so its string never stops after it; it's never picked while you're
 	// attacking (or were a quarter second ago), while you're running from him, right after a hit broke his beat, with
-	// nowhere clear to go, or when none of its combos can play.
+	// nowhere clear to go, or when nothing its string goes on into can play.
 	FBossDirector D = MakeWithStep();
 	FBossPerception P = See(150.f);
 	D.Observe(P, true, 0.1f);
@@ -980,23 +800,18 @@ bool FDirectorStepOnlyOpens::RunTest(const FString& Parameters)
 	bool bStopped = false;
 	for (int32 i = 0; i < 500; ++i)
 	{
-		bStopped |= D.RollCombo(StepId, Rng) < 0;
+		bStopped |= D.PickChain(StepId, 1, P, Rng) < 0;
 	}
-	TestFalse(TEXT("its combo roll never stops after it"), bStopped);
+	TestFalse(TEXT("its string never stops after it"), bStopped);
 
-	// Both follow-ups cooling down: none of its combos can play, so it doesn't fit.
+	// Both moves its string goes on into cooling down: nothing can follow it, so it doesn't fit.
 	{
 		TArray<FBossOption> O = PhaseOne();
 		O[Swing].Cooldown = 5.f;
 		O[Crushing].Cooldown = 5.f;
-		FBossOption S = Opt(StepId, 0.f, 380.f, EBossAngleRule::FrontAndSides, { 5.f, 5.f, 0.f, 0.f }, 8.f);
-		S.bIsStep = true;
-		O.Add(S);
-		TArray<FBossComboOption> C = CombosAF();
-		C.Add(Combo(6, StepId, { Swing }));
-		C.Add(Combo(7, StepId, { Crushing }));
+		O.Add(StepOption());
 		FBossDirector Busy;
-		Busy.Init(MoveTemp(O), MoveTemp(C), FBossDirectorTuning());
+		Busy.Init(MoveTemp(O), FBossDirectorTuning());
 		Busy.Observe(P, true, 0.1f);
 		Busy.NoteStepStarted(Swing);
 		Busy.NoteStepStarted(Crushing);
@@ -1011,16 +826,16 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorActionMajors, "BossTest.Boss.Director.
 bool FDirectorActionMajors::RunTest(const FString& Parameters)
 {
 	// A long action (the Harvest) can count as two big attacks on its own, so his breather follows it at once; an
-	// ordinary one counts as one, and a combo counts as the bigger of its own count and its opener's.
+	// ordinary one counts as one.
 	TArray<FBossOption> O = PhaseOne();
 	O[Double].Majors = 2;
 	FBossDirector D;
-	D.Init(O, CombosAF(), FBossDirectorTuning());
-	D.NoteCommitted(Double, -1);
+	D.Init(O, FBossDirectorTuning());
+	D.NoteCommitted(Double);
 	TestEqual(TEXT("a two-major action: the breather right after it"), D.PauseAfterAttack(), FBossDirectorTuning().Breather);
-	D.NoteCommitted(Swing, -1);
+	D.NoteCommitted(Swing);
 	TestEqual(TEXT("an ordinary one: the short pause"), D.PauseAfterAttack(), FBossDirectorTuning().CommitPause);
-	D.NoteCommitted(Swing, -1);
+	D.NoteCommitted(Swing);
 	TestEqual(TEXT("two ordinary ones: the breather"), D.PauseAfterAttack(), FBossDirectorTuning().Breather);
 	return true;
 }
@@ -1041,7 +856,7 @@ namespace
 		FBossDirectorTuning T;
 		T.ChainChances = { 0.95f, 0.8f, 0.6f, 0.4f };
 		FBossDirector D;
-		D.Init(MoveTemp(O), TArray<FBossComboOption>(), T);
+		D.Init(MoveTemp(O), T);
 		return D;
 	}
 
@@ -1139,14 +954,14 @@ bool FDirectorPhaseTwoRhythm::RunTest(const FString& Parameters)
 	T.Breather = 0.6f;
 	T.MajorsBeforeBreather = 4;
 	FBossDirector D;
-	D.Init(PhaseOne(), TArray<FBossComboOption>(), T);
-	D.NoteCommitted(Swing, -1);
+	D.Init(PhaseOne(), T);
+	D.NoteCommitted(Swing);
 	D.NoteChained(Reverse);
 	D.NoteChained(Crushing);
 	TestEqual(TEXT("a three-move string: the short pause"), D.PauseAfterAttack(), T.CommitPause);
-	D.NoteCommitted(Swing, -1);
+	D.NoteCommitted(Swing);
 	TestEqual(TEXT("the fourth move: the breather"), D.PauseAfterAttack(), 0.6f);
-	D.NoteCommitted(Swing, -1);
+	D.NoteCommitted(Swing);
 	TestEqual(TEXT("and the count starts again"), D.PauseAfterAttack(), T.CommitPause);
 	return true;
 }
@@ -1162,7 +977,7 @@ bool FDirectorPhaseOneStrings::RunTest(const FString& Parameters)
 	T.ChainChances = { 0.5f, 0.3f };
 	T.bChainOnlySeen = true;
 	FBossDirector D;
-	D.Init(MoveTemp(O), TArray<FBossComboOption>(), T);
+	D.Init(MoveTemp(O), T);
 	const FBossPerception Close = See(150.f);
 	D.Observe(Close, false, 0.1f);
 	const int32 N = 2000;
@@ -1202,7 +1017,7 @@ bool FDirectorSoulRules::RunTest(const FString& Parameters)
 	FBossDirectorTuning T;
 	T.ChainChances = { 1.f };
 	FBossDirector D;
-	D.Init(MoveTemp(O), TArray<FBossComboOption>(), T);
+	D.Init(MoveTemp(O), T);
 
 	FBossPerception Mid = See(500.f);
 	D.Observe(Mid, false, 0.1f);
@@ -1219,7 +1034,7 @@ bool FDirectorSoulRules::RunTest(const FString& Parameters)
 		FBossDirectorTuning Slow;
 		Slow.SummonAfterLow = 15.f;
 		FBossDirector Waits;
-		Waits.Init(MoveTemp(W), TArray<FBossComboOption>(), Slow);
+		Waits.Init(MoveTemp(W), Slow);
 		FBossPerception Low = See(500.f);
 		Waits.Observe(Low, false, 0.1f);
 		Low.SoulsReady = 1;
@@ -1297,9 +1112,6 @@ bool FDirectorSoulVolley::RunTest(const FString& Parameters)
 	X.bPlayerDown = true;
 	TestEqual(TEXT("you're down: none"), PlanSoulVolley(X), 0);
 	X.bPlayerDown = false;
-	X.CooldownLeft = 1.f;
-	TestEqual(TEXT("on cooldown: none"), PlanSoulVolley(X), 0);
-	X.CooldownLeft = 0.f;
 	X.SinceOwnHit = 0.f;
 	X.Arrival = 0.5f;
 	TestEqual(TEXT("his hit just ended and a soul would land 0.5 s later: none"), PlanSoulVolley(X), 0);

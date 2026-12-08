@@ -22,4 +22,8 @@ namespace HitFlinch
 	// The strain while he holds a swing up: he leans back a little over LeanTime and trembles slightly.
 	// T is seconds into the hold. It's only visual; the swing's timing doesn't change.
 	BOSSTEST_API float HoldStrain(float T, float LeanMax, float LeanTime, float Tremble);
+
+	// The shake while he works a stuck weapon free: it builds up through the struggle and is hardest just before the
+	// weapon comes free, then stops. T is seconds into the struggle, Length its whole length. Only visual.
+	BOSSTEST_API float StruggleShake(float T, float Length, float Shake);
 }

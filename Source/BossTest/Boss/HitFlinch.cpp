@@ -42,6 +42,19 @@ float HitFlinch::HoldStrain(float T, float LeanMax, float LeanTime, float Trembl
 	return Lean + Tremble * Shake * FadeIn;
 }
 
+float HitFlinch::StruggleShake(float T, float Length, float Shake)
+{
+	if (T <= 0.f || T >= Length || Length <= 0.f)
+	{
+		return 0.f;
+	}
+	// Effort grows toward the moment the weapon comes free, then a quick fade over the last tenth so the haul takes over.
+	const float Build = FMath::Clamp(T / Length, 0.f, 1.f);
+	const float Fade = FMath::Clamp((Length - T) / (Length * 0.1f), 0.f, 1.f);
+	const float Wave = 0.55f * FMath::Sin(2.f * PI * 9.1f * T) + 0.45f * FMath::Sin(2.f * PI * 14.3f * T + 0.7f);
+	return Shake * (0.35f + 0.65f * Build) * Fade * Wave;
+}
+
 FVector HitFlinch::AxisFor(const FVector& HitDirComponent)
 {
 	return FVector::CrossProduct(FVector::UpVector, FVector(HitDirComponent.X, HitDirComponent.Y, 0.f)).GetSafeNormal();

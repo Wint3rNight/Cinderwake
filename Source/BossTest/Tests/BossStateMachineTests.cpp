@@ -153,7 +153,7 @@ bool FBossStatesStaggerEnd::RunTest(const FString& Parameters)
 	Paused.Request(S::Stagger, P::Stagger, TEXT("poise"));
 	Paused.SetTimeout(3.4f);
 	TestEqual(TEXT("a finisher lengthens the stagger's backstop"), Paused.GetTimeout(), 3.4f);
-	TestTrue(TEXT("or into the commitment pause (the council's run, 2026-11-24)"), Paused.Complete(S::Neutral, TEXT("stagger over")));
+	TestTrue(TEXT("or into the commitment pause"), Paused.Complete(S::Neutral, TEXT("stagger over")));
 	// The aura circle: it replaces a breather after an attack, never goes straight into an attack, and ends in the pause.
 	TestTrue(TEXT("an attack can end into the aura"), FBossStateMachine::IsLegal(S::Attack, S::Posture));
 	TestFalse(TEXT("the aura never goes straight into an attack"), FBossStateMachine::IsLegal(S::Posture, S::Attack));

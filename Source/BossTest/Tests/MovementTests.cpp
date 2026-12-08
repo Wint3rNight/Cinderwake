@@ -49,8 +49,8 @@ namespace
 		return Gap + Run * Lunge.Duration - Lunged;
 	}
 
-	// One phase's attacks, as its actions and combos list them.
-	TArray<const UAttackDefinition*> PhaseAttacks(const TArray<FBossAction>& Actions, const TArray<FBossCombo>& Combos)
+	// One phase's attacks: every version of every action, and the versions its strings' links carry.
+	TArray<const UAttackDefinition*> PhaseAttacks(const TArray<FBossAction>& Actions)
 	{
 		TArray<const UAttackDefinition*> Out;
 		for (const FBossAction& Action : Actions)
@@ -65,10 +65,7 @@ namespace
 					}
 				}
 			}
-		}
-		for (const FBossCombo& Combo : Combos)
-		{
-			for (const FBossComboLink& Link : Combo.FollowUps)
+			for (const FBossChainLink& Link : Action.Chains)
 			{
 				if (Link.Attack)
 				{
@@ -94,38 +91,13 @@ namespace
 		return FMath::Sqrt(FMath::Square(Centre - Travelled * FMath::Cos(A)) + FMath::Square(Travelled * FMath::Sin(A))) - Radii;
 	}
 
-	// Every attack he can use, phase one and two, including the versions combos carry.
+	// Every attack he can use, phase one and two, including the versions his strings' links carry.
 	TArray<const UAttackDefinition*> AllHisAttacks(const ABossCharacter* Him)
 	{
-		TArray<const UAttackDefinition*> Out;
-		for (const TArray<FBossAction>* List : { &Him->Actions, &Him->PhaseTwoActions })
+		TArray<const UAttackDefinition*> Out = PhaseAttacks(Him->Actions);
+		for (const UAttackDefinition* A : PhaseAttacks(Him->PhaseTwoActions))
 		{
-			for (const FBossAction& Action : *List)
-			{
-				for (const FBossActionVariant& Variant : Action.Variants)
-				{
-					for (const UAttackDefinition* Step : Variant.Steps)
-					{
-						if (Step)
-						{
-							Out.AddUnique(Step);
-						}
-					}
-				}
-			}
-		}
-		for (const TArray<FBossCombo>* List : { &Him->Combos, &Him->PhaseTwoCombos })
-		{
-			for (const FBossCombo& Combo : *List)
-			{
-				for (const FBossComboLink& Link : Combo.FollowUps)
-				{
-					if (Link.Attack)
-					{
-						Out.AddUnique(Link.Attack);
-					}
-				}
-			}
+			Out.AddUnique(A);
 		}
 		return Out;
 	}
@@ -237,9 +209,9 @@ bool FMovementRelations::RunTest(const FString& Parameters)
 	// gets away from either.
 	struct FPhase { const TCHAR* Name; TArray<const UAttackDefinition*> Attacks; float Glide; float Accel; int32 MinPlanted; int32 MinPressing; };
 	const FPhase Phases[] = {
-		{ TEXT("phase one"), PhaseAttacks(Him->Actions, Him->Combos), Him->GlideSpeed, Him->GlideAcceleration, 3, 3 },
+		{ TEXT("phase one"), PhaseAttacks(Him->Actions), Him->GlideSpeed, Him->GlideAcceleration, 3, 3 },
 		// Phase two is ruthless: every swing presses in. Its one move you beat by getting out is Soul Eruption, a burst.
-		{ TEXT("phase two"), PhaseAttacks(Him->PhaseTwoActions, Him->PhaseTwoCombos), Him->PhaseTwoGlideSpeed, Him->PhaseTwoGlideAcceleration, 0, 3 },
+		{ TEXT("phase two"), PhaseAttacks(Him->PhaseTwoActions), Him->PhaseTwoGlideSpeed, Him->PhaseTwoGlideAcceleration, 0, 3 },
 	};
 	for (const FPhase& Ph : Phases)
 	{

@@ -144,13 +144,13 @@ private:
 	void PlaceSoulLook(FLiveSoul& Soul, const FVector& At, float Grow);
 	void DestroySoulLook(FLiveSoul& Soul);
 
-	TArray<UCombatantComponent*> Targets() const;
+	TArray<UCombatantComponent*, TInlineAllocator<4>> Targets() const;
 	FHitOutcome Resolve(UCombatantComponent* Victim, uint32 Id, float Damage, bool bSoulFragment, float Age, FHitRegistry& Registry, float HitStop);
 	// One step of a flying shot from From to To: a wall stops it (To moves back to the wall) and anyone it passes through
 	// is resolved. True if it's done: it hit someone or a wall.
 	bool StepShot(const FVector& From, FVector& To, float Radius, uint32 Id, float Damage, bool bSoulFragment, float Age, FHitRegistry& Registry,
-		float HitStop, const TArray<UCombatantComponent*>& Victims);
-	void TickSouls(float DeltaTime, const TArray<UCombatantComponent*>& Victims, bool bDraw);
+		float HitStop, TConstArrayView<UCombatantComponent*> Victims);
+	void TickSouls(float DeltaTime, TConstArrayView<UCombatantComponent*> Victims, bool bDraw);
 	FVector SoulPosition(const FLiveSoul& Soul) const; // where a circling soul is now
 	FVector SoulCentre(const FLiveSoul& Soul) const;   // the middle of the circle it's on
 	void SpaceSouls(float DeltaTime);                  // turns the circle and eases each soul to its place round it

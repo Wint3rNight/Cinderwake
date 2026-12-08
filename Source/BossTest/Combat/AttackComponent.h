@@ -94,6 +94,10 @@ public:
 	bool IsExposed() const;
 	// How high the running attack lifts its owner right now (cm), for tests and the debug overlay.
 	float GetRiseOffset() const { return RiseOffset; }
+	// Seconds until this attack's hit window opens (its hold included); below 0 once it has opened or with no attack.
+	float GetTimeToActive() const { return IsAttacking() && Elapsed < Timing.Windup ? Timing.Windup - Elapsed : -1.f; }
+	// Seconds until this attack is over, recovery included; below 0 with no attack.
+	float GetTimeLeft() const { return IsAttacking() ? Timing.Windup + Timing.Active + Timing.Recovery - Elapsed : -1.f; }
 	float GetTimeToFree() const;      // attack-clock seconds until the attack frees its owner; 0 when none runs
 
 	// Fires for every hit this component lands (Result == Hit).
@@ -132,7 +136,7 @@ private:
 	void SweepWeapon();
 	// Sends every victim of this frame's strike through the resolver, with its hit-stop, effect and events.
 	// Contacts: where the sweep first touched each victim (same order); empty for a scripted strike, which uses the blade's tip.
-	void ResolveVictims(const TArray<class UCombatantComponent*>& Victims, const TArray<FVector>& Contacts = TArray<FVector>());
+	void ResolveVictims(TConstArrayView<class UCombatantComponent*> Victims, TConstArrayView<FVector> Contacts = {});
 	void PlayWeaponSound(const TArray<TObjectPtr<USoundBase>>& Set, int32& Last, const FVector& At, float Volume);
 	void PlaySwing();
 	void ApplyLunge(float Duration);
@@ -158,6 +162,9 @@ private:
 	TWeakObjectPtr<AActor> Target;
 	FHitRegistry Registry;
 	TArray<FVector> PrevPoints;
+	// Scratch space for the sweep, kept between frames so a swing allocates nothing once it has run once.
+	TArray<FVector> SweepPoints;
+	TArray<FHitResult> SweepHits;
 	bool bLungeDone = false;
 	bool bAtBranch = false;
 	bool bBranchResolved = false;
