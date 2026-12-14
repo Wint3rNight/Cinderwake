@@ -1043,8 +1043,8 @@ bool FAttackDataStaggerRate::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataHitLooks, "BossTest.Data.HitLooks", AttackDataTestFlags)
 bool FAttackDataHitLooks::RunTest(const FString& Parameters)
 {
-	// Your hits on him: his own look in each phase (ash and embers, then soul), never Feng Mao's sparkle burst, and
-	// smaller than it was.
+	// Your hits on him: his own look in each phase (his melee impact and embers, then soul), never Feng Mao's sparkle
+	// burst, at a size you can see from your camera (BossTestShots.Hit shows it).
 	const ABossCharacter* Boss = BossDefaults();
 	if (!TestTrue(TEXT("BP_Sevarog"), Boss && Boss->GetCombatant()))
 	{
@@ -1057,7 +1057,7 @@ bool FAttackDataHitLooks::RunTest(const FString& Parameters)
 	TestTrue(TEXT("phase one: his own hit look, not Feng Mao's sparkle"), NoSparkle(Boss->PhaseOneHitEffects));
 	TestTrue(TEXT("phase two: his own too"), NoSparkle(Boss->PhaseTwoHitEffects));
 	TestTrue(TEXT("and they differ (he's losing his form)"), Boss->PhaseOneHitEffects != Boss->PhaseTwoHitEffects);
-	TestTrue(TEXT("smaller than the old look (under half the attack's scale)"), Boss->GetCombatant()->OwnHitEffectScale > 0.f && Boss->GetCombatant()->OwnHitEffectScale < 0.5f);
+	TestTrue(TEXT("full size: at 0.4 it was a few pixels from your camera"), Boss->GetCombatant()->OwnHitEffectScale >= 1.f);
 	return true;
 }
 

@@ -35,7 +35,7 @@ public:
 	TArray<TObjectPtr<UParticleSystem>> OwnHitEffects;
 
 	UPROPERTY(EditAnywhere, Category = "Combatant|Hits", meta = (ToolTip = "Their size, times the attack's own hit effect scale (a heavy's look is bigger than a light's)"))
-	float OwnHitEffectScale = 0.4f;
+	float OwnHitEffectScale = 1.f;
 
 	UPROPERTY(EditAnywhere, Category = "Combatant|Poise")
 	float PoiseThreshold = 650.f;
