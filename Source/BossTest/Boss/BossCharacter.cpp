@@ -80,7 +80,10 @@ ABossCharacter::ABossCharacter(const FObjectInitializer& ObjectInitializer)
 	PhaseTwoCircleWeights.Close = 0.2f;
 	PhaseTwoCircleWeights.Medium = 0.3f;
 	PhaseTwoCircleWeights.Far = 0.2f;
-	Combatant->PoiseThreshold = 1100.f;
+	// His stagger bar (section 9): set from a playtest's hits replayed through the rules (Docs/tools/poise_replay.py).
+	Combatant->PoiseThreshold = 750.f;
+	Combatant->PoiseDecayRate = 5.f;
+	Combatant->PoiseDecayDelay = 5.f;
 	Attacks = CreateDefaultSubobject<UAttackComponent>(TEXT("Attacks"));
 	Attacks->MontageSlot = MontageSlot;
 	Delivery = CreateDefaultSubobject<UDeliveryComponent>(TEXT("Delivery"));
@@ -91,7 +94,7 @@ ABossCharacter::ABossCharacter(const FObjectInitializer& ObjectInitializer)
 	FinisherGlow->SetUsingAbsoluteLocation(true);
 	FinisherGlow->SetIntensityUnits(ELightUnits::Candelas);
 	FinisherGlow->SetIntensity(0.f);
-	FinisherGlow->SetAttenuationRadius(140.f);
+	FinisherGlow->SetAttenuationRadius(260.f);
 	FinisherGlow->SetSourceRadius(25.f);
 	FinisherGlow->SetCastShadows(false);
 	FinisherGlow->SetVisibility(false);
@@ -403,7 +406,9 @@ void ABossCharacter::Tick(float DeltaSeconds)
 	if (GlowAlpha > 0.f)
 	{
 		FinisherGlow->SetLightColor(FinisherGlowColor);
-		FinisherGlow->SetIntensity(FinisherGlowIntensity * GlowAlpha);
+		// A slow pulse, so the light catches the eye while the window is open.
+		const float Pulse = 0.8f + 0.2f * FMath::Sin(static_cast<float>(GetWorld()->GetTimeSeconds()) * UE_TWO_PI * FinisherGlowPulse);
+		FinisherGlow->SetIntensity(FinisherGlowIntensity * GlowAlpha * Pulse);
 		FinisherGlow->SetWorldLocation(GetMesh()->GetBoneLocation(TEXT("spine_03")) + GetActorForwardVector() * 45.f);
 	}
 

@@ -335,7 +335,10 @@ public:
 	FLinearColor FinisherGlowColor = FLinearColor(1.f, 0.72f, 0.38f);
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Finisher", meta = (ToolTip = "Brightness of that light, in candelas"))
-	float FinisherGlowIntensity = 40.f;
+	float FinisherGlowIntensity = 160.f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Finisher", meta = (ToolTip = "How many times a second that light pulses"))
+	float FinisherGlowPulse = 1.5f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Encounter", meta = (ToolTip = "Swirls around him while he holds part of your soul (hit him to take it back)"))
 	TObjectPtr<class UParticleSystem> StolenSoulEffect;
@@ -558,7 +561,7 @@ public:
 	float PhaseTwoCircleSpeed = 260.f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Poise damage that staggers him in phase two"))
-	float PhaseTwoPoiseThreshold = 1350.f;
+	float PhaseTwoPoiseThreshold = 550.f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Seconds a phase-two stagger lasts (phase one's is the Combatant's Stagger Duration). Keep it long enough for the finishing blow's window"))
 	float PhaseTwoStaggerDuration = 2.0f;

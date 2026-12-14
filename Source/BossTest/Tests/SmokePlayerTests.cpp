@@ -472,10 +472,13 @@ bool FSmokeGuardAndCharge::RunTest(const FString& Parameters)
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.5f));
 	ADD_LATENT_AUTOMATION_COMMAND(FSimulateKey(EKeys::Q, false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.1f));
+	// The charged heavy: both buttons together, let go at once (holding no longer matters).
 	ADD_LATENT_AUTOMATION_COMMAND(FSimulateKey(EKeys::RightMouseButton, true));
+	ADD_LATENT_AUTOMATION_COMMAND(FSimulateKey(EKeys::LeftMouseButton, true));
+	ADD_LATENT_AUTOMATION_COMMAND(FSimulateKey(EKeys::RightMouseButton, false));
+	ADD_LATENT_AUTOMATION_COMMAND(FSimulateKey(EKeys::LeftMouseButton, false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(0.7f));
 	ADD_LATENT_AUTOMATION_COMMAND(FCheckCharged(this));
-	ADD_LATENT_AUTOMATION_COMMAND(FSimulateKey(EKeys::RightMouseButton, false));
 	ADD_LATENT_AUTOMATION_COMMAND(FCheckNoTimeouts(this));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	return true;

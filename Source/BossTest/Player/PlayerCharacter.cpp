@@ -29,6 +29,7 @@
 #include "Player/LockOnComponent.h"
 #include "Player/OrientationWarp.h"
 #include "Player/PlayerAnimInstance.h"
+#include "Settings/CinderSettings.h"
 #include "Player/PlayerMovementComponent.h"
 #include "Settings/CinderSettings.h"
 #include "UObject/ConstructorHelpers.h"
@@ -280,7 +281,6 @@ void APlayerCharacter::ReadInput(FPlayerFrame& Frame)
 	Move = Input->GetActionValue(IA.Move).Get<FVector2D>();
 	Frame.bMoveHeld = !Move.IsNearlyZero();
 	Frame.bSprintHeld = Held(IA.Sprint);
-	Frame.bHeavyHeld = Held(IA.Heavy);
 	Frame.bGuardHeld = Held(IA.Guard);
 	Frame.bGuardPressed = Pressed(ECinderAction::Guard);
 
@@ -555,6 +555,12 @@ void APlayerCharacter::StartRiposte()
 		// Checked this same tick, so this shouldn't happen; with no attack running the rules free him next tick.
 		UE_LOG(LogBossTest, Warning, TEXT("BossTest: the finishing blow had no window to start in"));
 		return;
+	}
+	// The first finishing blow teaches it: its on-screen prompt stops showing from now on.
+	if (UCinderSettings* Settings = UCinderSettings::Get(); Settings && !Settings->HasLandedFinisher())
+	{
+		Settings->SetLandedFinisher(true);
+		Settings->SaveSettings();
 	}
 	// The snap: over RiposteSnapTime to his fixed spot in front of the boss. The spot is swept from the boss's side
 	// outward, so a wall or pillar in the way stops it short, toward him, never inside anything.

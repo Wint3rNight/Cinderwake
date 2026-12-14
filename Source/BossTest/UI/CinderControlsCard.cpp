@@ -50,7 +50,7 @@ TArray<FCinderControlLine> CinderControlLines(const FCinderBindings& Bindings, b
 		{ LOCTEXT("CardMove", "Move"), MoveKeys, FText::GetEmpty() },
 		{ LOCTEXT("CardCamera", "Camera"), bPad ? LOCTEXT("RightStick", "Right stick") : LOCTEXT("Mouse", "Mouse"), FText::GetEmpty() },
 		Line(ECinderAction::Light, FText::GetEmpty()),
-		Line(ECinderAction::Heavy, LOCTEXT("HintCharge", "hold to charge")),
+		Line(ECinderAction::Heavy, LOCTEXT("HintCharge", "press with light for a charged heavy")),
 		Line(ECinderAction::Guard, LOCTEXT("HintPerfect", "press it just before a hit lands for a perfect guard")),
 		Line(ECinderAction::Dodge, FText::GetEmpty()),
 		Line(ECinderAction::Sprint, LOCTEXT("HintHold", "hold")),

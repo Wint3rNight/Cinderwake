@@ -18,6 +18,7 @@ namespace
 	{
 		FPlayerActions A;
 		A.Tuning.StaminaMax = 120.f;
+		A.Tuning.StaminaRegenRate = 40.f;
 		A.Tuning.StaminaRegenDelay = 0.85f;
 		A.Tuning.DodgeCost = 28.f;
 		A.Tuning.BackstepCost = 28.f;
@@ -38,7 +39,6 @@ namespace
 		FFrameBuilder& Sprint() { F.bSprintHeld = true; return *this; }
 		FFrameBuilder& Running() { F.bAttackRunning = true; return *this; }
 		FFrameBuilder& Chain() { F.bChainOpen = true; return *this; }
-		FFrameBuilder& HeavyHeld() { F.bHeavyHeld = true; return *this; }
 		FFrameBuilder& Guard() { F.bGuardHeld = true; return *this; }
 		FFrameBuilder& GuardPressed() { F.bGuardHeld = true; F.bGuardPressed = true; return *this; }
 		FFrameBuilder& AtBranch() { F.bAtChargeBranch = true; return *this; }
@@ -159,6 +159,48 @@ bool FActionsDodgeTimings::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a second dodge at 0.31 s is held"), PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move()).IsEmpty());
 	TestTrue(TEXT("and comes out at 0.50 s"), Same(A.Tick(Frame(0.19f).Move()), { C::EndDodge, C::StartDodge }));
 	TestEqual(TEXT("another 28"), A.Stamina.Current, 64.f, ActionsTol);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsDodgeRegenFromFree, "BossTest.Player.Actions.DodgeRegenFromFree", ActionsTestFlags)
+bool FActionsDodgeRegenFromFree::RunTest(const FString& Parameters)
+{
+	// Stamina comes back the moment you could act again: a dodge's tail (from 0.50 s, when you're free to act, to
+	// 0.72 s) regenerates. So a string of dodges at his 0.75 s rhythm regains a quarter second each time.
+	FPlayerActions A = MakeActions();
+	A.Tuning.StaminaRegenDelay = 0.f;
+	A.Tuning.StaminaRegenRate = 45.f;
+	A.Reset();
+	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
+	A.Tick(Frame(0.49f).Move());
+	TestEqual(TEXT("none while you're committed (to 0.50 s)"), A.Stamina.Current, 92.f, ActionsTol);
+	A.Tick(Frame(0.01f).Move());
+	A.Tick(Frame(0.20f).Move());
+	TestTrue(TEXT("still in the dodge's tail at 0.70 s"), A.GetState() == EPlayerState::Dodging);
+	TestEqual(TEXT("but regenerating since 0.50 s: 0.20 s at 45/s"), A.Stamina.Current, 101.f, ActionsTol);
+	A.Tick(Frame(0.05f).Move());
+	TestEqual(TEXT("0.25 s of it by 0.75 s"), A.Stamina.Current, 103.25f, ActionsTol);
+	TestTrue(TEXT("the next dodge at 0.75 s"), Same(PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move()), { C::StartDodge }));
+	TestEqual(TEXT("its 28 spent"), A.Stamina.Current, 75.25f, ActionsTol);
+	A.Tick(Frame(0.40f).Move());
+	TestEqual(TEXT("and none again while that one commits you"), A.Stamina.Current, 75.25f, ActionsTol);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsReDodgeKeepsRegenOff, "BossTest.Player.Actions.ReDodgeKeepsRegenOff", ActionsTestFlags)
+bool FActionsReDodgeKeepsRegenOff::RunTest(const FString& Parameters)
+{
+	// A dodge straight out of a dodge at 0.50 s takes the action back at once: nothing regenerates in between.
+	FPlayerActions A = MakeActions();
+	A.Tuning.StaminaRegenDelay = 0.f;
+	A.Tuning.StaminaRegenRate = 45.f;
+	A.Reset();
+	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
+	A.Tick(Frame(0.31f).Move());
+	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move()); // held for 0.50 s
+	TestTrue(TEXT("the held dodge comes out at 0.50 s"), Same(A.Tick(Frame(0.19f).Move()), { C::EndDodge, C::StartDodge }));
+	A.Tick(Frame(0.30f).Move());
+	TestEqual(TEXT("two dodges, nothing back yet"), A.Stamina.Current, 64.f, ActionsTol);
 	return true;
 }
 
@@ -624,8 +666,8 @@ bool FActionsDefaultsMatchSpec::RunTest(const FString& Parameters)
 	// The current tuning numbers.
 	const FPlayerTuning T;
 	TestEqual(TEXT("150 stamina"), T.StaminaMax, 150.f);
-	TestEqual(TEXT("regenerating at 40/s"), T.StaminaRegenRate, 40.f);
-	TestEqual(TEXT("0.6 s after an action chain"), T.StaminaRegenDelay, 0.6f);
+	TestEqual(TEXT("regenerating at 45/s (Dark Souls' base)"), T.StaminaRegenRate, 45.f);
+	TestEqual(TEXT("from the moment an action ends, with no wait"), T.StaminaRegenDelay, 0.f);
 	TestEqual(TEXT("a dodge costs 22"), T.DodgeCost, 22.f);
 	TestEqual(TEXT("a backstep 18"), T.BackstepCost, 18.f);
 	TestEqual(TEXT("the charge costs 12 more stamina (where it's decided is the heavy asset's branch point)"), T.ChargeExtraCost, 12.f);
@@ -766,26 +808,14 @@ bool FActionsQueuedClickDoesntLeak::RunTest(const FString& Parameters)
 
 // ---- The charged heavy and the sprint attack ----
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsHoldChargesHeavy, "BossTest.Player.Actions.HoldChargesHeavy", ActionsTestFlags)
-bool FActionsHoldChargesHeavy::RunTest(const FString& Parameters)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsHeavyAloneDoesntCharge, "BossTest.Player.Actions.HeavyAloneDoesntCharge", ActionsTestFlags)
+bool FActionsHeavyAloneDoesntCharge::RunTest(const FString& Parameters)
 {
+	// Holding heavy no longer charges (a long click kept turning into a charge): the heavy on its own is the normal heavy.
 	FPlayerActions A = MakeActions();
-	TestTrue(TEXT("RMB starts the heavy"), Same(PressNow(A, EPlayerInput::Heavy, Frame(0.f).HeavyHeld()), { C::StartHeavy }));
-	TestTrue(TEXT("nothing before the cocked pose"), A.Tick(Frame(0.30f).Running().HeavyHeld()).IsEmpty());
-	TestTrue(TEXT("still held at the cocked pose: the charge"), Same(A.Tick(Frame(0.12f).Running().HeavyHeld().AtBranch()), { C::BeginCharge }));
-	TestEqual(TEXT("32 + 12 spent"), A.Stamina.Current, 76.f, ActionsTol);
-	TestTrue(TEXT("decided once"), A.Tick(Frame(0.1f).Running().HeavyHeld().AtBranch()).IsEmpty());
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsReleaseBeforeCock, "BossTest.Player.Actions.ReleaseBeforeCockIsNormalHeavy", ActionsTestFlags)
-bool FActionsReleaseBeforeCock::RunTest(const FString& Parameters)
-{
-	FPlayerActions A = MakeActions();
-	PressNow(A, EPlayerInput::Heavy, Frame(0.f).HeavyHeld());
-	A.Tick(Frame(0.30f).Running()); // released
-	TestTrue(TEXT("released at the cocked pose: the normal heavy"), A.Tick(Frame(0.12f).Running().AtBranch()).IsEmpty());
-	TestTrue(TEXT("pressing again later doesn't charge it"), A.Tick(Frame(0.1f).Running().HeavyHeld().AtBranch()).IsEmpty());
+	TestTrue(TEXT("the heavy starts"), Same(PressNow(A, EPlayerInput::Heavy), { C::StartHeavy }));
+	TestTrue(TEXT("nothing before the decision point"), A.Tick(Frame(0.12f).Running()).IsEmpty());
+	TestTrue(TEXT("at it: no charge"), A.Tick(Frame(0.03f).Running().AtBranch()).IsEmpty());
 	TestEqual(TEXT("only the heavy's 32"), A.Stamina.Current, 88.f, ActionsTol);
 	return true;
 }
@@ -796,8 +826,8 @@ bool FActionsDodgeHeavyNeverCharges::RunTest(const FString& Parameters)
 	FPlayerActions A = MakeActions();
 	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
 	A.Tick(Frame(0.50f));
-	TestTrue(TEXT("the dodge heavy"), Same(PressNow(A, EPlayerInput::Heavy, Frame(0.f).HeavyHeld()), { C::EndDodge, C::StartDodgeHeavy }));
-	TestTrue(TEXT("never charges"), A.Tick(Frame(0.5f).Running().HeavyHeld().AtBranch()).IsEmpty());
+	TestTrue(TEXT("the dodge heavy"), Same(PressNow(A, EPlayerInput::Heavy, Frame(0.f)), { C::EndDodge, C::StartDodgeHeavy }));
+	TestTrue(TEXT("never charges"), A.Tick(Frame(0.5f).Running().AtBranch()).IsEmpty());
 	return true;
 }
 
@@ -1238,7 +1268,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsHeavyIntoLight1, "BossTest.Player.Actio
 bool FActionsHeavyIntoLight1::RunTest(const FString& Parameters)
 {
 	FPlayerActions A = MakeActions();
-	PressNow(A, EPlayerInput::Heavy, Frame(0.f).HeavyHeld());
+	PressNow(A, EPlayerInput::Heavy, Frame(0.f));
 	A.Tick(Frame(0.50f).Running());
 	A.Press(EPlayerInput::Light);
 	A.Tick(Frame(0.40f).Running());
@@ -1271,7 +1301,7 @@ bool FActionsSlamIntoRise::RunTest(const FString& Parameters)
 	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
 	A.Tick(Frame(0.30f));
 	A.Press(EPlayerInput::Heavy);
-	TestTrue(TEXT("the slam at the lock"), Has(A.Tick(Frame(0.20f).HeavyHeld()), C::StartDodgeHeavy));
+	TestTrue(TEXT("the slam at the lock"), Has(A.Tick(Frame(0.20f)), C::StartDodgeHeavy));
 	A.Press(EPlayerInput::Light);
 	TestTrue(TEXT("out of the landing crouch, the stand-up Light 1"), Same(A.Tick(Frame(1.05f).Running().Chain()), { C::StartLightRise }) && A.GetLightIndex() == 0);
 	return true;
@@ -1280,16 +1310,21 @@ bool FActionsSlamIntoRise::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsHeldLatestWins, "BossTest.Player.Actions.HeldPressLatestWins", ActionsTestFlags)
 bool FActionsHeldLatestWins::RunTest(const FString& Parameters)
 {
+	// (Light and heavy more than ChordWindow apart, so they're two choices, not a chord.)
 	FPlayerActions A = MakeActions();
 	PressNow(A, EPlayerInput::Light);
+	A.Tick(Frame(0.05f).Running());
 	A.Press(EPlayerInput::Light);
+	A.Tick(Frame(0.12f).Running());
 	A.Press(EPlayerInput::Heavy);
-	TestTrue(TEXT("light then heavy: the heavy"), Has(A.Tick(Frame(0.38f).Running().Chain()), C::ChainHeavy));
+	TestTrue(TEXT("light then heavy: the heavy"), Has(A.Tick(Frame(0.21f).Running().Chain()), C::ChainHeavy));
 	FPlayerActions B = MakeActions();
 	PressNow(B, EPlayerInput::Light);
+	B.Tick(Frame(0.05f).Running());
 	B.Press(EPlayerInput::Heavy);
+	B.Tick(Frame(0.12f).Running());
 	B.Press(EPlayerInput::Light);
-	TestTrue(TEXT("heavy then light: the light"), Same(B.Tick(Frame(0.38f).Running().Chain()), { C::StartLight }));
+	TestTrue(TEXT("heavy then light: the light"), Same(B.Tick(Frame(0.21f).Running().Chain()), { C::StartLight }));
 	return true;
 }
 
@@ -1342,12 +1377,120 @@ bool FActionsExhaustedHeldDropped::RunTest(const FString& Parameters)
 {
 	FPlayerActions A = MakeActions();
 	PressNow(A, EPlayerInput::Light);
+	A.Tick(Frame(0.15f).Running()); // past the chord window: a separate press
 	A.Stamina.Spend(1000.f); // exhausted
 	A.Press(EPlayerInput::Heavy);
-	TestTrue(TEXT("nothing at the chain point, and the refusal shows"), Same(A.Tick(Frame(0.38f).Running().Chain()), { C::RefuseInput }));
+	TestTrue(TEXT("nothing at the chain point, and the refusal shows"), Same(A.Tick(Frame(0.23f).Running().Chain()), { C::RefuseInput }));
 	A.Tick(Frame(0.32f)); // free
 	A.Tick(Frame(3.0f));  // long after exhaustion ends
 	TestTrue(TEXT("and nothing later"), A.GetState() == EPlayerState::Free);
+	return true;
+}
+
+// ---- The charged heavy: light and heavy pressed together ----
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsChordHeavyFirst, "BossTest.Player.Actions.ChordHeavyFirst", ActionsTestFlags)
+bool FActionsChordHeavyFirst::RunTest(const FString& Parameters)
+{
+	// Heavy, then light within 0.10 s: the heavy runs as usual and charges at its decision point (0.15 s in). The
+	// light press belongs to the chord: no light comes after it.
+	FPlayerActions A = MakeActions();
+	TestTrue(TEXT("the heavy starts at once"), Same(PressNow(A, EPlayerInput::Heavy), { C::StartHeavy }));
+	A.Tick(Frame(0.06f).Running());
+	A.Press(EPlayerInput::Light);
+	TestTrue(TEXT("nothing more before the decision point"), A.Tick(Frame(0.06f).Running()).IsEmpty());
+	TestTrue(TEXT("at it: the charge"), Same(A.Tick(Frame(0.03f).Running().AtBranch()), { C::BeginCharge }));
+	TestEqual(TEXT("32 + 12 spent"), A.Stamina.Current, 76.f, ActionsTol);
+	TestTrue(TEXT("decided once"), A.Tick(Frame(0.1f).Running().AtBranch()).IsEmpty());
+	TestFalse(TEXT("and the chord's light never comes out"), Has(A.Tick(Frame(1.2f).Running().Chain()), C::StartLight));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsChordLightFirst, "BossTest.Player.Actions.ChordLightFirst", ActionsTestFlags)
+bool FActionsChordLightFirst::RunTest(const FString& Parameters)
+{
+	// Light, then heavy within 0.10 s: the light started at once (a lone click never waits), so the chord takes it
+	// back before its hit (0.15 s in) and starts the heavy in its place, which charges. The light's stamina comes back.
+	FPlayerActions A = MakeActions();
+	TestTrue(TEXT("the light starts at once"), Same(PressNow(A, EPlayerInput::Light), { C::StartLight }));
+	A.Tick(Frame(0.05f).Running());
+	A.Press(EPlayerInput::Heavy);
+	TestTrue(TEXT("the heavy takes its place"), Same(A.Tick(Frame(0.01f).Running()), { C::StartHeavy }));
+	TestEqual(TEXT("the light's 14 back, the heavy's 32 spent"), A.Stamina.Current, 88.f, ActionsTol);
+	A.Tick(Frame(0.12f).Running());
+	TestTrue(TEXT("at the heavy's decision point: the charge"), Same(A.Tick(Frame(0.03f).Running().AtBranch()), { C::BeginCharge }));
+	TestEqual(TEXT("12 more"), A.Stamina.Current, 76.f, ActionsTol);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsChordSameFrame, "BossTest.Player.Actions.ChordSameFrame", ActionsTestFlags)
+bool FActionsChordSameFrame::RunTest(const FString& Parameters)
+{
+	// Both between two ticks, in either order: one charging heavy.
+	for (const bool bLightFirst : { true, false })
+	{
+		FPlayerActions A = MakeActions();
+		A.Press(bLightFirst ? EPlayerInput::Light : EPlayerInput::Heavy);
+		TestTrue(TEXT("the heavy starts"), Same(PressNow(A, bLightFirst ? EPlayerInput::Heavy : EPlayerInput::Light), { C::StartHeavy }));
+		A.Tick(Frame(0.12f).Running());
+		TestTrue(TEXT("and charges"), Same(A.Tick(Frame(0.03f).Running().AtBranch()), { C::BeginCharge }));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsChordTooSlow, "BossTest.Player.Actions.ChordTooSlow", ActionsTestFlags)
+bool FActionsChordTooSlow::RunTest(const FString& Parameters)
+{
+	// More than 0.10 s apart it's two presses: the light, then a heavy chained at its chain point, uncharged.
+	FPlayerActions A = MakeActions();
+	PressNow(A, EPlayerInput::Light);
+	A.Tick(Frame(0.15f).Running());
+	A.Press(EPlayerInput::Heavy);
+	TestFalse(TEXT("the light isn't taken back"), Has(A.Tick(Frame(0.01f).Running()), C::StartHeavy));
+	TestTrue(TEXT("the heavy chains at the light's chain point"), Has(A.Tick(Frame(0.22f).Running().Chain()), C::ChainHeavy));
+	A.Tick(Frame(0.12f).Running());
+	TestFalse(TEXT("uncharged"), Has(A.Tick(Frame(0.03f).Running().AtBranch()), C::BeginCharge));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsChordQueuedInCombo, "BossTest.Player.Actions.ChordQueuedInCombo", ActionsTestFlags)
+bool FActionsChordQueuedInCombo::RunTest(const FString& Parameters)
+{
+	// Mid-combo, both pressed together: the charged heavy at the chain point (a heavy, not the light, and it charges).
+	FPlayerActions A = MakeActions();
+	PressNow(A, EPlayerInput::Light);
+	A.Tick(Frame(0.20f).Running());
+	A.Press(EPlayerInput::Heavy);
+	A.Press(EPlayerInput::Light);
+	const FPlayerCommands AtChain = A.Tick(Frame(0.18f).Running().Chain());
+	TestTrue(TEXT("a heavy at the chain point, not a light"), Has(AtChain, C::ChainHeavy) && !Has(AtChain, C::StartLight));
+	A.Tick(Frame(0.12f).Running());
+	TestTrue(TEXT("and it charges"), Has(A.Tick(Frame(0.03f).Running().AtBranch()), C::BeginCharge));
+	// A press after the chord is a new choice: the chord no longer counts.
+	FPlayerActions B = MakeActions();
+	PressNow(B, EPlayerInput::Light);
+	B.Tick(Frame(0.20f).Running());
+	B.Press(EPlayerInput::Heavy);
+	B.Press(EPlayerInput::Light);
+	B.Tick(Frame(0.11f).Running());
+	B.Press(EPlayerInput::Heavy); // pressed again, on its own
+	B.Tick(Frame(0.07f).Running().Chain());
+	B.Tick(Frame(0.12f).Running());
+	TestFalse(TEXT("a later lone heavy doesn't charge"), Has(B.Tick(Frame(0.03f).Running().AtBranch()), C::BeginCharge));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsChordOutOfDodge, "BossTest.Player.Actions.ChordOutOfDodgeIsSlam", ActionsTestFlags)
+bool FActionsChordOutOfDodge::RunTest(const FString& Parameters)
+{
+	// Out of a dodge the heavy is the leaping slam, which never charges, chord or not.
+	FPlayerActions A = MakeActions();
+	PressNow(A, EPlayerInput::Dodge, Frame(0.f).Move());
+	A.Tick(Frame(0.30f));
+	A.Press(EPlayerInput::Heavy);
+	A.Press(EPlayerInput::Light);
+	TestTrue(TEXT("the slam at the lock"), Has(A.Tick(Frame(0.20f)), C::StartDodgeHeavy));
+	TestFalse(TEXT("never charging"), Has(A.Tick(Frame(0.5f).Running().AtBranch()), C::BeginCharge));
 	return true;
 }
 
@@ -1356,20 +1499,11 @@ bool FActionsRePressNoCharge::RunTest(const FString& Parameters)
 {
 	// Released and pressed again before the branch: that's queuing a second heavy, not charging this one.
 	FPlayerActions A = MakeActions();
-	PressNow(A, EPlayerInput::Heavy, Frame(0.f).HeavyHeld());
+	PressNow(A, EPlayerInput::Heavy, Frame(0.f));
 	A.Tick(Frame(0.10f).Running());
 	A.Press(EPlayerInput::Heavy);
-	A.Tick(Frame(0.20f).Running().HeavyHeld());
-	TestFalse(TEXT("no charge"), Has(A.Tick(Frame(0.10f).Running().HeavyHeld().AtBranch()), C::BeginCharge));
-	// A chained heavy whose button stays down from the press does charge.
-	FPlayerActions B = MakeActions();
-	PressNow(B, EPlayerInput::Light);
-	B.Press(EPlayerInput::Heavy);
-	B.Tick(Frame(0.38f).Running().Chain().HeavyHeld());
-	B.Tick(Frame(0.30f).Running().HeavyHeld());
-	const float Before = B.Stamina.Current;
-	TestTrue(TEXT("held through the chained heavy: it charges"), Has(B.Tick(Frame(0.10f).Running().HeavyHeld().AtBranch()), C::BeginCharge));
-	TestEqual(TEXT("for 12 more"), Before - B.Stamina.Current, 12.f, ActionsTol);
+	A.Tick(Frame(0.20f).Running());
+	TestFalse(TEXT("no charge"), Has(A.Tick(Frame(0.10f).Running().AtBranch()), C::BeginCharge));
 	return true;
 }
 
@@ -1383,7 +1517,7 @@ bool FActionsChainedHeavyNotSlam::RunTest(const FString& Parameters)
 	A.Press(EPlayerInput::Light);
 	A.Tick(Frame(0.20f));
 	A.Press(EPlayerInput::Heavy);
-	const FPlayerCommands Out = A.Tick(Frame(0.32f).Running().Chain().HeavyHeld());
+	const FPlayerCommands Out = A.Tick(Frame(0.32f).Running().Chain());
 	TestTrue(TEXT("the heavy, not the slam"), Has(Out, C::ChainHeavy) && !Has(Out, C::StartDodgeHeavy));
 	return true;
 }
@@ -1404,7 +1538,7 @@ bool FActionsDodgeHeavyPrecedence::RunTest(const FString& Parameters)
 	B.Press(EPlayerInput::Dodge);
 	B.Tick(Frame(0.10f));
 	B.Press(EPlayerInput::Heavy);
-	TestTrue(TEXT("dodge then heavy: the slam"), Has(B.Tick(Frame(0.20f).HeavyHeld()), C::StartDodgeHeavy));
+	TestTrue(TEXT("dodge then heavy: the slam"), Has(B.Tick(Frame(0.20f)), C::StartDodgeHeavy));
 	return true;
 }
 
@@ -1454,9 +1588,9 @@ bool FActionsRePressSameFrame::RunTest(const FString& Parameters)
 	// Released and pressed again between two ticks (a quick tap at 30 fps): the tick never sees RMB up, but a new
 	// press is still a queue, not a charge.
 	FPlayerActions A = MakeActions();
-	PressNow(A, EPlayerInput::Heavy, Frame(0.f).HeavyHeld());
+	PressNow(A, EPlayerInput::Heavy, Frame(0.f));
 	A.Press(EPlayerInput::Heavy);
-	TestFalse(TEXT("no charge"), Has(A.Tick(Frame(0.40f).Running().HeavyHeld().AtBranch()), C::BeginCharge));
+	TestFalse(TEXT("no charge"), Has(A.Tick(Frame(0.40f).Running().AtBranch()), C::BeginCharge));
 	return true;
 }
 
@@ -1480,7 +1614,7 @@ bool FActionsExhaustedAtLock::RunTest(const FString& Parameters)
 	A.Tick(Frame(0.20f));
 	A.Press(EPlayerInput::Heavy);
 	A.Stamina.Spend(1000.f); // exhausted
-	const FPlayerCommands Out = A.Tick(Frame(0.30f).HeavyHeld());
+	const FPlayerCommands Out = A.Tick(Frame(0.30f));
 	TestTrue(TEXT("no slam, and the refusal shows"), Has(Out, C::RefuseInput) && !Has(Out, C::StartDodgeHeavy));
 	return true;
 }
@@ -1492,7 +1626,7 @@ bool FActionsHeavyLine::RunTest(const FString& Parameters)
 {
 	// Heavy 1, heavy 2, heavy 1: a heavy never follows itself.
 	FPlayerActions A = MakeActions();
-	PressNow(A, EPlayerInput::Heavy, Frame(0.f).HeavyHeld());
+	PressNow(A, EPlayerInput::Heavy, Frame(0.f));
 	A.Press(EPlayerInput::Heavy);
 	TestTrue(TEXT("heavy 1 into heavy 2"), Has(A.Tick(Frame(0.95f).Running().Chain()), C::ChainHeavyTwo));
 	A.Press(EPlayerInput::Heavy);
@@ -1500,20 +1634,23 @@ bool FActionsHeavyLine::RunTest(const FString& Parameters)
 	// Out of a light: heavy 1.
 	FPlayerActions B = MakeActions();
 	PressNow(B, EPlayerInput::Light);
+	B.Tick(Frame(0.15f).Running()); // past the chord window: a separate press
 	B.Press(EPlayerInput::Heavy);
-	TestTrue(TEXT("a light into heavy 1"), Has(B.Tick(Frame(0.38f).Running().Chain()), C::ChainHeavy));
+	TestTrue(TEXT("a light into heavy 1"), Has(B.Tick(Frame(0.23f).Running().Chain()), C::ChainHeavy));
 	// Out of the slam: heavy 2.
 	FPlayerActions D = MakeActions();
 	PressNow(D, EPlayerInput::Dodge, Frame(0.f).Move());
 	D.Tick(Frame(0.30f));
 	D.Press(EPlayerInput::Heavy);
-	D.Tick(Frame(0.20f).HeavyHeld());
+	D.Tick(Frame(0.20f));
 	D.Press(EPlayerInput::Heavy);
 	TestTrue(TEXT("the slam into heavy 2"), Has(D.Tick(Frame(1.05f).Running().Chain()), C::ChainHeavyTwo));
 	// Out of the charged heavy: heavy 2.
 	FPlayerActions E = MakeActions();
-	PressNow(E, EPlayerInput::Heavy, Frame(0.f).HeavyHeld());
-	E.Tick(Frame(0.15f).Running().HeavyHeld().AtBranch()); // charges
+	PressNow(E, EPlayerInput::Heavy, Frame(0.f));
+	E.Tick(Frame(0.05f).Running());
+	E.Press(EPlayerInput::Light); // the chord
+	E.Tick(Frame(0.10f).Running().AtBranch()); // charges
 	E.Press(EPlayerInput::Heavy);
 	TestTrue(TEXT("the charged heavy into heavy 2"), Has(E.Tick(Frame(1.31f).Running().Chain()), C::ChainHeavyTwo));
 	return true;
@@ -1523,12 +1660,13 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActionsHeavy2NoCharge, "BossTest.Player.Action
 bool FActionsHeavy2NoCharge::RunTest(const FString& Parameters)
 {
 	FPlayerActions A = MakeActions();
-	PressNow(A, EPlayerInput::Heavy, Frame(0.f).HeavyHeld());
-	A.Tick(Frame(0.10f).Running()); // released: heavy 1 won't charge either
+	PressNow(A, EPlayerInput::Heavy, Frame(0.f));
+	A.Tick(Frame(0.10f).Running());
 	A.Press(EPlayerInput::Heavy);
-	TestTrue(TEXT("heavy 2 started"), Has(A.Tick(Frame(0.85f).Running().Chain().HeavyHeld()), C::ChainHeavyTwo)); // RMB down from its press
+	A.Press(EPlayerInput::Light); // a chord, queued for the chain point
+	TestTrue(TEXT("heavy 2 started"), Has(A.Tick(Frame(0.85f).Running().Chain()), C::ChainHeavyTwo));
 	const float Before = A.Stamina.Current;
-	TestFalse(TEXT("held through heavy 2: no charge"), Has(A.Tick(Frame(0.15f).Running().HeavyHeld().AtBranch()), C::BeginCharge));
+	TestFalse(TEXT("a chord into heavy 2: no charge"), Has(A.Tick(Frame(0.15f).Running().AtBranch()), C::BeginCharge));
 	TestEqual(TEXT("and no extra stamina"), A.Stamina.Current, Before, ActionsTol);
 	return true;
 }
@@ -1538,7 +1676,7 @@ bool FActionsEndFrameHeavy2::RunTest(const FString& Parameters)
 {
 	// A heavy pressed on the frame heavy 1 ends is still heavy 2 (the line is the rules', not the attack component's).
 	FPlayerActions A = MakeActions();
-	PressNow(A, EPlayerInput::Heavy, Frame(0.f).HeavyHeld());
+	PressNow(A, EPlayerInput::Heavy, Frame(0.f));
 	A.Tick(Frame(1.46f).Running());
 	A.Press(EPlayerInput::Heavy);
 	TestTrue(TEXT("heavy 2 on the free frame"), Has(A.Tick(Frame(0.01f)), C::ChainHeavyTwo));

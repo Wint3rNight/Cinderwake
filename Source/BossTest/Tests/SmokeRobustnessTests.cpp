@@ -409,7 +409,10 @@ bool FMonkeyPlays::Update()
 	}
 	else if (Roll < 0.38f)
 	{
-		Hold(EKeys::RightMouseButton, W.Rng.FRandRange(0.2f, 1.4f)); // a charge, released early or late
+		// the charged heavy: both buttons together, in either order
+		const bool bHeavyFirst = W.Rng.FRand() < 0.5f;
+		Tap(bHeavyFirst ? EKeys::RightMouseButton : EKeys::LeftMouseButton);
+		Tap(bHeavyFirst ? EKeys::LeftMouseButton : EKeys::RightMouseButton);
 	}
 	else if (Roll < 0.56f)
 	{

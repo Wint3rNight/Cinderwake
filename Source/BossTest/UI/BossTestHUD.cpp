@@ -7,6 +7,9 @@
 #include "EngineUtils.h"
 #include "Engine/Canvas.h"
 #include "Player/PlayerCharacter.h"
+#include "CommonInputSubsystem.h"
+#include "Settings/CinderBindings.h"
+#include "Settings/CinderSettings.h"
 
 FHealthBarLayout LayoutHealthBar(float Current, float Max, float BaseMax, float PixelsPerPoint)
 {
@@ -69,6 +72,7 @@ void ABossTestHUD::DrawHUD()
 	}
 	DrawBossBar();
 	DrawEncounter();
+	DrawFinisherPrompt();
 	const APlayerCharacter* Player = Cast<APlayerCharacter>(GetOwningPawn());
 	if (!Player || !Player->GetCombatant())
 	{
@@ -233,4 +237,34 @@ void ABossTestHUD::DrawEncounter()
 	{
 		DrawRect(FLinearColor(0.f, 0.f, 0.f, Fade), 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
 	}
+}
+
+void ABossTestHUD::DrawFinisherPrompt()
+{
+	// While a press would finish him (his chest glows), and until the player has landed one finishing blow: the button
+	// for the device in use and what it does, under the centre of the screen, fading with the glow.
+	const ABossCharacter* Boss = CachedBoss.Get();
+	const UCinderSettings* Settings = UCinderSettings::Get();
+	if (!Boss || !Canvas || !GEngine || !Settings || Settings->HasLandedFinisher() || Boss->GetFinisherGlow() <= 0.f)
+	{
+		return;
+	}
+	bool bPad = false;
+	const APlayerController* PC = GetOwningPlayerController();
+	if (const UCommonInputSubsystem* Input = PC ? UCommonInputSubsystem::Get(PC->GetLocalPlayer()) : nullptr)
+	{
+		bPad = Input->GetCurrentInputType() == ECommonInputType::Gamepad;
+	}
+	const FKey Key = Settings->GetBindings().Get(ECinderAction::Light, bPad ? EBindSlot::Pad : EBindSlot::Key);
+	const FString Text = FString::Printf(TEXT("%s   Finishing blow"), *CinderKeyLabel(Key).ToString());
+	UFont* Font = GEngine->GetMediumFont();
+	const float Scale = 1.4f;
+	float W = 0.f;
+	float H = 0.f;
+	GetTextSize(Text, W, H, Font, Scale);
+	const float Alpha = Boss->GetFinisherGlow();
+	const float X = (Canvas->ClipX - W) * 0.5f;
+	const float Y = Canvas->ClipY * 0.64f;
+	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.45f * Alpha), X - 18.f, Y - 8.f, W + 36.f, H + 16.f);
+	DrawText(Text, FLinearColor(1.f, 0.85f, 0.6f, Alpha), X, Y, Font, Scale);
 }

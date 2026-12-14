@@ -73,6 +73,7 @@ void UCinderSettings::SetToDefaults()
 	bInvertY = false;
 	bScreenShake = true;
 	bSeenControls = false;
+	bLandedFinisher = false;
 	Bindings = FCinderBindings::Defaults();
 	OnBindingsChanged.Broadcast();
 }

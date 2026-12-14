@@ -74,6 +74,7 @@ public:
 private:
 	void DrawBossBar();
 	void DrawEncounter();
+	void DrawFinisherPrompt();
 
 	TWeakObjectPtr<class ABossCharacter> CachedBoss;
 	FDamageTrail BossTrail;

@@ -1005,6 +1005,27 @@ bool FAttackDataStaggerWindows::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataStaggerRate, "BossTest.Data.StaggerRate", AttackDataTestFlags)
+bool FAttackDataStaggerRate::RunTest(const FString& Parameters)
+{
+	// His stagger bar (section 9), set from the 2026-12-14 playtest's hits replayed through the rules
+	// (Docs/tools/poise_replay.py): about one stagger every minute and a half for that play. Phase one 750; phase two
+	// 550, since you hit far less there; both draining 5/s once 5 s pass without poise damage.
+	const ABossCharacter* Boss = BossDefaults();
+	if (!TestTrue(TEXT("BP_Sevarog"), Boss && Boss->GetCombatant()))
+	{
+		return false;
+	}
+	const UCombatantComponent* C = Boss->GetCombatant();
+	TestEqual(TEXT("phase one: 750"), C->PoiseThreshold, 750.f, 0.001f);
+	TestEqual(TEXT("phase two: 550"), Boss->PhaseTwoPoiseThreshold, 550.f, 0.001f);
+	TestEqual(TEXT("draining 5/s"), C->PoiseDecayRate, 5.f, 0.001f);
+	TestEqual(TEXT("once 5 s pass without poise damage"), C->PoiseDecayDelay, 5.f, 0.001f);
+	// The finishing blow's cue on his chest is bright enough to see in daylight (it was 40 cd and went unnoticed).
+	TestTrue(TEXT("a bright finisher glow: 160 cd or more"), Boss->FinisherGlowIntensity >= 160.f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataPhaseTwoPunishLadder, "BossTest.Data.PhaseTwoPunishLadder", AttackDataTestFlags)
 bool FAttackDataPhaseTwoPunishLadder::RunTest(const FString& Parameters)
 {

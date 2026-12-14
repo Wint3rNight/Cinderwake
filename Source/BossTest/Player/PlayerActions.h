@@ -18,10 +18,10 @@ struct FPlayerTuning
 	float StaminaMax = 150.f;
 
 	UPROPERTY(EditAnywhere, Category = "Stamina", meta = (ToolTip = "Per second"))
-	float StaminaRegenRate = 40.f;
+	float StaminaRegenRate = 45.f;
 
-	UPROPERTY(EditAnywhere, Category = "Stamina", meta = (ToolTip = "Seconds after an action chain ends"))
-	float StaminaRegenDelay = 0.6f;
+	UPROPERTY(EditAnywhere, Category = "Stamina", meta = (ToolTip = "Seconds after an action ends before stamina comes back (0: at once, as in Dark Souls). A dodge counts as ended once you're free to act (Dodge Lock)"))
+	float StaminaRegenDelay = 0.f;
 
 	UPROPERTY(EditAnywhere, Category = "Stamina", meta = (ToolTip = "Seconds after the action that emptied the bar"))
 	float ExhaustedRegenDelay = 1.2f;
@@ -97,6 +97,9 @@ struct FPlayerTuning
 
 	UPROPERTY(EditAnywhere, Category = "Charged heavy", meta = (ToolTip = "Stamina on top of the heavy's own cost"))
 	float ChargeExtraCost = 12.f;
+
+	UPROPERTY(EditAnywhere, Category = "Charged heavy", meta = (ToolTip = "Light and heavy pressed within this many seconds of each other, in either order, give the charged heavy. Keep it under the heavy's decision point and Light 1's hit (both 0.15 s in)"))
+	float ChordWindow = 0.10f;
 
 	UPROPERTY(EditAnywhere, Category = "Sprint attack", meta = (ToolTip = "Seconds of sprinting before a light becomes the sprint attack"))
 	float SprintAttackAfter = 0.25f;
@@ -188,7 +191,7 @@ enum class EPlayerCommand : uint8
 	PlayHitReact,
 	PlayKnockdown,
 	PlayDeath,
-	BeginCharge,        // still holding RMB at the heavy's cocked pose: switch to the charged heavy
+	BeginCharge,        // the chord's heavy at its decision point: switch to the charged heavy
 	StartSprintAttack,
 	StartGuard,
 	StopGuard,
@@ -215,7 +218,6 @@ struct FPlayerFrame
 	bool bSprintHeld = false;
 	bool bAttackRunning = false;    // UAttackComponent::IsAttacking()
 	bool bChainOpen = false;        // the running attack's sample
-	bool bHeavyHeld = false;        // RMB is down (the charge)
 	bool bGuardHeld = false;        // the guard key is down
 	bool bGuardPressed = false;     // ...and went down this frame (only a fresh press opens a perfect window)
 	bool bAtChargeBranch = false;   // the heavy is held at its cocked pose, waiting for the charge decision (UAttackComponent::IsAtBranch)
@@ -269,6 +271,7 @@ private:
 	bool TryStartBuffered(const FPlayerFrame& Frame, FPlayerCommands& Out);
 	// From the running attack's chain point: the held light continues its line, the held heavy is the normal heavy.
 	bool TryStartChained(EPlayerInput Input, const FPlayerFrame& Frame, FPlayerCommands& Out);
+	bool TryChord(EPlayerInput Input);
 	bool TryStartAttack(float Cost, FPlayerCommands& Out);
 	// A light or heavy becomes the finishing blow while Frame.bRiposteReady: no stamina spent, but not while exhausted.
 	bool TryStartRiposte(const FPlayerFrame& Frame, FPlayerCommands& Out);
@@ -297,6 +300,11 @@ private:
 	bool bSprinting = false;
 	float SprintTime = 0.f;       // since the sprint started
 	bool bChargeable = false;     // the running attack is a normal heavy that can still become a charge
+	float SinceLightPress = 100.f; // since light was last pressed, for the chord
+	float SinceHeavyPress = 100.f;
+	int32 AttackPresses = 0;      // light and heavy presses so far, numbering them
+	int32 ChordPress = -1;        // the press that made a chord: the heavy started from it charges
+	bool bChordUpgrade = false;   // the chord came while its Light 1 was starting: the heavy takes its place next tick
 	float BlockStunTime = 0.f;    // this block-stun's length
 	bool bPerfectWindow = false;  // a fresh press raised the guard and its window is still open
 	float PerfectWindowAge = 0.f; // since that press

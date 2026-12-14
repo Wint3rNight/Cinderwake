@@ -11,6 +11,10 @@ void FPlayerActions::Press(EPlayerInput Input)
 {
 	// Sorted the moment it's pressed, so even a long frame right after the click can't lose it.
 	const bool bAttackInput = Input == EPlayerInput::Light || Input == EPlayerInput::Heavy;
+	if (bAttackInput && TryChord(Input))
+	{
+		return;
+	}
 	if (State == EPlayerState::Attacking)
 	{
 		if (bAttackInput)
@@ -95,6 +99,53 @@ void FPlayerActions::Press(EPlayerInput Input)
 	Buffer.Press(Input);
 }
 
+// Light and heavy pressed together (within ChordWindow, in either order) are one press: the charged heavy. True if
+// this press completed a chord, which then took the place of the first press.
+bool FPlayerActions::TryChord(EPlayerInput Input)
+{
+	const bool bLight = Input == EPlayerInput::Light;
+	++AttackPresses;
+	const float SinceOther = bLight ? SinceHeavyPress : SinceLightPress;
+	(bLight ? SinceLightPress : SinceHeavyPress) = 0.f;
+	if (SinceOther > Tuning.ChordWindow + TimeSlack)
+	{
+		return false;
+	}
+	SinceLightPress = SinceHeavyPress = 100.f; // used up: a third press starts afresh
+	// A press still waiting (held for a chain point or the dodge's lock, or in the buffer) is newer than the running
+	// attack, so if there is one, it's the chord's first press: it becomes the heavy, and that heavy charges.
+	if (Held == EPlayerInput::Light || Held == EPlayerInput::Heavy)
+	{
+		Held = EPlayerInput::Heavy;
+		HeldAge = 0.f;
+		bChainQueued = false;
+		ChordPress = AttackPresses;
+		return true;
+	}
+	if (Buffer.Peek() == EPlayerInput::Light || Buffer.Peek() == EPlayerInput::Heavy)
+	{
+		Buffer.Press(EPlayerInput::Heavy);
+		ChordPress = AttackPresses;
+		return true;
+	}
+	if (State == EPlayerState::Attacking && StateTime <= Tuning.ChordWindow + TimeSlack)
+	{
+		// Otherwise the first press already started its attack.
+		if (Line == EAttackLine::Heavy)
+		{
+			bChargeable = true; // heavy 1: it charges at its decision point
+			return true;
+		}
+		if (Line == EAttackLine::Light && LightIndex == 0)
+		{
+			bChordUpgrade = true; // Light 1: taken back before its hit, the heavy in its place (Tick)
+			ChordPress = AttackPresses;
+			return true;
+		}
+	}
+	return false; // the first press was dropped: this one goes on as itself
+}
+
 void FPlayerActions::ApplyTuning()
 {
 	Stamina.Max = Tuning.StaminaMax;
@@ -124,6 +175,10 @@ void FPlayerActions::Reset()
 	bLastPastActive = false;
 	LastTimeToFree = 100.f;
 	bChargeable = false;
+	bChordUpgrade = false;
+	ChordPress = -1;
+	SinceLightPress = SinceHeavyPress = 100.f;
+	AttackPresses = 0;
 	SprintTime = 0.f;
 	BlockStunTime = 0.f;
 	bPerfectWindow = false;
@@ -156,7 +211,8 @@ bool FPlayerActions::CouldRiposte() const
 
 void FPlayerActions::Enter(EPlayerState NewState)
 {
-	// Attacks and dodges chain into each other without regenerating; the delay starts when the chain ends.
+	// Attacks and dodges chain into each other without regenerating; regeneration starts when the chain ends (a dodge
+	// ends for this at its lock, see Tick).
 	const bool bAction = NewState == EPlayerState::Attacking || NewState == EPlayerState::Dodging;
 	if (bAction && !bBusy)
 	{
@@ -333,7 +389,8 @@ bool FPlayerActions::TryStartBuffered(const FPlayerFrame& Frame, FPlayerCommands
 		Out.Add(bDodgeHeavy ? EPlayerCommand::StartDodgeHeavy : EPlayerCommand::StartHeavy);
 		Line = bDodgeHeavy ? EAttackLine::Slam : EAttackLine::Heavy;
 		bChainQueued = false;
-		bChargeable = !bDodgeHeavy && Frame.bHeavyHeld; // charges only while RMB stays down from here
+		bChargeable = !bDodgeHeavy && ChordPress == AttackPresses; // started from a chord: it charges
+		ChordPress = -1;
 		Buffer.Consume();
 		Enter(EPlayerState::Attacking);
 		return true;
@@ -383,6 +440,8 @@ FPlayerCommands FPlayerActions::Tick(const FPlayerFrame& Frame)
 	Stamina.Tick(Dt);
 	StateTime += Dt;
 	SinceDodge += Dt;
+	SinceLightPress += Dt;
+	SinceHeavyPress += Dt;
 	if (bSprinting)
 	{
 		SprintTime += Dt;
@@ -484,9 +543,26 @@ FPlayerCommands FPlayerActions::Tick(const FPlayerFrame& Frame)
 			break;
 
 		case EPlayerState::Attacking:
-			if (bChargeable && !Frame.bHeavyHeld)
+			if (bChordUpgrade)
 			{
-				bChargeable = false; // released since this heavy started: a press now queues a heavy, it doesn't charge this one
+				bChordUpgrade = false;
+				// The chord took Light 1 back before its hit: its stamina returns, and the heavy starts in its place,
+				// charging at its decision point. (Exhausted by the light, the light just goes on.)
+				if (!Stamina.bExhausted)
+				{
+					Stamina.Current = FMath::Min(Stamina.Max, Stamina.Current + (Costs.Lights.IsValidIndex(0) ? Costs.Lights[0] : 0.f));
+					if (TryStartAttack(Costs.Heavy, Out))
+					{
+						Out.Add(EPlayerCommand::StartHeavy);
+						Line = EAttackLine::Heavy;
+						Held = EPlayerInput::None;
+						bChainQueued = false;
+						bChargeable = true;
+						ChordPress = -1;
+						Enter(EPlayerState::Attacking);
+						break;
+					}
+				}
 			}
 			if (bChargeable && Frame.bAttackRunning && Frame.bAtChargeBranch)
 			{
@@ -543,6 +619,13 @@ FPlayerCommands FPlayerActions::Tick(const FPlayerFrame& Frame)
 			break;
 
 		case EPlayerState::Dodging:
+			// Once you're free to act, the dodge is over as far as stamina goes: its tail regenerates. A new action
+			// started from here takes it back at once (Enter).
+			if (bBusy && Reached(StateTime, Tuning.DodgeLock))
+			{
+				Stamina.EndAction();
+				bBusy = false;
+			}
 			if (Frame.bGuardPressed && Held != EPlayerInput::None)
 			{
 				Held = EPlayerInput::None; // a fresh guard press takes back a held attack here too
@@ -705,6 +788,8 @@ FPlayerCommands FPlayerActions::OnHit(bool bKnockdown)
 	DropGuard(Out); // an unblocked hit (from behind, a projectile) drops a raised guard
 	ClearPerfectWindow();
 	bChargeable = false;
+	bChordUpgrade = false;
+	ChordPress = -1;
 	switch (State)
 	{
 	case EPlayerState::Attacking:
@@ -893,7 +978,8 @@ bool FPlayerActions::TryStartChained(EPlayerInput Input, const FPlayerFrame& Fra
 		Out.Add(bSecond ? EPlayerCommand::ChainHeavyTwo : EPlayerCommand::ChainHeavy);
 		Line = bSecond ? EAttackLine::Heavy2 : EAttackLine::Heavy;
 		bChainQueued = false;
-		bChargeable = !bSecond && Frame.bHeavyHeld; // heavy 1 still down since the press can charge
+		bChargeable = !bSecond && ChordPress == AttackPresses; // heavy 1 from a chord charges
+		ChordPress = -1;
 		Enter(EPlayerState::Attacking);
 		return true;
 	}
