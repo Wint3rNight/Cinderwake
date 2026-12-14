@@ -148,8 +148,10 @@ bool FSettingsSavedTest::RunTest(const FString& Parameters)
 	const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Automation") / TEXT("CinderSettingsTest.ini"));
 	IFileManager::Get().Delete(*File);
 
-	// These objects aren't the game's settings, so changing them changes nothing on screen.
+	// These objects aren't the game's settings, so changing them changes nothing on screen. A new object copies whatever
+	// this machine's settings file holds, so it starts from the defaults, the way a first-time player's would.
 	UCinderSettings* Saved = NewObject<UCinderSettings>(GetTransientPackage());
+	Saved->SetToDefaults();
 	Saved->SetBrightness(70);
 	Saved->SetMotionBlur(false);
 	Saved->SetVolume(ECinderVolume::Master, 55);

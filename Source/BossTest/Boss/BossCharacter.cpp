@@ -205,7 +205,8 @@ void ABossCharacter::BeginPlay()
 			UE_LOG(LogBossTest, Log, TEXT("%s"), *Line);
 		}
 	};
-	IntroLength = IntroClip ? IntroClip->GetPlayLength() : 0.5f;
+	// The intro: rising from his kneel (the wake clip from its kneel to its end), or the intro clip when there's none.
+	IntroLength = WakeClip ? FMath::Max(0.1f, (WakeUntil - DormantPoseAt) / FMath::Max(WakeRate, 0.1f)) : (IntroClip ? IntroClip->GetPlayLength() : 0.5f);
 
 	ApplyPhaseValues(1);
 	Combatant->State.Health.Floor = PhaseTransitionHealth();
@@ -220,7 +221,18 @@ void ABossCharacter::StartIntro()
 {
 	// Nobody can be hurt during the intro.
 	Combatant->State.bImmune = true;
-	PlayClip(IntroClip, IntroRate, 0.2f, 0.4f);
+	if (WakeClip)
+	{
+		// He rises from his kneel: the clip plays on from the pose he waited in, his head thrown back as it ends.
+		if (UAnimMontage* Rise = PlayClipEased(WakeClip, WakeRate * IntroRate, 0.15f, 0.4f))
+		{
+			GetMesh()->GetAnimInstance()->Montage_SetPosition(Rise, DormantPoseAt);
+		}
+	}
+	else
+	{
+		PlayClip(IntroClip, IntroRate, 0.2f, 0.4f);
+	}
 	UE_LOG(LogBossTest, Log, TEXT("Sevarog: intro (%.2f s)"), IntroLength / IntroRate);
 }
 
@@ -303,6 +315,11 @@ void ABossCharacter::Tick(float DeltaSeconds)
 	case EBossState::Intro:
 		if (States.GetStateTime() >= IntroLength / IntroRate)
 		{
+			// The rise ends at Wake Until; the clip goes on lifting him off the floor, so it blends out here.
+			if (UAnimInstance* Anim = GetMesh()->GetAnimInstance(); WakeClip && Anim && ClipMontage && Anim->Montage_IsActive(ClipMontage))
+			{
+				Anim->Montage_Stop(0.4f, ClipMontage);
+			}
 			States.Complete(bAIEnabled ? EBossState::Evaluate : EBossState::Paused, TEXT("intro over"));
 		}
 		break;
@@ -539,6 +556,13 @@ void ABossCharacter::OnStateChanged(EBossState From, EBossState To)
 		break;
 	default:
 		break;
+	}
+
+	// Interrupted before he sent them: the souls the orb shot was about to send stay with him.
+	if (To == EBossState::Stagger || To == EBossState::CastBroken || To == EBossState::Transformation || To == EBossState::Dead
+		|| To == EBossState::Dormant)
+	{
+		Delivery->CancelScheduledSouls();
 	}
 
 	// Entering a state.

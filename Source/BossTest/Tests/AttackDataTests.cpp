@@ -507,7 +507,11 @@ bool FAttackDataPhaseTwoChains::RunTest(const FString& Parameters)
 		{ TEXT("AerialExecution"), 0.5f, 0.8f, 0.4f, 0.f }, { TEXT("SoulEruption"), 0.7f, 0.8f, 0.f, 0.f }, { TEXT("HarvestedSouls"), 0.3f, 0.7f, 1.0f, 0.8f },
 		{ TEXT("TheHarvest"), 0.6f, 0.3f, 0.f, 0.f }, { TEXT("SoulStep"), 0.5f, 0.5f, 0.f, 0.f },
 	};
-	TestEqual(TEXT("eleven phase-two moves"), Boss->PhaseTwoActions.Num(), 11);
+	TestEqual(TEXT("twelve phase-two moves"), Boss->PhaseTwoActions.Num(), 12);
+	const FBossAction* Shot = Find(TEXT("OrbShot"));
+	TestTrue(TEXT("the orb shot: flagged, no weights (he never picks it), it ends alone"), Shot && Shot->bOrbShot && Shot->Chains.Num() == 0
+		&& Shot->Weights.Close == 0.f && Shot->Weights.Medium == 0.f && Shot->Weights.Far == 0.f && Shot->Weights.Extreme == 0.f);
+	TestEqual(TEXT("and it's his only one"), Boss->PhaseTwoActions.FilterByPredicate([](const FBossAction& A) { return A.bOrbShot; }).Num(), 1);
 	for (const FWeights& W : Table)
 	{
 		const FBossAction* A = Find(W.Name);
@@ -791,8 +795,18 @@ bool FAttackDataSoulMoves::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("Harvested Souls: the cast is a short opening now (%.2f s in all, %.2f s recovery)"), T.Total(), T.Recovery),
 			T.Recovery <= 1.5f && T.Total() <= 3.f);
 		TestTrue(TEXT("Harvested Souls: they lead where you're heading, the second of two curves in"), Souls->DeliveryLeadMax > 0.f && Souls->SoulArcDegrees > 0.f);
-		TestTrue(TEXT("Harvested Souls: a steady 11 m/s, homing at 360 deg/s until 2 m from you, reach 45 m"),
-			Souls->DeliverySpeed == 1100.f && Souls->SoulHomingRate == 360.f && Souls->SoulCommitDistance == 200.f && Souls->DeliveryReach == 4500.f);
+		TestTrue(TEXT("Harvested Souls: a steady 15 m/s, homing at 420 deg/s until 2.2 m from you, reach 45 m"),
+			Souls->DeliverySpeed == 1500.f && Souls->SoulHomingRate == 420.f && Souls->SoulCommitDistance == 220.f && Souls->DeliveryReach == 4500.f);
+	}
+	// The orb shot sends them: he points the hammer at you, the souls he chose brighten through the whole gesture and fly
+	// as the point lands. A gesture long enough to read, and no hit of its own.
+	const UAttackDefinition* Shot = Load(TEXT("DA_OrbShot"));
+	if (TestTrue(TEXT("the orb shot: the pointing gesture, with no sweep, damage or delivery of its own"), Shot && Shot->Clip
+		&& Shot->Clip->GetName() == TEXT("Emote_Pointing_MC_T3") && Shot->SocketStart.IsNone() && Shot->Damage == 0.f && Shot->Delivery == EAttackDelivery::None))
+	{
+		const FAttackTiming T = Shot->GetTiming();
+		TestTrue(FString::Printf(TEXT("the orb shot: a %.2f s windup (0.6-0.8, the souls' tell), a short recovery (%.2f s)"), T.Windup, T.Recovery),
+			T.Windup >= 0.6f && T.Windup <= 0.8f && T.Recovery <= 0.6f);
 	}
 	// His magic has a body you can see: each soul and each Soul Mark shot is a ball close to its hit size, and Soul
 	// Siphon's tether is a line from his hand to you.
@@ -1023,6 +1037,27 @@ bool FAttackDataStaggerRate::RunTest(const FString& Parameters)
 	TestEqual(TEXT("once 5 s pass without poise damage"), C->PoiseDecayDelay, 5.f, 0.001f);
 	// The finishing blow's cue on his chest is bright enough to see in daylight (it was 40 cd and went unnoticed).
 	TestTrue(TEXT("a bright finisher glow: 160 cd or more"), Boss->FinisherGlowIntensity >= 160.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataHitLooks, "BossTest.Data.HitLooks", AttackDataTestFlags)
+bool FAttackDataHitLooks::RunTest(const FString& Parameters)
+{
+	// Your hits on him: his own look in each phase (ash and embers, then soul), never Feng Mao's sparkle burst, and
+	// smaller than it was.
+	const ABossCharacter* Boss = BossDefaults();
+	if (!TestTrue(TEXT("BP_Sevarog"), Boss && Boss->GetCombatant()))
+	{
+		return false;
+	}
+	auto NoSparkle = [](const TArray<TObjectPtr<UParticleSystem>>& Effects)
+	{
+		return Effects.Num() > 0 && !Effects.ContainsByPredicate([](const UParticleSystem* E) { return !E || E->GetName().Contains(TEXT("FengMao")); });
+	};
+	TestTrue(TEXT("phase one: his own hit look, not Feng Mao's sparkle"), NoSparkle(Boss->PhaseOneHitEffects));
+	TestTrue(TEXT("phase two: his own too"), NoSparkle(Boss->PhaseTwoHitEffects));
+	TestTrue(TEXT("and they differ (he's losing his form)"), Boss->PhaseOneHitEffects != Boss->PhaseTwoHitEffects);
+	TestTrue(TEXT("smaller than the old look (under half the attack's scale)"), Boss->GetCombatant()->OwnHitEffectScale > 0.f && Boss->GetCombatant()->OwnHitEffectScale < 0.5f);
 	return true;
 }
 

@@ -60,6 +60,7 @@ struct FLifeWatch
 	bool bSawFraming = false;
 	float LongestTransformation = 0.f;
 	float PhaseOneGlide = 0.f;
+	bool bCheckedKneel = false;
 };
 
 // Dormant until you come close, the intro, a real heavy that takes him to 60%, the whole transformation, phase two,
@@ -95,11 +96,17 @@ bool FWatchLifecycle::Update()
 	auto Next = [&](int32 Phase) { W.Phase = Phase; W.PhaseStart = Now; };
 	switch (W.Phase)
 	{
-	case 0: // dormant while you stay at the entrance
-		if (!Boss->IsDormant() || !Boss->IsHidden() || Flow.GetStage() != EEncounterStage::Dormant)
+	case 0: // dormant while you stay at the entrance: kneeling in plain sight, solid, nothing hurts him
+		if (!Boss->IsDormant() || Flow.GetStage() != EEncounterStage::Dormant)
 		{
-			Test->AddError(TEXT("he should start dormant and hidden"));
+			Test->AddError(TEXT("he should start dormant"));
 			return true;
+		}
+		if (Now - W.PhaseStart >= 0.5 && !W.bCheckedKneel)
+		{
+			W.bCheckedKneel = true;
+			Test->TestTrue(TEXT("he's there from the start, kneeling"), Boss->IsKneeling());
+			Test->TestTrue(TEXT("solid, and nothing hurts him yet"), Boss->GetActorEnableCollision() && Boss->GetCombatant()->State.bImmune);
 		}
 		if (Now - W.PhaseStart >= 1.0)
 		{
@@ -234,7 +241,7 @@ bool FWatchLifecycle::Update()
 		Test->TestEqual(TEXT("phase one's glide"), Boss->GetLiveGlideSpeed(), W.PhaseOneGlide);
 		Test->TestEqual(TEXT("no darkening"), Boss->GetDarkenAlpha(), 0.f);
 		Test->TestEqual(TEXT("no transformation effects"), Boss->GetTransformationEffectCount(), 0);
-		Test->TestTrue(TEXT("hidden until you come close"), Boss->IsHidden());
+		Test->TestTrue(TEXT("kneeling again until you come close"), !Boss->IsHidden() && Boss->IsDormant());
 		Test->TestEqual(TEXT("your health is full"), Player->GetCombatant()->State.Health.Current, Player->GetCombatant()->State.Health.BaseMax, 0.5f);
 		Test->TestTrue(TEXT("the encounter is dormant"), Flow.GetStage() == EEncounterStage::Dormant);
 		Test->TestEqual(TEXT("a second attempt"), Flow.GetAttempt(), 2);

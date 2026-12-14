@@ -27,7 +27,7 @@ struct FPhaseTwoWatch
 	bool bLineAfterSnap = false; // the line still showed after the tether snapped
 };
 
-// After a forced transformation he has phase two's eleven moves: each, forced with you placed in its range, reaches its
+// After a forced transformation he has phase two's twelve moves (the orb shot included): each, forced with you placed in its range, reaches its
 // hit window and ends by itself. The Finale leaves the floor and leaves him exposed; Soul Mark's shot shows as a ball;
 // Soul Siphon's tether shows as a line from his hand to you and drains you up close, and a second one finds its tether
 // (and its line) gone when you run past 10 m. A reset brings phase one's moves back.
@@ -72,7 +72,7 @@ bool FWatchPhaseTwo::Update()
 		{
 			return false;
 		}
-		Test->TestEqual(TEXT("phase two's eleven moves"), Boss->GetActionCount(), 11);
+		Test->TestEqual(TEXT("phase two's twelve moves"), Boss->GetActionCount(), 12);
 		Test->TestEqual(TEXT("its first is Soul Cleave"), Boss->Actions.Num() > 0 ? Boss->Actions[0].Name : NAME_None, FName(TEXT("SoulCleave")));
 		Test->TestEqual(TEXT("phase two's poise"), Boss->GetCombatant()->State.Poise.Threshold, Boss->PhaseTwoPoiseThreshold);
 		W.Timeouts = Boss->GetStates().GetTimeoutCount();
@@ -227,7 +227,7 @@ struct FPhaseTwoFightWatch
 };
 
 // Phase two on his own: after the transformation he fights an immune player moved between the bands every few seconds,
-// and every one of phase two's eleven moves comes up, at least one combo plays, and nothing times out. Logs how often he
+// and every one of phase two's twelve moves comes up, at least one combo plays, and nothing times out. Logs how often he
 // picked each move.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FPhaseTwoFights, FAutomationTestBase*, Test, TSharedRef<FPhaseTwoFightWatch>, Watch);
 bool FPhaseTwoFights::Update()
@@ -287,7 +287,7 @@ bool FPhaseTwoFights::Update()
 			: Name == TEXT("DA_ExecutionersFinale") ? TEXT("ExecutionersFinale") : Name == TEXT("DA_SoulMarkPhaseTwo") ? TEXT("SoulMark")
 			: Name == TEXT("DA_AerialExecution") ? TEXT("AerialExecution") : Name == TEXT("DA_SoulEruption") ? TEXT("SoulEruption")
 			: Name == TEXT("DA_HarvestedSouls") ? TEXT("HarvestedSouls") : Name == TEXT("DA_Harvest1") ? TEXT("TheHarvest")
-			: Name.StartsWith(TEXT("DA_SoulStep")) ? TEXT("SoulStep") : FString();
+			: Name.StartsWith(TEXT("DA_SoulStep")) ? TEXT("SoulStep") : Name == TEXT("DA_OrbShot") ? TEXT("OrbShot") : FString();
 		if (!Move.IsEmpty())
 		{
 			++W.Uses.FindOrAdd(Move);
@@ -316,7 +316,7 @@ bool FPhaseTwoFights::Update()
 		++W.Spot;
 		W.NextMove = Now + 4.0;
 	}
-	const bool bAll = W.Uses.Num() == 11;
+	const bool bAll = W.Uses.Num() == 12;
 	if (!bAll && Now - W.FightStart < 180.0)
 	{
 		return false;
@@ -329,7 +329,7 @@ bool FPhaseTwoFights::Update()
 	Test->AddInfo(FString::Printf(TEXT("phase two in %.0f s: %s"), Now - W.FightStart, *Counts));
 	UE_LOG(LogBossTest, Display, TEXT("BossTest: phase two moves in %.0f s: %s"), Now - W.FightStart, *Counts);
 	for (const TCHAR* Move : { TEXT("SoulCleave"), TEXT("ReapingCross"), TEXT("SoulSiphon"), TEXT("HarvestersPursuit"), TEXT("ExecutionersFinale"), TEXT("SoulMark"),
-		TEXT("AerialExecution"), TEXT("SoulEruption"), TEXT("HarvestedSouls"), TEXT("TheHarvest"), TEXT("SoulStep") })
+		TEXT("AerialExecution"), TEXT("SoulEruption"), TEXT("HarvestedSouls"), TEXT("TheHarvest"), TEXT("SoulStep"), TEXT("OrbShot") })
 	{
 		Test->TestTrue(FString::Printf(TEXT("he used %s on his own"), Move), W.Uses.Contains(Move));
 	}
@@ -354,6 +354,7 @@ struct FSoulMovesWatch
 	float LastHealth = 0.f;
 	TArray<double> HitTimes;   // when your health dropped, while souls were on their way
 	double CastWorld = 0.0;    // world seconds the souls' cast was forced
+	float ShotWindup = 0.f;    // the orb shot's windup: its soul should fly as it ends
 };
 
 // His soul moves against a player who can be hit: Soul Eruption's burst catches you behind him and leaves him exposed;
@@ -578,7 +579,69 @@ bool FWatchSoulMoves::Update()
 		PlayerCombat->State.bImmune = true;
 		Next();
 		return false;
-	case 8: // a cast stopped before its hit window: the new souls fade, his three stay
+	case 8: // the orb shot: he points, and the soul flies as the point lands, not before
+		if (!W.bReleased)
+		{
+			if (!SmokeBossReady(Boss))
+			{
+				return Now - W.StepStart > 8.0 ? (Test->AddError(TEXT("he was never ready for the orb shot")), true) : false;
+			}
+			PlaceSmokePlayer(Player, Boss, 900.f, 0.f);
+			W.ReleasedBefore = Delivery->GetSoulsReleased();
+			W.bReleased = Boss->SendSoulsNow(1) == 1;
+			W.ShotWindup = Boss->GetAttacks()->GetCurrent() ? Boss->GetAttacks()->GetCurrent()->GetTiming().Windup : 0.f;
+			W.StepStart = Now;
+			return !W.bReleased ? (Test->AddError(TEXT("no orb shot")), true) : false;
+		}
+		if (Delivery->GetSoulsReleased() == W.ReleasedBefore)
+		{
+			return Now - W.StepStart > 3.0 ? (Test->AddError(TEXT("the orb shot's soul never flew")), true) : false;
+		}
+		{
+			const UAttackDefinition* Now_ = Boss->GetAttacks()->GetCurrent();
+			const float At = Boss->GetAttacks()->GetElapsed();
+			Test->TestTrue(FString::Printf(TEXT("it flew %.2f s into the orb shot, as the point landed (%.2f s), not before"), At, W.ShotWindup),
+				Now_ && Now_->GetName() == TEXT("DA_OrbShot") && At >= W.ShotWindup - 0.05f && At <= W.ShotWindup + 0.10f);
+		}
+		Test->TestEqual(TEXT("two left circling him"), Delivery->GetCirclingSouls(), 2);
+		W.bReleased = false;
+		Next();
+		return false;
+	case 9: // staggered while pointing: the soul he chose stays with him
+		if (!W.bReleased)
+		{
+			// (past the short pause after his last move: a pause can't go straight into an attack)
+			if (!SmokeBossReady(Boss) || Boss->GetStates().GetState() == EBossState::Neutral)
+			{
+				return Now - W.StepStart > 8.0 ? (Test->AddError(TEXT("he never finished the orb shot")), true) : false;
+			}
+			W.ReleasedBefore = Delivery->GetSoulsReleased();
+			W.bReleased = Boss->SendSoulsNow(1) == 1;
+			W.StepStart = Now;
+			return !W.bReleased ? (Test->AddError(TEXT("no second orb shot")), true) : false;
+		}
+		if (!W.bStaggered)
+		{
+			if (Boss->GetAttacks()->GetElapsed() >= 0.3f)
+			{
+				Test->TestEqual(TEXT("mid-point: one about to fly"), Delivery->GetReadySouls(), 1);
+				Boss->ForceStagger();
+				W.bStaggered = true;
+				W.StepStart = Now;
+			}
+			return Now - W.StepStart > 3.0 ? (Test->AddError(TEXT("the orb shot never got going")), true) : false;
+		}
+		if (Now - W.StepStart < 1.0)
+		{
+			return false;
+		}
+		Test->TestEqual(TEXT("staggered before he sent it: no soul flew"), Delivery->GetSoulsReleased(), W.ReleasedBefore);
+		Test->TestEqual(TEXT("both back, ready to go"), Delivery->GetReadySouls(), 2);
+		W.bReleased = false;
+		W.bStaggered = false;
+		Next();
+		return false;
+	case 10: // a cast stopped before its hit window: the new souls fade, his two stay
 		if (!W.bForced)
 		{
 			Force(TEXT("HarvestedSouls"), 900.f, 0.f);
@@ -599,8 +662,8 @@ bool FWatchSoulMoves::Update()
 		{
 			return false;
 		}
-		Test->TestEqual(TEXT("the cast cut short: back to his three"), Delivery->GetCirclingSouls(), 3);
-		Test->TestEqual(TEXT("and the faded ones' balls are gone"), Delivery->GetSoulBalls(), 3);
+		Test->TestEqual(TEXT("the cast cut short: back to his two"), Delivery->GetCirclingSouls(), 2);
+		Test->TestEqual(TEXT("and the faded ones' balls are gone"), Delivery->GetSoulBalls(), 2);
 		PlayerCombat->State.bImmune = true;
 		Boss->ToggleAI();
 		return true;
@@ -674,7 +737,8 @@ namespace
 	// running away only once he starts an attack. Leg 4 is his transformation.
 	enum class ERunnerLeg : uint8 { Run, Sprint, Evade };
 	ERunnerLeg RunnerLegKind(int32 Leg) { return Leg == 1 || Leg == 5 ? ERunnerLeg::Run : Leg == 2 || Leg == 6 ? ERunnerLeg::Sprint : ERunnerLeg::Evade; }
-	float RunnerLegSeconds(int32 Leg) { return RunnerLegKind(Leg) == ERunnerLeg::Evade ? 40.f : 30.f; }
+	// The evade leg runs longer: its checks judge what share of his swings catch you, which needs more than a handful.
+	float RunnerLegSeconds(int32 Leg) { return RunnerLegKind(Leg) == ERunnerLeg::Evade ? 60.f : 30.f; }
 
 	// Which way a player who only wants to get away would run: straight away from him, and along the wall once it's
 	// close, turning the way that's still away from him.

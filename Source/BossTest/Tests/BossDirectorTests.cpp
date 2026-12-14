@@ -1067,6 +1067,40 @@ bool FDirectorSoulRules::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorCommandedOnly, "BossTest.Boss.Director.CommandedOnlyNeverPicked", DirectorTestFlags)
+bool FDirectorCommandedOnly::RunTest(const FString& Parameters)
+{
+	// The orb shot is started by the boss when his souls should go, never picked like his other moves: not as an opener,
+	// not as a string's next move, however much he'd want it.
+	TArray<FBossOption> O = PhaseOne();
+	O[SoulMark].bCommandedOnly = true;
+	O[SoulMark].Weights = { 9.f, 9.f, 9.f, 9.f };
+	O[SoulMark].MinRange = 0.f;
+	O[SoulMark].Cooldown = 0.f;
+	O[Swing].Chains = { { SoulMark, 9.f }, { Crushing, 1.f } };
+	FBossDirectorTuning T;
+	T.ChainChances = { 1.f };
+	FBossDirector D;
+	D.Init(MoveTemp(O), T);
+	const FBossPerception Mid = See(500.f);
+	D.Observe(Mid, false, 0.1f);
+	TestFalse(TEXT("never valid as an opener"), D.IsValidNow(SoulMark, Mid, false));
+	TestFalse(TEXT("nor as a follow-up"), D.IsValidNow(SoulMark, Mid, true));
+	FRandomStream Rng(5);
+	bool bNever = true;
+	for (int32 i = 0; i < 300; ++i)
+	{
+		FBossDirector Copy = D;
+		const FBossDecision Pick = Copy.Decide(Mid, Rng);
+		bNever &= !(Pick.Move == EBossMove::Attack && Pick.Action == SoulMark);
+	}
+	TestTrue(TEXT("never his pick, even weighted 9 everywhere"), bNever);
+	const FBossPerception Close = See(150.f);
+	const TMap<int32, int32> Next = ChainPicks(D, Swing, 1, Close, 300);
+	TestEqual(TEXT("never a string's next move"), Next.FindRef(SoulMark), 0);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorSoulVolley, "BossTest.Boss.Director.SoulVolley", DirectorTestFlags)
 bool FDirectorSoulVolley::RunTest(const FString& Parameters)
 {

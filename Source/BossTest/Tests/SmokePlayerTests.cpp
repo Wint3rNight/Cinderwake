@@ -7,18 +7,32 @@
 
 using namespace BossTestSmoke;
 
-// The player kit is wired up: the right pawn, controller and HUD, the starting resources, and a few seconds of play.
-DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FCheckPlayerKitInArena, FAutomationTestBase*, Test);
+// The player kit is wired up: the right pawn, controller and HUD, the starting resources. Checked as soon as you stand
+// on the floor (up to 6 s in), before the boss has had time to reach you.
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FCheckPlayerKitInArena, FAutomationTestBase*, Test, double, StartTime);
 bool FCheckPlayerKitInArena::Update()
 {
+	if (StartTime <= 0.0)
+	{
+		StartTime = FPlatformTime::Seconds();
+	}
+	const bool bWaited = FPlatformTime::Seconds() - StartTime >= 6.0;
 	UWorld* World = PlayWorld();
 	if (!World)
 	{
-		Test->AddError(TEXT("no play world"));
-		return true;
+		if (bWaited)
+		{
+			Test->AddError(TEXT("no play world"));
+		}
+		return bWaited; // play hasn't started yet: wait
 	}
 	APlayerController* PC = World->GetFirstPlayerController();
 	const APlayerCharacter* Player = PC ? Cast<APlayerCharacter>(PC->GetPawn()) : nullptr;
+	const bool bStanding = Player && Player->GetActions().GetState() == EPlayerState::Free && Player->GetCharacterMovement()->IsMovingOnGround();
+	if (!bStanding && !bWaited)
+	{
+		return false; // not landed yet: wait
+	}
 	Test->TestNotNull(TEXT("the possessed pawn is an APlayerCharacter"), Player);
 	Test->TestTrue(TEXT("the debug player controller"), PC && PC->IsA<ABossTestPlayerController>());
 	Test->TestTrue(TEXT("the canvas HUD"), PC && PC->GetHUD() && PC->GetHUD()->IsA<ABossTestHUD>());
@@ -324,7 +338,7 @@ bool FSmokePlayerKitInArena::RunTest(const FString& Parameters)
 	// has no armour on purpose).
 	ADD_LATENT_AUTOMATION_COMMAND(FPinBossToSwing());
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(4.f));
-	ADD_LATENT_AUTOMATION_COMMAND(FCheckPlayerKitInArena(this));
+	ADD_LATENT_AUTOMATION_COMMAND(FCheckPlayerKitInArena(this, 0.0));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitForBossHitOnPlayer(this, 0.0));
 	ADD_LATENT_AUTOMATION_COMMAND(FWatchBossSwing(this, MakeShared<FSwingWatch>()));
 	ADD_LATENT_AUTOMATION_COMMAND(FCheckDeferredStagger(this, MakeShared<FDeferredWatch>()));
@@ -354,8 +368,7 @@ bool FSmokeArenaTest::RunTest(const FString& Parameters)
 	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(Arena));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
-	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(6.f));
-	ADD_LATENT_AUTOMATION_COMMAND(FCheckPlayerKitInArena(this));
+	ADD_LATENT_AUTOMATION_COMMAND(FCheckPlayerKitInArena(this, 0.0));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitForBossHitOnPlayer(this, 0.0));
 	ADD_LATENT_AUTOMATION_COMMAND(FCheckNoTimeouts(this));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
@@ -602,6 +615,7 @@ bool FKillBoth::Update()
 	}
 	if (W.FloorZ == 0.f)
 	{
+		SmokeBossStandsStill(World); // both die where they stand, apart, so neither body lands on the other
 		W.FloorZ = Player->GetActorLocation().Z - Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 		W.PlayerMeshRelative = Player->GetMesh()->GetRelativeLocation();
 		W.BossMeshRelative = Boss->GetMesh()->GetRelativeLocation();
@@ -764,6 +778,7 @@ bool FPlayLightLightHeavy::Update()
 	switch (W.Step)
 	{
 	case 0:
+		SmokeBossStandsStill(World);
 		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftMouseButton, IE_Pressed, 1.f));
 		W.Step = 1;
 		return false;
@@ -845,7 +860,7 @@ bool FPlayBorrowedMoves::Update()
 	};
 	switch (W.Step)
 	{
-	case 0: Tap(EKeys::LeftMouseButton); W.Step = 1; return false;
+	case 0: SmokeBossStandsStill(World); Tap(EKeys::LeftMouseButton); W.Step = 1; return false;
 	case 1: if (Name == TEXT("DA_Light1")) { Tap(EKeys::LeftMouseButton); W.Step = 2; } return false;
 	case 2: if (Name == TEXT("DA_Light2")) { Tap(EKeys::LeftMouseButton); W.Step = 3; } return false;
 	case 3:

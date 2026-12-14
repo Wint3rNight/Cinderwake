@@ -155,7 +155,7 @@ bool FBossDirector::IsValidNow(int32 Action, const FBossPerception& InP, bool bA
 {
 	const FBossPerception P = Touching(InP);
 	const FBossOption* O = Find(Action);
-	if (!O || P.EdgeCm < O->MinRange || P.EdgeCm > O->MaxRange || !SoulsFit(*O, P))
+	if (!O || O->bCommandedOnly || P.EdgeCm < O->MinRange || P.EdgeCm > O->MaxRange || !SoulsFit(*O, P))
 	{
 		return false;
 	}
@@ -336,7 +336,7 @@ FBossDecision FBossDirector::Decide(const FBossPerception& InP, FRandomStream& R
 	bool bAngleOnly = false;
 	for (const FBossOption& O : Options)
 	{
-		if (Pinned >= 0 && O.Id != Pinned)
+		if ((Pinned >= 0 && O.Id != Pinned) || O.bCommandedOnly)
 		{
 			continue;
 		}

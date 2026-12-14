@@ -74,6 +74,7 @@ void ABossCharacter::ResetBoss(bool bDormant)
 	ClearCombat();
 	SeedRolls(); // a retry starts its own rolls (the same ones with a fixed seed)
 	NextVolleyTime = 0.0;
+	bVolleyAtStringEnd = false;
 	LastOwnHitTime = -100.0;
 	LastReadySouls = 0;
 	SoulsLowSince = -1.0;
@@ -111,19 +112,47 @@ void ABossCharacter::ResetBoss(bool bDormant)
 
 void ABossCharacter::EnterDormant()
 {
-	// Not here yet: hidden, nothing to bump into or hit, held in place, and his spot marked.
 	StopGlide();
-	SetActorHiddenInGame(true);
-	SetActorEnableCollision(false);
 	GetCharacterMovement()->StopMovementImmediately();
 	GetCharacterMovement()->DisableMovement();
 	Combatant->State.bImmune = true;
+	if (WakeClip)
+	{
+		// There from the start, kneeling with the hammer planted (the wake clip held at its kneel), embers rising off
+		// him: solid, but nothing hurts him until he wakes.
+		SetActorHiddenInGame(false);
+		SetActorEnableCollision(true);
+		if (UAnimMontage* Kneel = PlayClipEased(WakeClip, 1.f, 0.f, 0.3f))
+		{
+			UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+			Anim->Montage_SetPosition(Kneel, DormantPoseAt);
+			Anim->Montage_Pause(Kneel);
+		}
+		if (DormantEmbersEffect && !DormantEmbersFX)
+		{
+			DormantEmbersFX = UGameplayStatics::SpawnEmitterAttached(DormantEmbersEffect, GetMesh(), NAME_None, FVector::ZeroVector, FRotator::ZeroRotator,
+				EAttachLocation::KeepRelativeOffset, false);
+		}
+	}
+	else
+	{
+		// Not here yet: hidden, nothing to bump into or hit.
+		SetActorHiddenInGame(true);
+		SetActorEnableCollision(false);
+	}
 	if (DormantMarkerEffect && !DormantFX)
 	{
 		DormantFX = UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), DormantMarkerEffect, HomeTransform.GetLocation(), FRotator::ZeroRotator,
 			FVector(1.f), true);
 	}
 	UE_LOG(LogBossTest, Log, TEXT("Sevarog: dormant"));
+}
+
+bool ABossCharacter::IsKneeling() const
+{
+	const UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+	return IsDormant() && WakeClip && !IsHidden() && Anim && ClipMontage && Anim->Montage_IsActive(ClipMontage) && !Anim->Montage_IsPlaying(ClipMontage)
+		&& FMath::IsNearlyEqual(Anim->Montage_GetPosition(ClipMontage), DormantPoseAt, 0.05f);
 }
 
 void ABossCharacter::ShowForFight()
@@ -136,6 +165,11 @@ void ABossCharacter::ShowForFight()
 		DormantFX->Deactivate(); // the marker fades on its own
 		DormantFX = nullptr;
 	}
+	if (DormantEmbersFX)
+	{
+		DormantEmbersFX->Deactivate();
+		DormantEmbersFX = nullptr;
+	}
 }
 
 void ABossCharacter::Wake(bool bRetry)
@@ -147,6 +181,7 @@ void ABossCharacter::Wake(bool bRetry)
 	ShowForFight();
 	IntroRate = bRetry ? FMath::Max(RetryIntroRate, 0.1f) : 1.f;
 	States.Complete(EBossState::Intro, bRetry ? TEXT("woken (a retry)") : TEXT("woken"), IntroLength / IntroRate + 1.f);
+	OnWake(bRetry);
 }
 
 bool ABossCharacter::PlayerIsDead() const
@@ -353,6 +388,8 @@ void ABossCharacter::ApplyPhaseValues(int32 InPhase)
 	// His poise: phase two needs more to stagger him and shakes a stagger off sooner.
 	Combatant->State.Poise.Threshold = bTwo ? PhaseTwoPoiseThreshold : Combatant->PoiseThreshold;
 	Combatant->State.Poise.StaggerDuration = bTwo ? PhaseTwoStaggerDuration : Combatant->StaggerDuration;
+	// How your hits look on him: ash and embers, then soul torn off him.
+	Combatant->OwnHitEffects = bTwo ? PhaseTwoHitEffects : PhaseOneHitEffects;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	Move->MaxWalkSpeed = LiveGlideSpeed;
 	Move->MaxAcceleration = LiveGlideAcceleration;

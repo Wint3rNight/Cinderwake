@@ -204,12 +204,141 @@ bool FDeliveriesLive::Update()
 	}
 }
 
+// ---- Played live: the warning rings before his bursts ----
+
+struct FWarningWatch
+{
+	double Start = 0.0;
+	int32 Step = 0;
+	bool bForced = false;
+	int32 RingsBefore = 0;
+	float FirstGlowAt = -1.f;   // attack seconds the warning first showed
+	float GlowAtHit = 0.f;      // how bright it was just before the burst went off
+	FVector WarnedAt = FVector::ZeroVector;
+	float WarnedRadius = 0.f;
+	double HitAt = 0.0;
+};
+
+// Judgment Slam (a shockwave from where the hammer lands) and, in phase two, Soul Eruption (a burst from him): the
+// warning ring shows from early in the windup, is at full brightness by the hit, has the burst's full reach, sits
+// where the burst really starts, and is gone half a second after.
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FWatchWarningRings, FAutomationTestBase*, Test, TSharedRef<FWarningWatch>, Watch);
+bool FWatchWarningRings::Update()
+{
+	FWarningWatch& W = Watch.Get();
+	UWorld* World = PlayWorld();
+	APlayerCharacter* Player = SmokePlayer(World);
+	ABossCharacter* Boss = SmokeBoss(World);
+	if (!Player || !Boss)
+	{
+		Test->AddError(TEXT("no player or boss"));
+		return true;
+	}
+	const double Now = FPlatformTime::Seconds();
+	if (W.Start <= 0.0)
+	{
+		W.Start = Now;
+	}
+	if (Now - W.Start > 60.0)
+	{
+		Test->AddError(FString::Printf(TEXT("ran out of time at step %d"), W.Step));
+		return true;
+	}
+	const UDeliveryComponent* Delivery = Boss->GetDelivery();
+	UCombatantComponent* You = Player->FindComponentByClass<UCombatantComponent>();
+	const bool bPhaseTwo = W.Step >= 2;
+	const TCHAR* Move = bPhaseTwo ? TEXT("SoulEruption") : TEXT("JudgmentSlam");
+	if (W.Step == 1)
+	{
+		// Into phase two for the burst from his body.
+		if (!SmokeBossReady(Boss))
+		{
+			return false;
+		}
+		Boss->ForceTransformation();
+		W.Step = 2;
+		W.bForced = false;
+		return false;
+	}
+	if (W.Step >= 3)
+	{
+		return true;
+	}
+	if (!W.bForced)
+	{
+		if (!SmokeBossReady(Boss) || Boss->GetStates().GetState() == EBossState::Neutral || (bPhaseTwo && Boss->GetPhase() != 2))
+		{
+			return false;
+		}
+		You->State.bImmune = true;
+		PlaceSmokePlayer(Player, Boss, bPhaseTwo ? 250.f : 400.f, 0.f);
+		W.RingsBefore = Delivery->GetRingsLaunched();
+		W.FirstGlowAt = -1.f;
+		W.GlowAtHit = 0.f;
+		W.HitAt = 0.0;
+		W.bForced = Boss->ForceAction(Boss->Actions.IndexOfByPredicate([Move](const FBossAction& A) { return A.Name == FName(Move); }));
+		return false;
+	}
+	const UAttackDefinition* Def = Boss->GetAttacks()->GetCurrent();
+	if (W.HitAt <= 0.0)
+	{
+		if (Delivery->GetRingsLaunched() == W.RingsBefore)
+		{
+			// Before the burst: watch the warning.
+			if (Delivery->GetWarningRingGlow() > 0.f)
+			{
+				if (W.FirstGlowAt < 0.f)
+				{
+					W.FirstGlowAt = Boss->GetAttacks()->GetElapsed();
+				}
+				W.GlowAtHit = Delivery->GetWarningRingGlow();
+				W.WarnedAt = Delivery->GetWarningRingCentre();
+				W.WarnedRadius = Delivery->GetWarningRingRadius();
+			}
+			return false;
+		}
+		// The burst went off.
+		W.HitAt = Now;
+		const float Windup = Def ? Def->GetTiming().Windup : 1.f;
+		Test->TestTrue(FString::Printf(TEXT("%s: the warning showed %.2f s into its %.2f s windup (early)"), Move, W.FirstGlowAt, Windup),
+			W.FirstGlowAt >= 0.f && W.FirstGlowAt <= 0.25f * Windup);
+		Test->TestTrue(FString::Printf(TEXT("%s: nearly full brightness by the hit (%.2f)"), Move, W.GlowAtHit), W.GlowAtHit >= 0.85f);
+		const float Reach = Def ? Def->DeliveryReach + (bPhaseTwo ? Boss->GetCapsuleComponent()->GetScaledCapsuleRadius() : 0.f) : 0.f;
+		Test->TestTrue(FString::Printf(TEXT("%s: the warning has the burst's full reach (%.0f cm, the burst %.0f)"), Move, W.WarnedRadius, Reach),
+			FMath::Abs(W.WarnedRadius - Reach) <= 1.f);
+		const float Off = FVector::Dist2D(W.WarnedAt, Delivery->GetLastRingCentre());
+		Test->TestTrue(FString::Printf(TEXT("%s: it sat %.0f cm from where the burst started (60 or less)"), Move, Off), Off <= 60.f);
+		return false;
+	}
+	if (Now - W.HitAt < 0.5)
+	{
+		return false;
+	}
+	Test->TestEqual(FString::Printf(TEXT("%s: the warning is gone half a second after"), Move), Delivery->GetWarningRingGlow(), 0.f);
+	W.Step += 1;
+	W.bForced = false;
+	return false;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeWarningRings, "BossTest.Smoke.WarningRings", SmokeTestFlags)
+bool FSmokeWarningRings::RunTest(const FString& Parameters)
+{
+	SetSmokeStartAwake(true);
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FWatchWarningRings(this, MakeShared<FWarningWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeDeliveries, "BossTest.Smoke.Deliveries", SmokeTestFlags)
 bool FSmokeDeliveries::RunTest(const FString& Parameters)
 {
 	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FSmokeBossStillFromStart(0.0));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FDeliveriesLive(this, MakeShared<FDeliveryWatch>()));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());

@@ -13,6 +13,9 @@ class UCombatantComponent;
 class UParticleSystem;
 class UParticleSystemComponent;
 class UStaticMeshComponent;
+class UStaticMesh;
+class UMaterialInterface;
+class UMaterialInstanceDynamic;
 
 UCLASS(ClassGroup = (Combat), meta = (BlueprintSpawnableComponent))
 class BOSSTEST_API UDeliveryComponent : public UActorComponent
@@ -27,6 +30,25 @@ public:
 	// The ring grows along the floor under Center. It skips anyone the attack's own sweep already met (AttackInstance).
 	void LaunchRing(const UAttackDefinition& Definition, uint32 AttackInstance, const FVector& Center);
 	void LaunchProjectile(const UAttackDefinition& Definition, const FVector& Start, const FVector& Direction);
+
+	// The warning before a ring: a ring on the floor at the burst's full reach, where it will start, brightening as the
+	// windup runs (Glow 0 to 1). The attack calls this every frame of its windup; once the calls stop (the burst went
+	// off, or he was interrupted) it fades out.
+	void ShowWarningRing(const FVector& Centre, float Radius, float Glow);
+	float GetWarningRingGlow() const { return WarningShown; }  // how bright it is now (0: not showing)
+	FVector GetWarningRingCentre() const { return WarningCentre; }
+	float GetWarningRingRadius() const { return WarningRadius; }
+	int32 GetRingsLaunched() const { return RingsLaunched; }        // tests: rings launched so far
+	FVector GetLastRingCentre() const { return LastRingCentre; }    // tests: where the last one started
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Warning ring", meta = (ToolTip = "The flat mesh the warning ring is drawn on (a 1 m square)"))
+	TObjectPtr<UStaticMesh> WarningRingMesh;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Warning ring", meta = (ToolTip = "Its material: a ring at the square's edge, brightness from its Glow parameter"))
+	TObjectPtr<UMaterialInterface> WarningRingMaterial;
+
+	UPROPERTY(EditAnywhere, Category = "Delivery|Warning ring", meta = (ToolTip = "Seconds it takes to fade once the attack stops updating it"))
+	float WarningRingFade = 0.2f;
 
 	// Soul Siphon's tether, from his delivery socket to Target, through the windup; it snaps for good if the target gets
 	// too far. Drain resolves it once (true if it landed) and ends it.
@@ -46,8 +68,11 @@ public:
 	void DismissSouls(uint32 AttackInstance);
 	// Lets up to Count of his souls go at Target: the one nearest it flies after its tell, the next a rolled gap later
 	// (GapRoll 0 to 1 picks it between the souls' Soul Interval and Soul Interval Max), curving in from its side.
-	// Returns how many it let go.
-	int32 ReleaseSouls(int32 Count, AActor* Target, float GapRoll);
+	// Lead (seconds, if not negative) replaces the first one's tell: it brightens that long and flies when it ends (the
+	// orb shot sends it as he points). Returns how many it let go.
+	int32 ReleaseSouls(int32 Count, AActor* Target, float GapRoll, float Lead = -1.f);
+	// Souls about to fly that haven't left yet go back to circling (he was interrupted before he sent them).
+	void CancelScheduledSouls();
 	int32 GetCirclingSouls() const;  // every soul still circling him, his or still the cast's, about to fly or not
 	int32 GetReadySouls() const;     // his souls that are circling and not about to fly
 	// Seconds until every soul he's let go has reached its target or passed it for good (0: none on the way).
@@ -68,6 +93,18 @@ public:
 	int32 GetEffectCount() const; // live particle and ring-edge components
 
 private:
+	void TickWarningRing(float DeltaTime);
+	TWeakObjectPtr<UStaticMeshComponent> WarningRing;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> WarningRingLook;
+	FVector WarningCentre = FVector::ZeroVector;
+	float WarningRadius = 0.f;
+	float WarningGlow = 0.f;     // what the attack asked for this frame
+	float WarningShown = 0.f;    // what's drawn: the asked glow, or fading after the asks stop
+	bool bWarningAsked = false;  // the attack updated it since the last tick
+	int32 RingsLaunched = 0;
+	FVector LastRingCentre = FVector::ZeroVector;
+
 	struct FLiveRing
 	{
 		FShockwaveRing Ring;
@@ -120,6 +157,7 @@ private:
 		float Interval = 0.75f;
 		float IntervalMax = 0.f;
 		float Tell = 0.25f;
+		float TellNow = 0.25f;      // this release's tell: its own, or the orb shot's longer one
 		float TellScale = 1.6f;
 		float ArcDegrees = 50.f;
 		float HomingRate = 0.f;     // degrees per second it turns toward you in flight (0: aimed once)

@@ -271,11 +271,11 @@ bool FDeliverySoulHoming::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeliverySoulDodgeTiming, "BossTest.Combat.Delivery.SoulDodgeTiming", DeliveryTestFlags)
 bool FDeliverySoulDodgeTiming::RunTest(const FString& Parameters)
 {
-	// Harvested Souls as built: a steady 11 m/s, turning toward where you'll be at up to 360 deg/s until 2 m from you,
+	// Harvested Souls as built: a steady 15 m/s, turning toward where you'll be at up to 420 deg/s until 2.2 m from you,
 	// then straight, for up to 45 m. A dodge in its last quarter second beats it, sideways or straight through it; one
 	// pressed 0.35 s or more before it arrives is over too soon, and it turns back onto you and hits. Running or
 	// sprinting never shakes it (Docs/tools/soul_homing_sim.py is its twin).
-	auto Fly = [](const FSoulTarget& Target) { return FlySoulAt(Target, 0.f, 360.f, 200.f, 1100.f, 4500.f); };
+	auto Fly = [](const FSoulTarget& Target) { return FlySoulAt(Target, 0.f, 420.f, 220.f, 1500.f, 4500.f); };
 	struct FCase { const TCHAR* Name; FVector Velocity; };
 	const FCase Movers[] = {
 		{ TEXT("standing"), FVector::ZeroVector }, { TEXT("running sideways"), FVector(0.f, 480.f, 0.f) },

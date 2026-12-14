@@ -10,6 +10,8 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "UObject/ConstructorHelpers.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -21,6 +23,68 @@
 UDeliveryComponent::UDeliveryComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Plane(TEXT("/Engine/BasicShapes/Plane.Plane"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Ring(TEXT("/Game/BossTest/FX/M_GroundRing.M_GroundRing"));
+	WarningRingMesh = Plane.Object;
+	WarningRingMaterial = Ring.Object;
+}
+
+void UDeliveryComponent::ShowWarningRing(const FVector& Centre, float Radius, float Glow)
+{
+	WarningCentre = Centre;
+	WarningRadius = Radius;
+	WarningGlow = FMath::Clamp(Glow, 0.f, 1.f);
+	bWarningAsked = true;
+}
+
+void UDeliveryComponent::TickWarningRing(float DeltaTime)
+{
+	// Shown as asked while the attack keeps asking; then it fades out over WarningRingFade.
+	WarningShown = bWarningAsked ? WarningGlow : FMath::Max(0.f, WarningShown - DeltaTime / FMath::Max(WarningRingFade, 0.01f));
+	bWarningAsked = false;
+	if (WarningShown <= 0.f)
+	{
+		if (UStaticMeshComponent* Mesh = WarningRing.Get())
+		{
+			Mesh->SetVisibility(false);
+		}
+		return;
+	}
+	UStaticMeshComponent* Mesh = WarningRing.Get();
+	if (!Mesh && WarningRingMesh && WarningRingMaterial)
+	{
+		// Made the first time it's needed, then reused: a flat square on the floor, the ring drawn at its edge.
+		Mesh = NewObject<UStaticMeshComponent>(GetOwner());
+		Mesh->SetStaticMesh(WarningRingMesh);
+		WarningRingLook = UMaterialInstanceDynamic::Create(WarningRingMaterial, this);
+		Mesh->SetMaterial(0, WarningRingLook);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Mesh->SetCastShadow(false);
+		Mesh->SetUsingAbsoluteLocation(true);
+		Mesh->SetUsingAbsoluteRotation(true);
+		Mesh->SetUsingAbsoluteScale(true);
+		Mesh->RegisterComponent();
+		OwnedMeshes.Add(Mesh);
+		WarningRing = Mesh;
+	}
+	if (!Mesh)
+	{
+		return;
+	}
+	// On the floor under the centre, just above it; the square is 1 m, so its scale is the ring's diameter in metres.
+	FVector Floor = WarningCentre;
+	if (const ACharacter* Owner = Cast<ACharacter>(GetOwner()))
+	{
+		Floor.Z = Owner->GetActorLocation().Z - Owner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	}
+	const float Size = FMath::Max(0.01f, 2.f * WarningRadius / 100.f);
+	Mesh->SetWorldLocationAndRotation(Floor + FVector(0.f, 0.f, 2.f), FRotator::ZeroRotator);
+	Mesh->SetWorldScale3D(FVector(Size, Size, 1.f));
+	Mesh->SetVisibility(true);
+	if (WarningRingLook)
+	{
+		WarningRingLook->SetScalarParameterValue(TEXT("Glow"), WarningShown);
+	}
 }
 
 void UDeliveryComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -121,6 +185,8 @@ void UDeliveryComponent::LaunchRing(const UAttackDefinition& Definition, uint32 
 		Floor.Z = Owner->GetActorLocation().Z - Owner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 	}
 	R.Center = Floor;
+	++RingsLaunched;
+	LastRingCentre = Floor;
 	if (Definition.DeliveryEffect)
 	{
 		if (UParticleSystemComponent* P = UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Definition.DeliveryEffect, Floor,
@@ -228,6 +294,7 @@ FHitOutcome UDeliveryComponent::Resolve(UCombatantComponent* Victim, uint32 Id, 
 void UDeliveryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	TickWarningRing(DeltaTime);
 	TickTether();
 	TickFadingLines(DeltaTime);
 	if (Rings.Num() == 0 && Projectiles.Num() == 0 && Souls.Num() == 0)
@@ -579,7 +646,7 @@ float UDeliveryComponent::GetSoulArrival(const AActor* Target) const
 	return Best;
 }
 
-int32 UDeliveryComponent::ReleaseSouls(int32 Count, AActor* Target, float GapRoll)
+int32 UDeliveryComponent::ReleaseSouls(int32 Count, AActor* Target, float GapRoll, float Lead)
 {
 	if (!Target || Count <= 0)
 	{
@@ -601,7 +668,8 @@ int32 UDeliveryComponent::ReleaseSouls(int32 Count, AActor* Target, float GapRol
 	for (int32 i = 0; i < Going; ++i)
 	{
 		FLiveSoul& S = *Ready[i];
-		FlyIn += i == 0 ? S.Tell : (S.IntervalMax > S.Interval ? FMath::Lerp(S.Interval, S.IntervalMax, FMath::Clamp(GapRoll, 0.f, 1.f)) : S.Interval);
+		S.TellNow = i == 0 && Lead >= 0.f ? Lead : S.Tell;
+		FlyIn += i == 0 ? S.TellNow : (S.IntervalMax > S.Interval ? FMath::Lerp(S.Interval, S.IntervalMax, FMath::Clamp(GapRoll, 0.f, 1.f)) : S.Interval);
 		S.bScheduled = true;
 		S.FlyIn = FlyIn;
 		S.bArc = i > 0;
@@ -613,6 +681,20 @@ int32 UDeliveryComponent::ReleaseSouls(int32 Count, AActor* Target, float GapRol
 			GetCirclingSouls() - Going);
 	}
 	return Going;
+}
+
+void UDeliveryComponent::CancelScheduledSouls()
+{
+	for (FLiveSoul& S : Souls)
+	{
+		if (S.bScheduled && !S.bFlying)
+		{
+			S.bScheduled = false;
+			S.bTold = false;
+			S.FlyIn = 0.f;
+			S.Target = nullptr;
+		}
+	}
 }
 
 FVector UDeliveryComponent::SoulCentre(const FLiveSoul& Soul) const
@@ -710,7 +792,7 @@ void UDeliveryComponent::TickSouls(float DeltaTime, TConstArrayView<UCombatantCo
 			if (S.bScheduled)
 			{
 				S.FlyIn -= DeltaTime;
-				if (!S.bTold && S.FlyIn <= S.Tell)
+				if (!S.bTold && S.FlyIn <= S.TellNow)
 				{
 					// Its tell: a flash, and it grows until it flies.
 					S.bTold = true;
@@ -720,7 +802,7 @@ void UDeliveryComponent::TickSouls(float DeltaTime, TConstArrayView<UCombatantCo
 					}
 				}
 			}
-			PlaceSoulLook(S, At, S.bTold && S.Tell > 0.f ? 1.f - S.FlyIn / S.Tell : 0.f);
+			PlaceSoulLook(S, At, S.bTold && S.TellNow > 0.f ? 1.f - S.FlyIn / S.TellNow : 0.f);
 			if (bDraw)
 			{
 				DrawDebugSphere(GetWorld(), At, S.Radius, 8, S.bTold ? FColor::White : FColor::Purple, false, 0.f);

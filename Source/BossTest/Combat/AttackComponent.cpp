@@ -639,6 +639,11 @@ void UAttackComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 	SetOwnerArmor(ArmorAt(Sample.Phase, CurrentDefinition->GetWindupArmor(), CurrentDefinition->GetActiveArmor()));
 	UpdateCues(Sample.ClipTime);
 	UpdateTrails(Sample.Phase == EAttackPhase::Active);
+	// A ring's warning on the floor, from the windup's start until the burst goes off.
+	if (!bDeliveryDone && CurrentDefinition->Delivery == EAttackDelivery::Ring)
+	{
+		ShowRingWarning();
+	}
 	// Deliveries launch in the hit window; souls appear earlier, during the windup, and fly on their own clock.
 	if (!bDeliveryDone && CurrentDefinition->Delivery != EAttackDelivery::None
 		&& (Sample.Phase >= EAttackPhase::Active || CurrentDefinition->Delivery == EAttackDelivery::Souls)
@@ -822,6 +827,47 @@ void UAttackComponent::EndTrails()
 	bTrailsOn = false;
 }
 
+void UAttackComponent::ShowRingWarning()
+{
+	UDeliveryComponent* Delivery = GetOwner()->FindComponentByClass<UDeliveryComponent>();
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (!Delivery || !Character)
+	{
+		return;
+	}
+	// Where the ring will start: on him, or (a slam's shockwave) at the socket's spot in his frame as it launches. Both
+	// carried by the lunge still to come, worked out the way the lunge will (ApplyLunge), so the warning sits where the
+	// hammer lands.
+	const FVector Forward = Character->GetActorForwardVector().GetSafeNormal2D();
+	FVector Base = Character->GetActorLocation();
+	if (bLungeDone)
+	{
+		Base = LungeTarget; // where this attack's lunge ends (here, if it had none)
+	}
+	else if (CurrentDefinition->LungeCap > 0.f && Target.IsValid())
+	{
+		const ACharacter* TargetCharacter = Cast<ACharacter>(Target.Get());
+		const float TargetRadius = TargetCharacter ? TargetCharacter->GetCapsuleComponent()->GetScaledCapsuleRadius() : 0.f;
+		const float Ahead = FVector::DotProduct(Target->GetActorLocation() - Base, Forward);
+		const float Edge = Ahead - Character->GetCapsuleComponent()->GetScaledCapsuleRadius() - TargetRadius;
+		Base += Forward * LungeDistance(Edge, CurrentDefinition->LungeCap, CurrentDefinition->LungeStopDistance);
+	}
+	float Radius = CurrentDefinition->DeliveryReach;
+	FVector Centre = Base;
+	if (CurrentDefinition->DeliverySocket.IsNone())
+	{
+		Radius += Character->GetCapsuleComponent()->GetScaledCapsuleRadius(); // a burst from him starts at his body's edge
+	}
+	else
+	{
+		const FVector2D Off = CurrentDefinition->RingCentreOffset;
+		const FTransform Frame(Character->GetActorRotation(), Base, Character->GetActorScale3D());
+		Centre = Frame.TransformPosition(FVector(Off.X, Off.Y, 0.f));
+	}
+	// Faint at the windup's start, full as the hit window opens (the ring launches then).
+	Delivery->ShowWarningRing(Centre, Radius, Timing.Windup > 0.f ? Elapsed / Timing.Windup : 1.f);
+}
+
 void UAttackComponent::Deliver()
 {
 	bDeliveryDone = true;
@@ -895,7 +941,12 @@ void UAttackComponent::ApplyLunge(float Duration)
 {
 	FollowingLunge.Reset();
 	ACharacter* Character = Cast<ACharacter>(GetOwner());
-	if (!Character || CurrentDefinition->LungeCap <= 0.f)
+	if (!Character)
+	{
+		return;
+	}
+	LungeTarget = Character->GetActorLocation(); // no lunge: it ends where it starts
+	if (CurrentDefinition->LungeCap <= 0.f)
 	{
 		return;
 	}
@@ -1212,7 +1263,18 @@ void UAttackComponent::ResolveVictims(TConstArrayView<UCombatantComponent*> Vict
 		if (Outcome.Result == EHitResult::Hit)
 		{
 			OnHitLanded.Broadcast(Outcome, Victim->GetOwner());
-			if (Def->HitEffect)
+			// How the hit looks: the victim's own (Sevarog's ash and embers, or soul wisps), else the attack's.
+			if (Victim->OwnHitEffects.Num() > 0)
+			{
+				for (UParticleSystem* Effect : Victim->OwnHitEffects)
+				{
+					if (Effect)
+					{
+						UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Effect, At, FRotator::ZeroRotator, FVector(Victim->OwnHitEffectScale * Def->HitEffectScale), true);
+					}
+				}
+			}
+			else if (Def->HitEffect)
 			{
 				UGameplayStatics::SpawnEmitterAtLocation(GetWorld(), Def->HitEffect, At, FRotator::ZeroRotator, FVector(Def->HitEffectScale), true);
 			}

@@ -57,6 +57,7 @@ struct FBossOption
 	TArray<FBossChainOption> Chains;    // what a string can go on into after it (none: it ends the string)
 	float FirstHit = 0.f;               // seconds from its start to the soonest its first step goes active
 	bool bSummonsSouls = false;         // Harvested Souls: only when he's nearly out of souls
+	bool bCommandedOnly = false;        // the orb shot: never picked here, the character starts it
 };
 
 struct FBossPerception

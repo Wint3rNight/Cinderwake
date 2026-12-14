@@ -181,6 +181,9 @@ struct FBossAction
 	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "How many big attacks it counts as, toward his next breather. A long string counts as two", ClampMin = "1"))
 	int32 Majors = 1;
 
+	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "The orb shot: he points at you and the souls circling him fly. He never picks it like his other moves: his Soul Volley roll starts it, at a decision"))
+	bool bOrbShot = false;
+
 	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "On him from the action's first step until its last one ends (the Harvest's lit hammer)"))
 	TObjectPtr<class UParticleSystem> LastingEffect;
 
@@ -343,6 +346,12 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Encounter", meta = (ToolTip = "Swirls around him while he holds part of your soul (hit him to take it back)"))
 	TObjectPtr<class UParticleSystem> StolenSoulEffect;
 
+	UPROPERTY(EditAnywhere, Category = "Boss|Hits", meta = (ToolTip = "Where your hits land on him in phase one: he isn't flesh, so ash and a few soul embers, not blood"))
+	TArray<TObjectPtr<class UParticleSystem>> PhaseOneHitEffects;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Hits", meta = (ToolTip = "In phase two, losing his form: soul torn off him"))
+	TArray<TObjectPtr<class UParticleSystem>> PhaseTwoHitEffects;
+
 	// ---- The aura circle: a rare moment after he's been winning, instead of a breather ----
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Aura", meta = (ToolTip = "The pose he circles in: hammer held out at his side, unlike any windup"))
 	TObjectPtr<UAnimSequenceBase> PostureClip;
@@ -501,6 +510,26 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Encounter", meta = (ToolTip = "Marks his spot while he's dormant"))
 	TObjectPtr<class UParticleSystem> DormantMarkerEffect;
 
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Encounter", meta = (ToolTip = "Before the fight he kneels in this clip's pose (held at Dormant Pose At); waking, it plays on to Wake Until as he rises. Empty: he's hidden until woken and the Intro Clip plays"))
+	TObjectPtr<UAnimSequenceBase> WakeClip;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Encounter", meta = (ToolTip = "Clip seconds of his kneeling pose"))
+	float DormantPoseAt = 3.5f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Encounter", meta = (ToolTip = "Clip seconds where his rise ends (head thrown back) and the fight starts"))
+	float WakeUntil = 5.8f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Encounter", meta = (ToolTip = "How fast the rise plays (a retry plays it faster still, Retry Intro Rate)"))
+	float WakeRate = 1.25f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Encounter", meta = (ToolTip = "Drifts off him while he kneels (looping, attached)"))
+	TObjectPtr<class UParticleSystem> DormantEmbersEffect;
+
+	// Fires as he wakes (bRetry: on a retry). Empty in C++: a Blueprint can add what it likes here (an effect, a sound,
+	// a camera shake). It can't change the fight: the rules carry on whatever it does.
+	UFUNCTION(BlueprintImplementableEvent, Category = "Boss|Encounter", meta = (DisplayName = "On Wake"))
+	void OnWake(bool bRetry);
+
 	// ---- The transformation ----
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Transformation", meta = (ToolTip = "He plants the hammer, kneels, rises with his head thrown back and leaves the floor"))
 	TObjectPtr<UAnimSequenceBase> TransformationClip;
@@ -642,6 +671,7 @@ public:
 	void SelectNextAction();    // cycles which action ForceSwing forces
 	bool ForceAction(int32 Index, int32 Variant = -1);
 	int32 ReleaseSoulsNow(int32 Count); // lets that many of his souls go at you right away, whatever the rules (tests)
+	int32 SendSoulsNow(int32 Count);    // the orb shot with that many souls, whatever the rolls (tests); how many it sends
 	void ForceNextLink(FName Action) { ForcedLink = Action; } // the next chain point goes on into this move if it fits (tests)
 	void PinAction(int32 Index);  // tests: that action whenever it fits, no strings (-1 = none)
 	void UseSeed(int32 NewSeed); // tests: his rolls from this seed from now on, so a run plays the same fight every time
@@ -678,6 +708,7 @@ public:
 	// Wakes him from dormant into the intro; a retry plays the intro faster. Does nothing unless he's dormant.
 	void Wake(bool bRetry);
 	bool IsDormant() const { return States.GetState() == EBossState::Dormant; }
+	bool IsKneeling() const; // dormant and held in his kneel, in plain sight
 	bool IsTransforming() const { return States.GetState() == EBossState::Transformation; }
 	int32 GetPhase() const { return Phase; }
 	FVector GetHomeLocation() const { return HomeTransform.GetLocation(); }
@@ -748,8 +779,12 @@ private:
 	void QueueAfterStep();
 	float ChainDecisionAt(int32 Action) const; // seconds into the action's recovery where its string decides
 	void TrySidestep();
-	// Lets one or two of his souls go at you, if the moment is right (PlanSoulVolley). True if any went.
-	bool TrySoulVolley(bool bStringEnd);
+	// How many of his souls he'd let go now (his Soul Volley rules): 0, 1 or 2, with the roll for the gap between two.
+	int32 PlanVolley(bool bStringEnd, float& OutGapRoll);
+	// At a decision: if his souls should go, he sends them with the orb shot (he points, they fly). True if it started.
+	bool TryOrbShot();
+	// Starts the orb shot and schedules Count souls to fly as he points. How many it sends (0 if it couldn't start).
+	int32 SendSouls(int32 Count, float GapRoll, const FString& Why);
 	// Every frame: starts the hold when new souls become his, and the low clock when he's nearly out.
 	void TrackSouls();
 	void StartActionEffect(int32 Action);
@@ -828,6 +863,8 @@ private:
 	void SeedRolls();                    // starts both streams from Seed, or a fresh seed when it's 0
 	FRandomStream VolleyRng;             // his souls' rolls, kept apart so they never shift his move picks
 	double NextVolleyTime = 0.0;         // world seconds he may let souls go again
+	int32 OrbShotAction = INDEX_NONE;    // the action that sends his souls (bOrbShot)
+	bool bVolleyAtStringEnd = false;     // a string just ended: his next decision may send souls after you
 	double LastOwnHitTime = -100.0;      // world seconds his last hit window was open
 	int32 LastReadySouls = 0;            // his ready souls last frame, to see new ones become his
 	double SoulsLowSince = -1.0;         // world seconds he went below the summon threshold (-1: he has enough)
@@ -878,6 +915,8 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<class UParticleSystemComponent> DormantFX;
+	UPROPERTY(Transient)
+	TObjectPtr<class UParticleSystemComponent> DormantEmbersFX;
 	bool bRecoveringSent = false;
 
 	UPROPERTY()

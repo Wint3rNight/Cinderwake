@@ -178,6 +178,16 @@ namespace BossTestSmoke
 		return S == EBossState::Paused || S == EBossState::Evaluate || S == EBossState::Neutral;
 	}
 
+	// For tests of the player's own moves: his AI goes off, so he stays where he is instead of walking over and
+	// interrupting them (his rise from the kneel takes under two seconds).
+	inline void SmokeBossStandsStill(UWorld* World)
+	{
+		if (ABossCharacter* Boss = SmokeBoss(World); Boss && Boss->bAIEnabled)
+		{
+			Boss->ToggleAI();
+		}
+	}
+
 	inline ABossTestGameMode* SmokeMode(UWorld* World)
 	{
 		return World ? World->GetAuthGameMode<ABossTestGameMode>() : nullptr;
@@ -263,6 +273,24 @@ inline bool FEndFixedStep::Update()
 {
 	FApp::SetUseFixedTimeStep(false);
 	return true;
+}
+
+// Turns his AI off as soon as play has started (gives up after 5 s), for tests that need a clean start: his rise from
+// the kneel is short enough that he'd otherwise open with a move of his own during the test's warm-up wait.
+DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FSmokeBossStillFromStart, double, StartTime);
+inline bool FSmokeBossStillFromStart::Update()
+{
+	if (StartTime <= 0.0)
+	{
+		StartTime = FPlatformTime::Seconds();
+	}
+	UWorld* World = BossTestSmoke::PlayWorld();
+	if (World && BossTestSmoke::SmokeBoss(World))
+	{
+		BossTestSmoke::SmokeBossStandsStill(World);
+		return true;
+	}
+	return FPlatformTime::Seconds() - StartTime > 5.0;
 }
 
 DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FCheckNoTimeouts, FAutomationTestBase*, Test);

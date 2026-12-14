@@ -131,6 +131,7 @@ private:
 	void UpdateTrails(bool bActive);
 	void EndTrails();
 	void Deliver();
+	void ShowRingWarning(); // the ring attack's warning on the floor, where its burst will start
 	bool StartQueued(); // true if the queued step started (the running attack is replaced)
 	UAnimMontage* PlayPaused(UAnimSequenceBase* Clip, float BlendIn, bool bEased);
 	void SweepWeapon();

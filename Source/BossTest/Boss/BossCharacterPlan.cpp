@@ -47,7 +47,11 @@ void ABossCharacter::Evaluate()
 	}
 	if (Actions.Num() > 0)
 	{
-		TrySoulVolley(false); // his souls go on their own; his body still decides what to do
+		// His souls go only when he sends them: the orb shot, a short move of its own between his others.
+		if (TryOrbShot())
+		{
+			return;
+		}
 		const FBossDecision D = Director.Decide(Perception(true), Rng);
 		LastWhy = D.Why;
 		// A circle picked again after a band change keeps its direction and remaining time, so standing on an edge can't
@@ -210,11 +214,17 @@ void ABossCharacter::InitDirector()
 	// The director sees each action by its index in Actions (names resolved).
 	auto IndexOf = [this](FName Name) { return Actions.IndexOfByPredicate([Name](const FBossAction& A) { return A.Name == Name; }); };
 	TArray<FBossOption> Options;
+	OrbShotAction = INDEX_NONE;
 	for (int32 i = 0; i < Actions.Num(); ++i)
 	{
 		const FBossAction& A = Actions[i];
 		FBossOption& O = Options.AddDefaulted_GetRef();
 		O.Id = i;
+		O.bCommandedOnly = A.bOrbShot;
+		if (A.bOrbShot)
+		{
+			OrbShotAction = i;
+		}
 		O.MinRange = A.MinRange;
 		O.MaxRange = A.MaxRange;
 		O.Angle = static_cast<EBossAngleRule>(A.Angle);
@@ -673,7 +683,7 @@ UAttackDefinition* ABossCharacter::ChooseChain(float& OutExtraHold, float& OutCh
 	if (!Actions.IsValidIndex(Next))
 	{
 		UE_LOG(LogBossTest, Log, TEXT("Sevarog: the string ends after %d moves, on %s"), StringLength, *From.Name.ToString());
-		TrySoulVolley(true); // backed off as it ends: a soul may follow you
+		bVolleyAtStringEnd = true; // backed off as it ends: at his next decision a soul may follow you
 		return nullptr;
 	}
 	const FBossChainLink* Chosen = From.Chains.IsValidIndex(Link) ? &From.Chains[Link] : nullptr;
@@ -767,13 +777,13 @@ float ABossCharacter::GetSoulsLowFor() const
 	return SoulsLowSince < 0.0 ? 0.f : static_cast<float>(GetWorld()->GetTimeSeconds() - SoulsLowSince);
 }
 
-bool ABossCharacter::TrySoulVolley(bool bStringEnd)
+int32 ABossCharacter::PlanVolley(bool bStringEnd, float& OutGapRoll)
 {
 	ACharacter* You = Player();
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (!bAIEnabled || !You || PlayerIsDead() || Now < NextVolleyTime || Delivery->GetReadySouls() <= 0)
 	{
-		return false; // nothing to roll
+		return 0; // nothing to roll
 	}
 	FSoulVolleyInputs In;
 	In.Ready = Delivery->GetReadySouls();
@@ -789,16 +799,54 @@ bool ABossCharacter::TrySoulVolley(bool bStringEnd)
 	In.PairChance = SoulPairChance;
 	In.Roll = VolleyRng.FRand();
 	In.PairRoll = VolleyRng.FRand();
-	const float GapRoll = VolleyRng.FRand();
-	const int32 Count = PlanSoulVolley(In);
-	if (Count <= 0 || Delivery->ReleaseSouls(Count, You, GapRoll) <= 0)
+	OutGapRoll = VolleyRng.FRand();
+	return PlanSoulVolley(In);
+}
+
+bool ABossCharacter::TryOrbShot()
+{
+	const bool bStringEnd = bVolleyAtStringEnd;
+	bVolleyAtStringEnd = false;
+	if (!Actions.IsValidIndex(OrbShotAction))
+	{
+		return false; // no orb shot in his data: his souls stay with him
+	}
+	float GapRoll = 0.f;
+	const int32 Count = PlanVolley(bStringEnd, GapRoll);
+	if (Count <= 0)
 	{
 		return false;
 	}
-	NextVolleyTime = Now + VolleyRng.FRandRange(SoulVolleyCooldownMin, FMath::Max(SoulVolleyCooldownMin, SoulVolleyCooldownMax));
-	UE_LOG(LogBossTest, Log, TEXT("Sevarog: SOULS %d let go (%s, %.1f m away%s)"), Count, bStringEnd ? TEXT("as a string ends") : TEXT("deciding"),
-		EdgeDistanceToPlayer() / 100.f, In.HabitScale > 1.01f ? *FString::Printf(TEXT(", x%.2f for keeping away"), In.HabitScale) : TEXT(""));
+	const TCHAR* When = bStringEnd ? TEXT("as a string ends") : TEXT("deciding");
+	const int32 Sent = SendSouls(Count, GapRoll, FString::Printf(TEXT("sending %d soul%s (%s)"), Count, Count == 1 ? TEXT("") : TEXT("s"), When));
+	if (Sent <= 0)
+	{
+		return false;
+	}
+	NextVolleyTime = GetWorld()->GetTimeSeconds() + VolleyRng.FRandRange(SoulVolleyCooldownMin, FMath::Max(SoulVolleyCooldownMin, SoulVolleyCooldownMax));
+	UE_LOG(LogBossTest, Log, TEXT("Sevarog: SOULS %d let go (%s, %.1f m away, by the orb shot)"), Sent, When, EdgeDistanceToPlayer() / 100.f);
 	return true;
+}
+
+int32 ABossCharacter::SendSouls(int32 Count, float GapRoll, const FString& Why)
+{
+	ACharacter* You = Player();
+	if (!You || !Actions.IsValidIndex(OrbShotAction) || Actions[OrbShotAction].Variants.Num() == 0 || Actions[OrbShotAction].Variants[0].Steps.Num() == 0)
+	{
+		return 0;
+	}
+	const UAttackDefinition* Point = Actions[OrbShotAction].Variants[0].Steps[0];
+	if (!Point || !StartAction(OrbShotAction, Why))
+	{
+		return 0;
+	}
+	// The souls fly as he points: the first leaves as the windup ends, brightening all through it.
+	return Delivery->ReleaseSouls(Count, You, GapRoll, Point->GetTiming().Windup);
+}
+
+int32 ABossCharacter::SendSoulsNow(int32 Count)
+{
+	return SendSouls(Count, 0.5f, TEXT("sending souls (a test)"));
 }
 
 void ABossCharacter::OnStepStarted(const UAttackDefinition* Step, uint32 InstanceId)

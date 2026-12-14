@@ -290,6 +290,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "cm: how far the ring spreads (from the impact, or from his body's edge when it's centred on him), or the projectile's range"))
 	float DeliveryReach = 500.f;
 
+	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "A ring from a socket: where the socket is as it launches, in his own frame (cm forward, cm right), so the warning ring can sit there through the windup. Measured from the clip (probe_ring_centres.py)"))
+	FVector2D RingCentreOffset = FVector2D::ZeroVector;
+
 	UPROPERTY(EditAnywhere, Category = "Delivery", meta = (ToolTip = "cm: the projectile's radius"))
 	float DeliveryRadius = 20.f;
 

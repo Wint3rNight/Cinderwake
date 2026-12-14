@@ -11,6 +11,8 @@
 
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnCombatHitResolved, const FHitOutcome& /*Outcome*/, AActor* /*Attacker*/);
 
+class UParticleSystem;
+
 UCLASS(ClassGroup = (Combat), meta = (BlueprintSpawnableComponent))
 class BOSSTEST_API UCombatantComponent : public UActorComponent
 {
@@ -28,6 +30,12 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Combatant")
 	float MaxHealth = 300.f;
+
+	UPROPERTY(EditAnywhere, Category = "Combatant|Hits", meta = (ToolTip = "Effects where a hit lands on this fighter, in place of the attacker's own hit effect. Empty: the attacker's. Sevarog's change at his transformation"))
+	TArray<TObjectPtr<UParticleSystem>> OwnHitEffects;
+
+	UPROPERTY(EditAnywhere, Category = "Combatant|Hits", meta = (ToolTip = "Their size, times the attack's own hit effect scale (a heavy's look is bigger than a light's)"))
+	float OwnHitEffectScale = 0.4f;
 
 	UPROPERTY(EditAnywhere, Category = "Combatant|Poise")
 	float PoiseThreshold = 650.f;
