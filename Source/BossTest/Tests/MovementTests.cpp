@@ -30,15 +30,20 @@ namespace
 	// A player 1.5 m from him starts running straight away 0.25 s into a swing's windup (a human's reaction to its tell).
 	// He glides after them until the lunge if the swing presses in (accelerating up to Glide), then lunges toward where
 	// they'll be. Returns the edge gap when the hit lands (Docs/tools/press_sim.py does the same).
-	float RunnerGapAtHit(const UAttackDefinition& A, float Run, float Glide, float Accel, float PressSlack)
+	// StartGap and React can be changed: someone already running when the swing starts has no reaction time.
+	float RunnerGapAtHit(const UAttackDefinition& A, float Run, float Glide, float Accel, float PressSlack, float StartGap = 150.f, float React = 0.25f)
 	{
+		if (A.PressSpeed > 0.f)
+		{
+			Glide = A.PressSpeed; // this swing chases at its own speed
+		}
 		const FAttackTiming T = A.GetTiming();
 		const FLungeWindow Lunge = LungeWindow(T, A.LungeStartsBeforeActive, A.LungeEndsIntoActive);
 		const float Dt = 1.f / 240.f;
-		float Gap = 150.f, Speed = 0.f;
+		float Gap = StartGap, Speed = 0.f;
 		for (float Time = 0.f; Time < Lunge.Start; Time += Dt)
 		{
-			const float Away = Time >= 0.25f ? Run : 0.f;
+			const float Away = Time >= React ? Run : 0.f;
 			const float Closing = FMath::Max(0.f, Speed - Away); // his braking slide, counted against you running
 			const bool bPress = A.bPressesIn && Gap - Closing * Closing / (2.f * Accel) > A.LungeStopDistance + PressSlack;
 			Speed = bPress ? FMath::Min(Glide, Speed + Accel * Dt) : FMath::Max(0.f, Speed - Accel * Dt);
@@ -47,6 +52,24 @@ namespace
 		const float Lead = A.LungeAim == ELungeAim::Intercept ? FMath::Min(Run * Lunge.Duration, A.InterceptLeadMax) : 0.f;
 		const float Lunged = FMath::Clamp(Gap + Lead - A.LungeStopDistance, 0.f, A.LungeCap);
 		return Gap + Run * Lunge.Duration - Lunged;
+	}
+
+	// The same runner against a slam's shockwave: it starts where the hammer lands and grows out to its reach while they
+	// keep running. True if its edge catches them before it's spent.
+	bool RingCatchesRunner(const UAttackDefinition& A, float Run, float GapAtHit, float Radii, float YourRadius)
+	{
+		const FAttackTiming T = A.GetTiming();
+		const FLungeWindow Lunge = LungeWindow(T, A.LungeStartsBeforeActive, A.LungeEndsIntoActive);
+		const float LaunchAt = T.Windup + T.Active * (A.DeliveryClipAt - T.ClipActiveStart) / FMath::Max(T.ClipActiveEnd - T.ClipActiveStart, 0.001f);
+		const float Ahead = GapAtHit + Run * FMath::Max(0.f, LaunchAt - Lunge.Start - Lunge.Duration) + Radii - A.RingCentreOffset.X;
+		for (float Since = 0.f; Since * A.DeliverySpeed <= A.DeliveryReach; Since += 1.f / 240.f)
+		{
+			if (Since * A.DeliverySpeed >= FVector2D(Ahead + Run * Since, A.RingCentreOffset.Y).Size() - YourRadius)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	// One phase's attacks: every version of every action, and the versions its strings' links carry.
@@ -241,6 +264,23 @@ bool FMovementRelations::RunTest(const FString& Parameters)
 		}
 		TestTrue(FString::Printf(TEXT("%s keeps %d swings you can outrun (at least %d)"), Ph.Name, Planted, Ph.MinPlanted), Planted >= Ph.MinPlanted);
 		TestTrue(FString::Printf(TEXT("%s has %d swings that press in (at least %d)"), Ph.Name, Pressing, Ph.MinPressing), Pressing >= Ph.MinPressing);
+	}
+
+	// Judgment Slam's ring is there to be dodged: walking back out of it doesn't work from anywhere near him, even for
+	// someone already running when he starts. A sprint still gets away.
+	const UAttackDefinition* Slam = LoadObject<UAttackDefinition>(nullptr, TEXT("/Game/BossTest/Attacks/Boss/DA_JudgmentSlam.DA_JudgmentSlam"));
+	if (TestNotNull(TEXT("DA_JudgmentSlam"), Slam))
+	{
+		const float YourRadius = You->GetCapsuleComponent()->GetUnscaledCapsuleRadius();
+		for (const float From : { 50.f, 150.f, 250.f, 330.f, 400.f, 450.f })
+		{
+			const float Running = RunnerGapAtHit(*Slam, You->RunSpeed, Him->GlideSpeed, Him->GlideAcceleration, Him->PressSlack, From, 0.f);
+			TestTrue(FString::Printf(TEXT("Judgment Slam: already running from %.1f m, you're %.1f m off when it lands, and the hammer or the ring catches you"), From / 100.f, Running / 100.f),
+				Running <= HammerReach || RingCatchesRunner(*Slam, You->RunSpeed, Running, Radii, YourRadius));
+			const float Sprinting = RunnerGapAtHit(*Slam, You->SprintSpeed, Him->GlideSpeed, Him->GlideAcceleration, Him->PressSlack, From);
+			TestTrue(FString::Printf(TEXT("Judgment Slam: sprinting at its tell from %.1f m, you're %.1f m off and out of both"), From / 100.f, Sprinting / 100.f),
+				Sprinting > HammerReach && !RingCatchesRunner(*Slam, You->SprintSpeed, Sprinting, Radii, YourRadius));
+		}
 	}
 
 	// Soul Mark aims far enough ahead to meet a sideways sprinter at its full range.

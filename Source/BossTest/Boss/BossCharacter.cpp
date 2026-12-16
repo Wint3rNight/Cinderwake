@@ -173,6 +173,7 @@ void ABossCharacter::BeginPlay()
 	Attacks->ChooseNext = [this](float& OutExtraHold, float& OutChainAt) { return ChooseChain(OutExtraHold, OutChainAt); };
 	Attacks->OnStepStarted.AddUObject(this, &ABossCharacter::OnStepStarted);
 	Attacks->OnSweepResolved.AddUObject(this, &ABossCharacter::OnOwnSweep);
+	Delivery->OnRingResolved.AddUObject(this, &ABossCharacter::OnOwnDelivery);
 	if (Actions.Num() == 0)
 	{
 		UE_LOG(LogBossTest, Error, TEXT("%s has no actions, so he can't fight; Docs/tools/setup_boss.py fills them"), *GetName());

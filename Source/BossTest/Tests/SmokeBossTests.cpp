@@ -57,6 +57,7 @@ bool FForceEachAction::Update()
 			return false;
 		}
 		Player->FindComponentByClass<UCombatantComponent>()->State.bImmune = true;
+		CentreSmokeBoss(Boss); // the last move may have carried him to the wall
 		const float Edges[] = { 250.f, 250.f, 200.f, 250.f, 250.f, 200.f, 450.f, 500.f, 700.f };
 		PlaceSmokePlayer(Player, Boss, Edges[FMath::Min(W.Index, 8)], 0.f);
 		W.bForced = Boss->ForceAction(W.Index);
@@ -107,8 +108,8 @@ struct FDeliveryWatch
 	float Health = 0.f;
 };
 
-// The ring hits a player standing beyond the hammer's reach, without a knockdown; Soul Mark's grasp takes damage and
-// a fragment; a reset with a ring in flight leaves nothing behind and no hit afterwards.
+// Judgment Slam comes to a player standing 7.5 m away and the hammer hits (its ring alone is in SlamFollows); Soul
+// Mark's grasp takes damage and a fragment; a reset with a ring in flight leaves nothing behind and no hit afterwards.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FDeliveriesLive, FAutomationTestBase*, Test, TSharedRef<FDeliveryWatch>, Watch);
 bool FDeliveriesLive::Update()
 {
@@ -142,7 +143,7 @@ bool FDeliveriesLive::Update()
 	};
 	switch (W.Phase)
 	{
-	case 0: // Judgment Slam from 7.5 m: the hammer can't reach, the ring can
+	case 0: // Judgment Slam from 7.5 m: standing still, he reaches you
 		if (SmokeBossReady(Boss) && Force(6, 750.f))
 		{
 			W.Phase = 1;
@@ -153,7 +154,7 @@ bool FDeliveriesLive::Update()
 		{
 			return false;
 		}
-		Test->TestEqual(TEXT("the ring hit for 35"), W.Health - P.Health.Current, 35.f, 0.5f);
+		Test->TestEqual(TEXT("the hammer hit for 60"), W.Health - P.Health.Current, 60.f, 0.5f);
 		W.Phase = 2;
 		return false;
 	case 2: // Soul Mark from 6 m
@@ -328,6 +329,142 @@ bool FSmokeWarningRings::RunTest(const FString& Parameters)
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FWatchWarningRings(this, MakeShared<FWarningWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
+// ---- Judgment Slam against someone backing away ----
+
+struct FSlamWatch
+{
+	double Start = 0.0;
+	int32 Leg = 0; // 0 running, 1 running with a dodge as it arrives, 2 sprinting
+	int32 Step = 0;
+	int32 RingsBefore = 0;
+	bool bSameFight = false;
+	bool bDodged = false;
+	float Health = 0.f;
+	float StartGap = 0.f;
+	double RingAt = 0.0;
+	FVector Warned = FVector::ZeroVector;
+};
+
+// You run straight back from 3.3 m, already moving when he winds up. Running alone gets you hit, a dodge as the hit
+// arrives doesn't, and neither does a sprint. While he chases you, the warning ring sits where the burst really starts.
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FSlamFollows, FAutomationTestBase*, Test, TSharedRef<FSlamWatch>, Watch);
+bool FSlamFollows::Update()
+{
+	static const TCHAR* Names[] = { TEXT("running"), TEXT("running, then a dodge"), TEXT("sprinting") };
+	FSlamWatch& W = Watch.Get();
+	UWorld* World = PlayWorld();
+	APlayerCharacter* Player = SmokePlayer(World);
+	ABossCharacter* Boss = SmokeBoss(World);
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	if (!Player || !Boss || !PC)
+	{
+		Test->AddError(TEXT("no player, boss or controller"));
+		return true;
+	}
+	const double Now = World->GetTimeSeconds();
+	if (W.Start <= 0.0)
+	{
+		if (!StartSameFight(W.bSameFight, World, Boss))
+		{
+			return false;
+		}
+		W.Start = Now;
+	}
+	if (Now - W.Start > 60.0)
+	{
+		Test->AddError(FString::Printf(TEXT("ran out of time %s, step %d"), Names[FMath::Min(W.Leg, 2)], W.Step));
+		return true;
+	}
+	auto Press = [PC](const FKey& Key, bool bDown) { PC->InputKey(FInputKeyEventArgs::CreateSimulated(Key, bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f)); };
+	UCombatantComponent* You = Player->FindComponentByClass<UCombatantComponent>();
+	const UDeliveryComponent* Delivery = Boss->GetDelivery();
+	const UAttackComponent* Attacks = Boss->GetAttacks();
+	switch (W.Step)
+	{
+	case 0: // he stands near one edge facing across, so you have the whole arena to run into
+		if (!SmokeBossReady(Boss) || Boss->GetStates().GetState() == EBossState::Neutral || Player->GetActions().GetState() != EPlayerState::Free)
+		{
+			return false;
+		}
+		CentreSmokeBoss(Boss, FVector(-1000.f, 0.f, 0.f));
+		PlaceSmokePlayer(Player, Boss, 200.f, 0.f);
+		You->State.Health.Current = You->State.Health.Max();
+		Player->SetStaminaForTesting(Player->GetActions().Stamina.Max);
+		W.Health = You->State.Health.Current;
+		W.RingsBefore = Delivery->GetRingsLaunched();
+		W.bDodged = false;
+		W.RingAt = 0.0;
+		Press(EKeys::W, true);
+		W.Step = 1;
+		return false;
+	case 1:
+		PC->SetControlRotation(FRotator::ZeroRotator); // away from him
+		if (SmokeEdge(Player, Boss) < 330.f)
+		{
+			return false;
+		}
+		W.StartGap = SmokeEdge(Player, Boss);
+		if (Boss->ForceAction(Boss->Actions.IndexOfByPredicate([](const FBossAction& A) { return A.Name == FName(TEXT("JudgmentSlam")); })))
+		{
+			if (W.Leg == 2)
+			{
+				Press(EKeys::LeftShift, true);
+			}
+			W.Step = 2;
+		}
+		return false;
+	default:
+		break;
+	}
+	PC->SetControlRotation(FRotator::ZeroRotator);
+	if (W.Leg == 1 && !W.bDodged && Attacks->IsAttacking() && Attacks->GetElapsed() >= 1.95f)
+	{
+		Press(EKeys::SpaceBar, true);
+		Press(EKeys::SpaceBar, false);
+		W.bDodged = true;
+	}
+	if (W.RingAt <= 0.0)
+	{
+		if (Delivery->GetRingsLaunched() > W.RingsBefore)
+		{
+			W.RingAt = Now;
+			const float Off = FVector::Dist2D(W.Warned, Delivery->GetLastRingCentre());
+			Test->TestTrue(FString::Printf(TEXT("%s: the warning sat %.0f cm from where the ring started (60 or less)"), Names[W.Leg], Off), Off <= 60.f);
+		}
+		else if (Delivery->GetWarningRingGlow() > 0.f)
+		{
+			W.Warned = Delivery->GetWarningRingCentre();
+		}
+		return false;
+	}
+	if (Now - W.RingAt < 0.8)
+	{
+		return false; // the ring is still out
+	}
+	const float Lost = W.Health - You->State.Health.Current;
+	UE_LOG(LogBossTest, Display, TEXT("BossTest slam: %s from %.1f m: %.0f damage, %.1f m off at the end"), Names[W.Leg], W.StartGap / 100.f, Lost, SmokeEdge(Player, Boss) / 100.f);
+	// Running, the ring catches you: its 35 damage, and no knockdown.
+	Test->TestEqual(FString::Printf(TEXT("%s from %.1f m: the damage you took"), Names[W.Leg], W.StartGap / 100.f), Lost, W.Leg == 0 ? 35.f : 0.f, 0.5f);
+	Test->TestTrue(FString::Printf(TEXT("%s: still on your feet"), Names[W.Leg]), Player->GetActions().GetState() != EPlayerState::Knockdown);
+	Press(EKeys::W, false);
+	Press(EKeys::LeftShift, false);
+	W.Step = 0;
+	return ++W.Leg > 2;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeSlamFollows, "BossTest.Smoke.SlamFollows", SmokeTestFlags)
+bool FSmokeSlamFollows::RunTest(const FString& Parameters)
+{
+	SetSmokeStartAwake(true);
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FSlamFollows(this, MakeShared<FSlamWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndFixedStep());
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	return true;
 }
@@ -933,6 +1070,7 @@ struct FFinisherWatch
 	int32 Phase = 0;
 	double StaggerAt = 0.0;
 	float Health = 0.f;
+	float PressFrom = 0.f;       // press no sooner than this far into the stagger
 	float PressedAt = -1.f;      // stagger seconds at the press
 	float StartYawOff = 0.f;     // degrees off his front when the stagger began
 	bool bGlowSeen = false;
@@ -1000,7 +1138,7 @@ bool FFinisherRun::Update()
 			W.bGlowSeen = true;
 			W.bGlowBeforeWindow |= StaggerT < Boss->FinisherFrom - 0.01f;
 		}
-		if (Boss->CanBeFinishedBy(Player) && Boss->GetFinisherGlow() > 0.9f)
+		if (Boss->CanBeFinishedBy(Player) && Boss->GetFinisherGlow() > 0.9f && StaggerT >= W.PressFrom)
 		{
 			PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftMouseButton, IE_Pressed, 1.f));
 			PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftMouseButton, IE_Released, 0.f));
@@ -1058,7 +1196,9 @@ bool FFinisherRun::Update()
 	Test->TestEqual(TEXT("250 damage"), W.Damage, 250.f, 0.5f);
 	Test->TestTrue(FString::Printf(TEXT("the blade is through his chest at the strike (%.0f cm from it)"), W.BladeToChest), W.BladeToChest >= 0.f && W.BladeToChest <= 45.f);
 	Test->TestFalse(TEXT("one per stagger"), W.bSecondOffered);
-	Test->TestTrue(FString::Printf(TEXT("he stood %.2f s after the stagger began (2.40 + the 0.20 s hit-stop)"), W.StoodAt), W.StoodAt >= 2.45 && W.StoodAt <= 2.80);
+	// 2.40 s, or for a late press its own time down and the stand-up; plus the strike's 0.20 s hit-stop either way.
+	const double Stands = FMath::Max(2.40, static_cast<double>(W.PressedAt + Boss->FinisherHoldsHim + Boss->StunEndClip->GetPlayLength() / Boss->StunEndRate)) + 0.20;
+	Test->TestTrue(FString::Printf(TEXT("he stood %.2f s after the stagger began (about %.2f)"), W.StoodAt, Stands), W.StoodAt >= Stands - 0.15 && W.StoodAt <= Stands + 0.20);
 	Test->TestTrue(TEXT("into the pause"), Boss->GetStates().GetState() == EBossState::Neutral);
 	Test->TestEqual(TEXT("no timeouts"), Boss->GetStates().GetTimeoutCount(), W.Timeouts);
 	return true;
@@ -1072,6 +1212,21 @@ bool FSmokeFinisher::RunTest(const FString& Parameters)
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FFinisherRun(this, MakeShared<FFinisherWatch>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
+// The same at the window's end: a press 1.6 s into the stagger still lands on a boss who's down.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmokeFinisherLate, "BossTest.Smoke.FinisherLate", SmokeTestFlags)
+bool FSmokeFinisherLate::RunTest(const FString& Parameters)
+{
+	SetSmokeStartAwake(true);
+	TSharedRef<FFinisherWatch> Watch = MakeShared<FFinisherWatch>();
+	Watch->PressFrom = 1.6f;
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FFinisherRun(this, Watch));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 	return true;
 }

@@ -313,8 +313,11 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Finisher", meta = (ToolTip = "Seconds into his stagger the finisher window opens"))
 	float FinisherFrom = 0.35f;
 
-	UPROPERTY(EditAnywhere, Category = "Boss|Finisher", meta = (ToolTip = "...and closes, or sooner if a shorter stagger starts his stand-up earlier"))
-	float FinisherUntil = 1.25f;
+	UPROPERTY(EditAnywhere, Category = "Boss|Finisher", meta = (ToolTip = "...and closes, or sooner: it always closes when he starts to stand up"))
+	float FinisherUntil = 1.85f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Finisher", meta = (ToolTip = "A finishing blow keeps him slumped at least this many seconds from your press, so a late one still lands before he stands up"))
+	float FinisherHoldsHim = 0.60f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Finisher", meta = (ToolTip = "How many degrees from his front you can be"))
 	float FinisherArc = 45.f;
@@ -756,6 +759,7 @@ private:
 	void Evaluate();
 	bool StartAction(int32 Index, const FString& Reason, EBossPriority Priority = EBossPriority::CommittedAttack, int32 ForcedVariant = -1);
 	void OnOwnSweep(const FHitOutcome& Outcome, AActor* Victim, uint32 InstanceId);
+	void OnOwnDelivery(const FHitOutcome& Outcome, AActor* Victim, uint32 InstanceId); // a ring's, for the swing log
 	void TickStagger(float DeltaSeconds);
 	void TickPosture(float DeltaSeconds);
 	bool TryPosture();
@@ -968,7 +972,7 @@ private:
 	double HoldStart = -1.0;         // world seconds his current swing's hold began (-1: not holding)
 	float StrainAngleNow = 0.f;
 
-	// One log line per swing, to tell his misses apart from your spacing.
+	// One log line per swing, and per burst that's only a ring, to tell his misses apart from your spacing.
 	struct FSwingRecord
 	{
 		uint32 Instance = 0;

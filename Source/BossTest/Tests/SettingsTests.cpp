@@ -157,8 +157,6 @@ bool FSettingsSavedTest::RunTest(const FString& Parameters)
 	Saved->SetVolume(ECinderVolume::Master, 55);
 	Saved->SetVolume(ECinderVolume::Effects, 20);
 	Saved->SetSeenControls(true);
-	TestFalse(TEXT("no finishing blow landed yet: its prompt shows"), Saved->HasLandedFinisher());
-	Saved->SetLandedFinisher(true);
 	Saved->SetMouseSensitivity(1.7f);
 	Saved->SetStickSensitivity(0.6f);
 	Saved->SetInvertY(true);
@@ -174,7 +172,6 @@ bool FSettingsSavedTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("master volume"), Loaded->GetVolume(ECinderVolume::Master), 55);
 	TestEqual(TEXT("effects volume"), Loaded->GetVolume(ECinderVolume::Effects), 20);
 	TestTrue(TEXT("the controls card was seen"), Loaded->HasSeenControls());
-	TestTrue(TEXT("a finishing blow was landed, so its prompt stays away"), Loaded->HasLandedFinisher());
 	TestEqual(TEXT("mouse sensitivity"), Loaded->GetMouseSensitivity(), 1.7f, 0.001f);
 	TestEqual(TEXT("stick sensitivity"), Loaded->GetStickSensitivity(), 0.6f, 0.001f);
 	TestTrue(TEXT("invert"), Loaded->IsInvertY());

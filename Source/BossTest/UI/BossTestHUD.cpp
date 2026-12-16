@@ -241,11 +241,11 @@ void ABossTestHUD::DrawEncounter()
 
 void ABossTestHUD::DrawFinisherPrompt()
 {
-	// While a press would finish him (his chest glows), and until the player has landed one finishing blow: the button
-	// for the device in use and what it does, under the centre of the screen, fading with the glow.
+	// While a press would finish him (his chest glows): the button for the device in use and what it does, under the
+	// centre of the screen, fading with the glow.
 	const ABossCharacter* Boss = CachedBoss.Get();
 	const UCinderSettings* Settings = UCinderSettings::Get();
-	if (!Boss || !Canvas || !GEngine || !Settings || Settings->HasLandedFinisher() || Boss->GetFinisherGlow() <= 0.f)
+	if (!Boss || !Canvas || !GEngine || !Settings || Boss->GetFinisherGlow() <= 0.f)
 	{
 		return;
 	}

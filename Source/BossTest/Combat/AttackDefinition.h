@@ -239,6 +239,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Boss swings: until the lunge starts, he glides toward you at his glide speed whenever you're further than the lunge's stop distance, so walking away from the windup doesn't get you out of reach. Off: he stays planted and you can outrun it"))
 	bool bPressesIn = false;
 
+	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Presses In: how fast he glides toward you during this windup (cm/s). 0 = his normal glide speed", ClampMin = "0"))
+	float PressSpeed = 0.f;
+
 	UPROPERTY(EditAnywhere, Category = "Movement", meta = (ToolTip = "Intercept: how far ahead of the target it may aim, at most (cm), so a dodge can't fling him past you"))
 	float InterceptLeadMax = 200.f;
 

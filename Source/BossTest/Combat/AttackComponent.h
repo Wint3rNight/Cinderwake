@@ -140,6 +140,8 @@ private:
 	void ResolveVictims(TConstArrayView<class UCombatantComponent*> Victims, TConstArrayView<FVector> Contacts = {});
 	void PlayWeaponSound(const TArray<TObjectPtr<USoundBase>>& Set, int32& Last, const FVector& At, float Volume);
 	void PlaySwing();
+	// Where the lunge would go if it started now: which way, and how far. False when it wouldn't move him.
+	bool PlanLunge(float Duration, FVector& Forward, float& Distance) const;
 	void ApplyLunge(float Duration);
 	void TrackTarget(float Step);
 	void SetOwnerArmor(EArmor Armor);

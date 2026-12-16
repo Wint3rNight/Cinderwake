@@ -93,10 +93,6 @@ public:
 	bool HasSeenControls() const { return bSeenControls; }
 	void SetSeenControls(bool bSeen) { bSeenControls = bSeen; }
 
-	// Whether the player has landed a finishing blow. Until then, its button shows while it's on offer.
-	bool HasLandedFinisher() const { return bLandedFinisher; }
-	void SetLandedFinisher(bool bLanded) { bLandedFinisher = bLanded; }
-
 	// After the bindings change: the player controller rebuilds the fight's mapping context.
 	FSimpleMulticastDelegate OnBindingsChanged;
 
@@ -137,9 +133,6 @@ private:
 
 	UPROPERTY(config)
 	bool bSeenControls = false;
-
-	UPROPERTY(config)
-	bool bLandedFinisher = false;
 
 	// One line per action, "Light=LeftMouseButton,None,Gamepad_RightShoulder" (FCinderBindings::ToLine).
 	UPROPERTY(config)

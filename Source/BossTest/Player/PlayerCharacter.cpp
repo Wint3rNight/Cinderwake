@@ -556,12 +556,6 @@ void APlayerCharacter::StartRiposte()
 		UE_LOG(LogBossTest, Warning, TEXT("BossTest: the finishing blow had no window to start in"));
 		return;
 	}
-	// The first finishing blow teaches it: its on-screen prompt stops showing from now on.
-	if (UCinderSettings* Settings = UCinderSettings::Get(); Settings && !Settings->HasLandedFinisher())
-	{
-		Settings->SetLandedFinisher(true);
-		Settings->SaveSettings();
-	}
 	// The snap: over RiposteSnapTime to his fixed spot in front of the boss. The spot is swept from the boss's side
 	// outward, so a wall or pillar in the way stops it short, toward him, never inside anything.
 	const FTransform Spot = Boss->FinisherSpot(this);

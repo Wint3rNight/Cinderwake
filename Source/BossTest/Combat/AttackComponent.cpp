@@ -836,21 +836,17 @@ void UAttackComponent::ShowRingWarning()
 		return;
 	}
 	// Where the ring will start: on him, or (a slam's shockwave) at the socket's spot in his frame as it launches. Both
-	// carried by the lunge still to come, worked out the way the lunge will (ApplyLunge), so the warning sits where the
-	// hammer lands.
-	const FVector Forward = Character->GetActorForwardVector().GetSafeNormal2D();
+	// carried by the lunge still to come (PlanLunge), so the warning sits where the hammer lands.
 	FVector Base = Character->GetActorLocation();
+	FVector Forward;
+	float Distance = 0.f;
 	if (bLungeDone)
 	{
 		Base = LungeTarget; // where this attack's lunge ends (here, if it had none)
 	}
-	else if (CurrentDefinition->LungeCap > 0.f && Target.IsValid())
+	else if (PlanLunge(LungeWindow(Timing, CurrentDefinition->LungeStartsBeforeActive, CurrentDefinition->LungeEndsIntoActive).Duration, Forward, Distance))
 	{
-		const ACharacter* TargetCharacter = Cast<ACharacter>(Target.Get());
-		const float TargetRadius = TargetCharacter ? TargetCharacter->GetCapsuleComponent()->GetScaledCapsuleRadius() : 0.f;
-		const float Ahead = FVector::DotProduct(Target->GetActorLocation() - Base, Forward);
-		const float Edge = Ahead - Character->GetCapsuleComponent()->GetScaledCapsuleRadius() - TargetRadius;
-		Base += Forward * LungeDistance(Edge, CurrentDefinition->LungeCap, CurrentDefinition->LungeStopDistance);
+		Base += Forward * Distance;
 	}
 	float Radius = CurrentDefinition->DeliveryReach;
 	FVector Centre = Base;
@@ -937,29 +933,23 @@ void UAttackComponent::Pose(const FAttackSample& Sample)
 	}
 }
 
-void UAttackComponent::ApplyLunge(float Duration)
+bool UAttackComponent::PlanLunge(float Duration, FVector& Forward, float& Distance) const
 {
-	FollowingLunge.Reset();
-	ACharacter* Character = Cast<ACharacter>(GetOwner());
-	if (!Character)
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (!Character || CurrentDefinition->LungeCap <= 0.f)
 	{
-		return;
-	}
-	LungeTarget = Character->GetActorLocation(); // no lunge: it ends where it starts
-	if (CurrentDefinition->LungeCap <= 0.f)
-	{
-		return;
+		return false;
 	}
 	// Toward the target when there is one, measured along where the attacker faces now; otherwise half the cap straight
 	// ahead. An intercepting lunge (the Advance's dash) aims at where the target will be instead.
-	FVector Forward = Character->GetActorForwardVector().GetSafeNormal2D();
+	Forward = Character->GetActorForwardVector().GetSafeNormal2D();
 	TOptional<float> Edge;
 	if (CurrentDefinition->LungeAim == ELungeAim::Point)
 	{
 		// A spot its owner picked (a sidestep): straight there, as far as the cap allows. No spot, no lunge.
 		if (!bHasLungePoint)
 		{
-			return;
+			return false;
 		}
 		const FVector To = LungePoint - Character->GetActorLocation();
 		Forward = To.GetSafeNormal2D();
@@ -991,8 +981,22 @@ void UAttackComponent::ApplyLunge(float Duration)
 		const float Ahead = FVector::DotProduct(Aim - Character->GetActorLocation(), Forward);
 		Edge = Ahead - Character->GetCapsuleComponent()->GetScaledCapsuleRadius() - TargetRadius;
 	}
-	const float Distance = LungeDistance(Edge, CurrentDefinition->LungeCap, CurrentDefinition->LungeStopDistance);
-	if (Distance < 5.f)
+	Distance = LungeDistance(Edge, CurrentDefinition->LungeCap, CurrentDefinition->LungeStopDistance);
+	return Distance >= 5.f;
+}
+
+void UAttackComponent::ApplyLunge(float Duration)
+{
+	FollowingLunge.Reset();
+	ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (!Character)
+	{
+		return;
+	}
+	LungeTarget = Character->GetActorLocation(); // no lunge: it ends where it starts
+	FVector Forward;
+	float Distance = 0.f;
+	if (!PlanLunge(Duration, Forward, Distance))
 	{
 		return;
 	}

@@ -318,7 +318,7 @@ void UDeliveryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 				const float Distance = FVector::Dist2D(Victim->GetOwner()->GetActorLocation(), R.Center);
 				if (R.Ring.CanHit(Victim->GetTargetKey()) && Band.Touches(Distance, Radius))
 				{
-					Resolve(Victim, R.Id, R.Damage, false, R.Age, R.Registry, R.HitStop);
+					OnRingResolved.Broadcast(Resolve(Victim, R.Id, R.Damage, false, R.Age, R.Registry, R.HitStop), Victim->GetOwner(), R.AttackInstance);
 				}
 			}
 			if (UStaticMeshComponent* Edge = R.Edge.Get())

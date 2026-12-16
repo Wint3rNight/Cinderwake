@@ -999,8 +999,10 @@ bool FAttackDataBossHitStops::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackDataStaggerWindows, "BossTest.Data.StaggerWindows", AttackDataTestFlags)
 bool FAttackDataStaggerWindows::RunTest(const FString& Parameters)
 {
-	// His staggers: 2.4 s in phase one, 2.0 s in phase two. The finisher window keeps its 0.35-1.25 s in both (he starts to
-	// stand up after it closes), and phase two's still leaves room for a charged heavy before it ends.
+	// His staggers: 2.4 s in phase one, 2.0 s in phase two. The finisher window stays open until he starts to stand up, in
+	// both long enough to see the slump after the hit that broke him and press then (1.34 s in the 2026-12-17 play, twice,
+	// against a window that closed at 1.25). A late one holds him down until it has landed. Phase two's stagger still
+	// leaves room for a charged heavy before it ends.
 	const ABossCharacter* Boss = BossDefaults();
 	if (!TestTrue(TEXT("BP_Sevarog with its stand-up clip"), Boss && Boss->StunEndClip && Boss->GetCombatant()))
 	{
@@ -1011,8 +1013,18 @@ bool FAttackDataStaggerWindows::RunTest(const FString& Parameters)
 	const float Two = Boss->PhaseTwoStaggerDuration;
 	TestEqual(TEXT("phase one: a 2.4 s stagger"), One, 2.4f, 0.001f);
 	TestEqual(TEXT("phase two: a 2.0 s stagger"), Two, 2.0f, 0.001f);
-	TestTrue(FString::Printf(TEXT("phase one: he starts to stand at %.2f s, after the window closes"), One - StandUp), One - StandUp >= Boss->FinisherUntil);
-	TestTrue(FString::Printf(TEXT("phase two: he starts to stand at %.2f s, after the window closes"), Two - StandUp), Two - StandUp >= Boss->FinisherUntil);
+	for (const float Length : { One, Two })
+	{
+		const float Closes = FMath::Min(Boss->FinisherUntil, Length - StandUp);
+		TestTrue(FString::Printf(TEXT("a %.1f s stagger: the finisher window closes at %.2f s, 1.42 or later"), Length, Closes), Closes >= 1.42f);
+	}
+	const UAttackDefinition* Riposte = LoadObject<UAttackDefinition>(nullptr, TEXT("/Game/BossTest/Attacks/Player/DA_Riposte.DA_Riposte"));
+	if (TestNotNull(TEXT("DA_Riposte"), Riposte))
+	{
+		const FAttackTiming Blow = Riposte->GetTiming();
+		TestTrue(FString::Printf(TEXT("it lands %.2f s after the press; he stays down %.2f s"), Blow.Windup, Boss->FinisherHoldsHim), Boss->FinisherHoldsHim >= Blow.Windup + 0.15f);
+		TestTrue(TEXT("and he's up before you're free again"), Boss->FinisherHoldsHim + StandUp <= Blow.Total());
+	}
 	TestTrue(TEXT("with a finisher he stands at 2.40 s, no sooner than either stagger ends"), Boss->FinisherStaggerLength >= One - 0.001f
 		&& Boss->FinisherStaggerLength >= Two);
 	TestTrue(TEXT("phase two: a charged heavy pressed 0.25 s into his stagger (a reaction) lands before it ends"), 0.25f + 0.88f < Two);

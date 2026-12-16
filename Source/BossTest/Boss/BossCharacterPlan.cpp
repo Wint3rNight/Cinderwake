@@ -112,9 +112,10 @@ void ABossCharacter::SampleSwing()
 {
 	const UAttackDefinition* Def = Attacks->GetCurrent();
 	const ACharacter* P = Player();
-	if (!Def || !P || Def->SocketStart.IsNone())
+	const bool bWeapon = Def && !Def->SocketStart.IsNone();
+	if (!Def || !P || (!bWeapon && Def->Delivery != EAttackDelivery::Ring))
 	{
-		return; // only steps with a weapon sweep
+		return; // only steps with a weapon sweep or a burst around him
 	}
 	if (Attacks->GetInstanceId() != Swing.Instance)
 	{
@@ -134,6 +135,9 @@ void ABossCharacter::SampleSwing()
 		{
 			Swing.EdgeAtActive = EdgeDistanceToPlayer();
 		}
+	}
+	if (Sample.Phase == EAttackPhase::Active && bWeapon)
+	{
 		const UCapsuleComponent* Cap = P->GetCapsuleComponent();
 		const FVector Up(0.f, 0.f, FMath::Max(0.f, Cap->GetScaledCapsuleHalfHeight() - Cap->GetScaledCapsuleRadius()));
 		FVector OnHammer, OnYou;
@@ -156,8 +160,9 @@ void ABossCharacter::FlushSwing()
 	}
 	// A whiff where you didn't dodge or guard and the hammer fell short is his miss; a gap that grew because you walked
 	// away is your spacing.
-	UE_LOG(LogBossTest, Log, TEXT("Sevarog SWING %s / %s: %.0f cm at windup (you %+.0f cm/s), %.0f at active, hammer closest %.0f cm, %s%s%s"),
-		*Swing.Action, *Swing.Step, Swing.EdgeAtWindup, Swing.RadialSpeed, Swing.EdgeAtActive, Swing.ClosestGap < 1e8f ? Swing.ClosestGap : -1.f,
+	UE_LOG(LogBossTest, Log, TEXT("Sevarog SWING %s / %s: %.0f cm at windup (you %+.0f cm/s), %.0f at active, %s, %s%s%s"),
+		*Swing.Action, *Swing.Step, Swing.EdgeAtWindup, Swing.RadialSpeed, Swing.EdgeAtActive,
+		Swing.ClosestGap < 1e8f ? *FString::Printf(TEXT("hammer closest %.0f cm"), Swing.ClosestGap) : TEXT("no hammer"),
 		Swing.Outcome.IsEmpty() ? TEXT("WHIFF") : *Swing.Outcome, Swing.bDodged ? TEXT(", you dodged") : TEXT(""), Swing.bGuarded ? TEXT(", you guarded") : TEXT(""));
 	Swing = FSwingRecord();
 }
@@ -187,7 +192,7 @@ void ABossCharacter::TickAttack()
 	if (const UAttackDefinition* Pressing = Attacks->GetCurrent(); Pressing && Pressing->bPressesIn && Attacks->IsBeforeLunge() && Player() && !PlayerDown()
 		&& EdgeDistanceToPlayer() - Slide > Pressing->LungeStopDistance + PressSlack)
 	{
-		GetCharacterMovement()->MaxWalkSpeed = LiveGlideSpeed;
+		GetCharacterMovement()->MaxWalkSpeed = Pressing->PressSpeed > 0.f ? Pressing->PressSpeed : LiveGlideSpeed;
 		AddMovementInput((Player()->GetActorLocation() - GetActorLocation()).GetSafeNormal2D(), 1.f); // no glide clip: the swing owns the slot
 	}
 	if (Attacks->GetSample().Phase == EAttackPhase::Active)
@@ -507,6 +512,14 @@ void ABossCharacter::TickReading(float DeltaSeconds)
 		return;
 	}
 	States.Complete(EBossState::Evaluate, TEXT("the read no longer fits"));
+}
+
+void ABossCharacter::OnOwnDelivery(const FHitOutcome& Outcome, AActor* Victim, uint32 InstanceId)
+{
+	if (InstanceId == Swing.Instance && Swing.Outcome.IsEmpty())
+	{
+		Swing.Outcome = Outcome.Result == EHitResult::Hit ? TEXT("hit by the ring") : Outcome.Result == EHitResult::Dodged ? TEXT("the ring went through your i-frames") : TEXT("other");
+	}
 }
 
 void ABossCharacter::OnOwnSweep(const FHitOutcome& Outcome, AActor* Victim, uint32 InstanceId)

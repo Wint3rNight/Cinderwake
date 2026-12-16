@@ -105,6 +105,44 @@ bool FShotsArena::RunTest(const FString& Parameters)
 	return true;
 }
 
+// Into phase two, and on once he's done transforming and the arena has finished darkening.
+DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FIntoPhaseTwo, double, AskedAt);
+bool FIntoPhaseTwo::Update()
+{
+	ABossCharacter* Boss = BossTestSmoke::SmokeBoss(ShotWorld());
+	if (!Boss)
+	{
+		return true;
+	}
+	if (AskedAt <= 0.0)
+	{
+		Boss->ForceTransformation();
+		AskedAt = FPlatformTime::Seconds();
+		return false;
+	}
+	return (Boss->GetPhase() == 2 && !Boss->IsTransforming() && Boss->GetDarkenAlpha() >= 1.f) || FPlatformTime::Seconds() - AskedAt > 20.0;
+}
+
+// The arena's light in both phases, from the same two spots, to compare their brightness.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FShotsLight, "BossTestShots.Light", ShotTestFlags)
+bool FShotsLight::RunTest(const FString& Parameters)
+{
+	BossTestSmoke::SetSmokeStartAwake(true);
+	const FVector Low(-900.f, -500.f, 260.f), LowAt(200.f, 100.f, 160.f), High(-2000.f, 0.f, 700.f), HighAt(400.f, 0.f, 100.f);
+	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
+	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FSmokeBossStillFromStart(0.0));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(6.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FArenaShot(TEXT("light_p1_low"), Low, LowAt, false, MakeShared<FShotState>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FArenaShot(TEXT("light_p1_high"), High, HighAt, false, MakeShared<FShotState>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FIntoPhaseTwo(0.0));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
+	ADD_LATENT_AUTOMATION_COMMAND(FArenaShot(TEXT("light_p2_low"), Low, LowAt, false, MakeShared<FShotState>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FArenaShot(TEXT("light_p2_high"), High, HighAt, false, MakeShared<FShotState>()));
+	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+	return true;
+}
+
 // Sets up a warning ring to look at: with his AI off and you 6 m away, he winds up Judgment Slam, and the game pauses
 // once the ring is 80% lit (the world still draws while paused). Logs what the ring is made of.
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FPauseAtRing, FAutomationTestBase*, Test, TSharedRef<FShotState>, State);

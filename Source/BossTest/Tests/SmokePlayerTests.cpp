@@ -715,6 +715,7 @@ bool FSmokeDeathRagdoll::RunTest(const FString& Parameters)
 	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FSmokeBossStillFromStart(0.0)); // or he walks over and they die on top of each other
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(3.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FKillBoth(this, Watch));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(3.f));
@@ -1147,14 +1148,20 @@ bool FStrafeRun::Update()
 		{
 			return false;
 		}
+		CentreSmokeBoss(Boss);
 		PlaceSmokePlayer(Player, Boss, 500.f, 0.f);
 		Player->SetActorRotation((Boss->GetActorLocation() - Player->GetActorLocation()).GetSafeNormal2D().Rotation());
 		PC->SetControlRotation(Player->GetActorRotation());
+		W.Held = Now;
 		W.Phase = 1;
 		return false;
 	}
 	if (W.Phase == 1)
 	{
+		if (Now - W.Held < 0.5)
+		{
+			return false; // the camera follows with lag: lock on once it has arrived, or he's outside its view
+		}
 		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Tab, IE_Pressed, 1.f));
 		PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::Tab, IE_Released, 0.f));
 		W.Phase = 2;
@@ -1197,6 +1204,7 @@ bool FSmokeStrafe::RunTest(const FString& Parameters)
 	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FSmokeBossStillFromStart(0.0)); // or where he wandered decides where you strafe
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FStrafeRun(this, MakeShared<FStrafeWatch>()));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
@@ -1304,16 +1312,22 @@ bool FWarpRun::Update()
 		{
 			return false;
 		}
+		CentreSmokeBoss(Boss);
 		PlaceSmokePlayer(Player, Boss, 500.f, 0.f);
 		Player->SetActorRotation((Boss->GetActorLocation() - Player->GetActorLocation()).GetSafeNormal2D().Rotation());
 		PC->SetControlRotation(Player->GetActorRotation());
-		PressKeys(PC, { EKeys::Tab }, true);
-		PressKeys(PC, { EKeys::Tab }, false);
+		W.Mark = Now;
 		W.Phase = 1;
 		return false;
 	case 1:
 		if (!Player->IsLockedOn())
 		{
+			if (Now - W.Mark >= 0.5) // the camera follows with lag: lock on once it has arrived
+			{
+				PressKeys(PC, { EKeys::Tab }, true);
+				PressKeys(PC, { EKeys::Tab }, false);
+				W.Mark = Now;
+			}
 			return false;
 		}
 		W.RootRest = RootYaw(Player);
@@ -1378,6 +1392,7 @@ bool FSmokeStrafeWarp::RunTest(const FString& Parameters)
 	SetSmokeStartAwake(true);
 	ADD_LATENT_AUTOMATION_COMMAND(FEditorLoadMap(TEXT("/Game/BossTest/BossArena")));
 	ADD_LATENT_AUTOMATION_COMMAND(FStartPIECommand(false));
+	ADD_LATENT_AUTOMATION_COMMAND(FSmokeBossStillFromStart(0.0)); // or where he wandered decides where you strafe
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2.f));
 	ADD_LATENT_AUTOMATION_COMMAND(FWarpRun(this, MakeShared<FWarpWatch>()));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());

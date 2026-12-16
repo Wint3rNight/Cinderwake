@@ -23,6 +23,10 @@ class BOSSTEST_API UDeliveryComponent : public UActorComponent
 	GENERATED_BODY()
 
 public:
+	// A ring's edge reached someone: what happened, to whom, and which attack it came from.
+	DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnRingResolved, const FHitOutcome& /*Outcome*/, AActor* /*Victim*/, uint32 /*InstanceId*/);
+	FOnRingResolved OnRingResolved;
+
 	UDeliveryComponent();
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

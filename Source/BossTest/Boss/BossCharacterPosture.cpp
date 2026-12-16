@@ -242,10 +242,12 @@ bool ABossCharacter::BeginFinisher(const AActor* Who)
 		return false;
 	}
 	bFinisherTaken = true;
-	// He stands up at the same moment wherever in the window the finisher started, so a late one can't buy extra time,
-	// and never sooner than the stagger would have ended anyway.
+	// He stands up at the same moment wherever in the window the finisher started, never sooner than the stagger would
+	// have ended anyway. Only a late one holds him down longer, just until it has landed: by then you're still busy with
+	// the blow itself, so waiting buys no extra time.
 	const FPoiseModel& Poise = Combatant->State.Poise;
-	const float Length = FMath::Max(FinisherStaggerLength, Poise.StaggerElapsed() + Poise.StaggerRemaining());
+	const float StandUp = HasStunClips() ? StunEndClip->GetPlayLength() / FMath::Max(StunEndRate, 0.01f) : 0.f;
+	const float Length = FMath::Max3(FinisherStaggerLength, Poise.StaggerElapsed() + Poise.StaggerRemaining(), Poise.StaggerElapsed() + FinisherHoldsHim + StandUp);
 	Combatant->State.Poise.SetStaggerLength(Length);
 	States.SetTimeout(Length + 1.f);
 	UE_LOG(LogBossTest, Log, TEXT("Sevarog: FINISHER at %.2f s into the stagger"), Combatant->State.Poise.StaggerElapsed());
