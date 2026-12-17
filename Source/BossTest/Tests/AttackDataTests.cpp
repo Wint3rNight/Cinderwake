@@ -373,6 +373,7 @@ bool FAttackDataPhaseTwoAttacks::RunTest(const FString& Parameters)
 		{ TEXT("DA_Harvest4Stop"), 35.f, false }, { TEXT("DA_Harvest4DelayedStop"), 35.f, false },
 		{ TEXT("DA_SoulStepLeft"), 0.f, false }, { TEXT("DA_SoulStepRight"), 0.f, false }, { TEXT("DA_SoulStepBack"), 0.f, false },
 		{ TEXT("DA_ReapingCross1Delayed"), 35.f, false }, { TEXT("DA_ReapingCross2Delayed"), 40.f, false },
+		{ TEXT("DA_ReapingCross1Opener"), 35.f, false },
 	};
 	for (const FExpect& E : All)
 	{
@@ -540,6 +541,18 @@ bool FAttackDataPhaseTwoChains::RunTest(const FString& Parameters)
 	const FBossAction* Cross = Find(TEXT("ReapingCross"));
 	TestTrue(TEXT("Soul Cleave: 30% held late"), Cleave && Cleave->Variants.Num() == 2 && FMath::IsNearlyEqual(Cleave->Variants[1].Chance, 0.3f, 0.001f));
 	TestTrue(TEXT("Reaping Cross: a quarter with a late first hit, a quarter with a late second"), Cross && Cross->Variants.Num() == 3);
+	// Opening with it, the quick first hit is slower to start; in a string it keeps its 0.48 s. Same clip, reach and damage.
+	if (Cross)
+	{
+		for (const FBossActionVariant& V : Cross->Variants)
+		{
+			const bool bLate = V.Steps[0]->GetName().Contains(TEXT("Delayed"));
+			TestTrue(FString::Printf(TEXT("%s: its own opener, unless it's already late"), *V.Steps[0]->GetName()), bLate == (V.Opener == nullptr));
+			TestTrue(TEXT("the opener: 0.70 s against 0.48, otherwise the same hit"), !V.Opener || (FMath::IsNearlyEqual(V.Opener->GetTiming().Windup, 0.70f, 0.001f)
+				&& FMath::IsNearlyEqual(V.Steps[0]->GetTiming().Windup, 0.48f, 0.001f) && V.Opener->Clip == V.Steps[0]->Clip && V.Opener->Range == V.Steps[0]->Range
+				&& V.Opener->ClipEnd == V.Steps[0]->ClipEnd && V.Opener->Damage == V.Steps[0]->Damage && V.Opener->Cues.Num() == 0));
+		}
+	}
 	for (const FBossAction& A : Boss->PhaseTwoActions)
 	{
 		for (const FBossActionVariant& V : A.Variants)
@@ -622,8 +635,9 @@ bool FAttackDataPhaseOneChains::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	TestTrue(TEXT("half the time after the first move, 30% after the second, never a fourth"), Boss->PhaseOneChainChances.Num() == 2
-		&& FMath::IsNearlyEqual(Boss->PhaseOneChainChances[0], 0.5f) && FMath::IsNearlyEqual(Boss->PhaseOneChainChances[1], 0.3f));
+	TestTrue(TEXT("70% after the first move, 45% after the second, never a fourth"), Boss->PhaseOneChainChances.Num() == 2
+		&& FMath::IsNearlyEqual(Boss->PhaseOneChainChances[0], 0.7f) && FMath::IsNearlyEqual(Boss->PhaseOneChainChances[1], 0.45f));
+	TestTrue(TEXT("a 0.75 s breather after three moves"), FMath::IsNearlyEqual(Boss->Breather, 0.75f) && Boss->MovesBeforeRest == 3);
 	for (const TCHAR* Name : { TEXT("JudgmentSlam"), TEXT("PunishmentSweep") })
 	{
 		const FBossAction* A = FindAction(Boss, Name);
@@ -711,7 +725,16 @@ bool FAttackDataPhaseOneChains::RunTest(const FString& Parameters)
 			TestTrue(FString::Printf(TEXT("%s: it turns %.0f deg before it commits (at least 90)"), *Name, Turn), Turn >= 90.f);
 		}
 	}
-	TestTrue(FString::Printf(TEXT("%d links in all"), Links), Links >= 10);
+	TestTrue(FString::Printf(TEXT("%d links in all"), Links), Links >= 20);
+	// Backing off after these doesn't end the string: his gap closer reaches you.
+	for (const TCHAR* Name : { TEXT("ReverseSweep"), TEXT("CrushingOverhead"), TEXT("DoubleExecution"), TEXT("SoulMark") })
+	{
+		const FBossAction* A = FindAction(Boss, Name);
+		TestTrue(FString::Printf(TEXT("%s goes on into his gap closer"), Name), A && A->Chains.ContainsByPredicate([](const FBossChainLink& L)
+		{
+			return L.Action == FName(TEXT("ExecutionersAdvance"));
+		}));
+	}
 
 	// E's own sweep starts at the exact clip join, with no blend.
 	const FBossAction* Swing = FindAction(Boss, TEXT("ExecutionersSwing"));
@@ -727,18 +750,25 @@ bool FAttackDataPhaseOneChains::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Reverse Sweep's own clip and damage, from its start, no blend"), Sweep->Clip == Plain->Clip && Sweep->Damage == Plain->Damage
 			&& Sweep->ClipStartAt == 0.f && Sweep->BlendIn == 0.f && S1->Clip && S1->Clip->GetName() == TEXT("Swing1_Slow"));
 	}
-	// Soul Mark into the Advance: its swing comes long enough after the grasp lands from its farthest (the dodge lock
-	// plus a reaction), measured at its full range plus your capsule.
+	// Soul Mark's follow-ups: each one's hit comes long enough after the grasp lands from its farthest (the dodge lock
+	// plus a reaction), measured at their full range plus your capsule.
 	const FBossAction* Mark = FindAction(Boss, TEXT("SoulMark"));
-	const FBossAction* Advance = FindAction(Boss, TEXT("ExecutionersAdvance"));
-	const FBossChainLink* F = Mark ? Mark->Chains.FindByPredicate([](const FBossChainLink& L) { return L.Action == FName(TEXT("ExecutionersAdvance")); }) : nullptr;
-	if (TestTrue(TEXT("Soul Mark goes on into the Advance"), Mark && Advance && F))
+	if (!TestTrue(TEXT("Soul Mark has its follow-ups"), Mark && Mark->Chains.Num() >= 3))
 	{
+		return false;
+	}
+	for (const FBossChainLink& F : Mark->Chains)
+	{
+		const FBossAction* To = FindAction(Boss, F.Action);
+		if (!To)
+		{
+			continue; // already an error above
+		}
 		const UAttackDefinition* Cast = Mark->Variants[0].Steps[0];
 		const FAttackTiming T = Cast->GetTiming();
-		const float Arrival = T.Windup + (FMath::Max(Advance->MaxRange, Mark->MaxRange) + 38.f) / Cast->DeliverySpeed;
-		const float Strike = T.Windup + T.Active + (F->At >= 0.f ? F->At : Mark->ChainAt) + ActiveStartOf(*Advance, 0.f);
-		TestTrue(FString::Printf(TEXT("the swing %.2f s after the grasp arrives (at least your second dodge + 0.20)"), Strike - Arrival), Strike - Arrival >= MinHitGap() - 0.001f);
+		const float Arrival = T.Windup + (FMath::Max(To->MaxRange, Mark->MaxRange) + 38.f) / Cast->DeliverySpeed;
+		const float Strike = T.Windup + T.Active + (F.At >= 0.f ? F.At : Mark->ChainAt) + ActiveStartOf(*To, 0.f);
+		TestTrue(FString::Printf(TEXT("%s: its hit %.2f s after the grasp arrives (at least your second dodge + 0.20)"), *F.Action.ToString(), Strike - Arrival), Strike - Arrival >= MinHitGap() - 0.001f);
 	}
 	return true;
 }
@@ -979,7 +1009,7 @@ bool FAttackDataBossHitStops::RunTest(const FString& Parameters)
 		TEXT("DA_DoubleExecution2Fast"), TEXT("DA_PunishmentSweep"), TEXT("DA_JudgmentSlam"), TEXT("DA_AdvanceSwing"), TEXT("DA_SoulCleave"),
 		TEXT("DA_ReapingCross1"), TEXT("DA_ReapingCross2"), TEXT("DA_PursuitSwing"), TEXT("DA_ExecutionersFinale"), TEXT("DA_Harvest1"),
 		TEXT("DA_Harvest2"), TEXT("DA_Harvest3"), TEXT("DA_Harvest4"), TEXT("DA_Harvest4Delayed"), TEXT("DA_Harvest5"),
-		TEXT("DA_ReapingCross1Delayed"), TEXT("DA_ReapingCross2Delayed"), TEXT("DA_SoulCleaveDelayed"),
+		TEXT("DA_ReapingCross1Delayed"), TEXT("DA_ReapingCross2Delayed"), TEXT("DA_SoulCleaveDelayed"), TEXT("DA_ReapingCross1Opener"),
 	};
 	for (const TCHAR* Name : Names)
 	{
@@ -1106,10 +1136,11 @@ bool FAttackDataPhaseTwoPunishLadder::RunTest(const FString& Parameters)
 	{
 		if (A.Variants.Num() > 0 && A.Variants[0].Steps.Num() > 0 && !A.Variants[0].Steps[0]->SocketStart.IsNone())
 		{
-			Fastest = FMath::Min(Fastest, A.Variants[0].Steps[0]->GetTiming().Windup);
+			const UAttackDefinition* First = A.Variants[0].Opener ? A.Variants[0].Opener : A.Variants[0].Steps[0];
+			Fastest = FMath::Min(Fastest, First->GetTiming().Windup);
 		}
 	}
-	TestEqual(TEXT("his fastest opener is Reaping Cross's 0.48 s"), Fastest, 0.48f, 0.001f);
+	TestEqual(TEXT("his fastest opener is Soul Cleave's 0.65 s"), Fastest, 0.65f, 0.001f);
 	const float PauseFloor = Boss->CommitPause;
 	struct FRung { const TCHAR* What; const UAttackDefinition* Last; const TCHAR* Answer; float Free; };
 	auto LastOf = [&Find](const TCHAR* Name) -> const UAttackDefinition*

@@ -586,7 +586,7 @@ bool FDirectorFights::Update()
 	const EBossState S = Boss->GetStates().GetState();
 	W.bCombo |= Boss->GetStringLength() >= 2 && Boss->GetAttacks()->IsAttacking();
 	W.bCircle |= S == EBossState::Circle;
-	W.bBreather |= S == EBossState::Neutral && Boss->GetPauseLength() >= 0.99f;
+	W.bBreather |= S == EBossState::Neutral && Boss->GetPauseLength() >= Boss->Breather - 0.01f;
 	W.MaxFromCentre = FMath::Max(W.MaxFromCentre, static_cast<float>(FVector::Dist2D(Boss->GetActorLocation(), Boss->GetArenaCentre())));
 	if (Now >= W.NextMove)
 	{

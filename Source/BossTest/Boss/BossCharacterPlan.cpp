@@ -270,6 +270,7 @@ void ABossCharacter::InitDirector()
 	FBossDirectorTuning Tuning;
 	Tuning.CommitPause = CommitPause;
 	Tuning.Breather = Breather;
+	Tuning.MajorsBeforeBreather = FMath::Max(1, MovesBeforeRest);
 	// Phase one's strings are short and only use moves you've already seen.
 	Tuning.ChainChances = PhaseOneChainChances;
 	Tuning.bChainOnlySeen = true;
@@ -288,6 +289,13 @@ void ABossCharacter::InitDirector()
 		Tuning.bChainOnlySeen = false;
 	}
 	Director.Init(MoveTemp(Options), Tuning);
+	for (int32 i = 0; i < Actions.Num(); ++i)
+	{
+		if (MetMoves.Contains(Actions[i].Name))
+		{
+			Director.NoteSeen(i); // dying doesn't make you forget a move, so a retry's strings start at once
+		}
+	}
 }
 
 FBossPerception ABossCharacter::Perception(bool bForDecision) const
@@ -549,7 +557,7 @@ void ABossCharacter::OnOwnSweep(const FHitOutcome& Outcome, AActor* Victim, uint
 	}
 }
 
-int32 ABossCharacter::AppendAction(TArray<FPlannedStep>& Into, int32 ActionIndex, float ChainIntoRecovery, int32 Forced, UAttackDefinition* Own)
+int32 ABossCharacter::AppendAction(TArray<FPlannedStep>& Into, int32 ActionIndex, float ChainIntoRecovery, int32 Forced, UAttackDefinition* Own, bool bOpens)
 {
 	const FBossAction& A = Actions[ActionIndex];
 	if (A.Variants.Num() == 0)
@@ -615,7 +623,7 @@ int32 ABossCharacter::AppendAction(TArray<FPlannedStep>& Into, int32 ActionIndex
 	for (int32 s = 0; s < V.Steps.Num(); ++s)
 	{
 		FPlannedStep& Step = Into.AddDefaulted_GetRef();
-		Step.Attack = V.Steps[s];
+		Step.Attack = s == 0 && bOpens && V.Opener ? V.Opener : V.Steps[s];
 		Step.Action = ActionIndex;
 		Step.Variant = Pick;
 		Step.bFirstOfAction = s == 0;
@@ -634,7 +642,7 @@ bool ABossCharacter::StartAction(int32 Index, const FString& Reason, EBossPriori
 	// Lay out the action's steps. A string's later moves are picked at its chain points.
 	TArray<FPlannedStep> NewPlan;
 	const bool bStep = Actions[Index].bIsStep;
-	const int32 Picked = AppendAction(NewPlan, Index, -1.f, ForcedVariant);
+	const int32 Picked = AppendAction(NewPlan, Index, -1.f, ForcedVariant, nullptr, true);
 	if (Picked < 0)
 	{
 		return false;
@@ -683,8 +691,10 @@ UAttackDefinition* ABossCharacter::ChooseChain(float& OutExtraHold, float& OutCh
 	const FBossAction& From = Actions[CurrentAction];
 	const int32 Variant = Plan.IsValidIndex(StepIndex) ? Plan[StepIndex].Variant : -1;
 	int32 Link = -1;
+	EBossChainStop Stop = EBossChainStop::NothingFits;
+	const FBossPerception Sees = Perception(true);
 	int32 Next = From.Variants.IsValidIndex(Variant) && From.Variants[Variant].bEndsAlone ? -1
-		: Director.PickChain(CurrentAction, StringLength, Perception(true), Rng, &Link);
+		: Director.PickChain(CurrentAction, StringLength, Sees, Rng, &Link, &Stop);
 	if (!ForcedLink.IsNone())
 	{
 		// A test asked for this link: it goes on into it if it fits right now, whatever the roll.
@@ -695,7 +705,8 @@ UAttackDefinition* ABossCharacter::ChooseChain(float& OutExtraHold, float& OutCh
 	}
 	if (!Actions.IsValidIndex(Next))
 	{
-		UE_LOG(LogBossTest, Log, TEXT("Sevarog: the string ends after %d moves, on %s"), StringLength, *From.Name.ToString());
+		UE_LOG(LogBossTest, Log, TEXT("Sevarog: the string ends after %d moves, on %s (you %.0f cm, %.0f deg): %s"), StringLength, *From.Name.ToString(),
+			Sees.EdgeCm, Sees.AngleDeg, Stop == EBossChainStop::Roll ? TEXT("his roll") : Stop == EBossChainStop::NotSeenYet ? TEXT("not seen yet") : TEXT("nothing fits"));
 		bVolleyAtStringEnd = true; // backed off as it ends: at his next decision a soul may follow you
 		return nullptr;
 	}
@@ -876,6 +887,7 @@ void ABossCharacter::OnStepStarted(const UAttackDefinition* Step, uint32 Instanc
 	if (Planned && Planned->bFirstOfAction)
 	{
 		Director.NoteStepStarted(Planned->Action); // its cooldown starts when it really plays
+		MetMoves.Add(Actions[Planned->Action].Name);
 		if (Planned->bChained)
 		{
 			Director.NoteChained(Planned->Action);

@@ -76,6 +76,9 @@ struct FBossActionVariant
 	UPROPERTY(EditAnywhere, Category = "Action")
 	TArray<TObjectPtr<UAttackDefinition>> Steps;
 
+	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "Played instead of the first step when he opens with this, rather than going on into it from another move (a slower start you can read). Empty: the first step"))
+	TObjectPtr<UAttackDefinition> Opener;
+
 	UPROPERTY(EditAnywhere, Category = "Action", meta = (ToolTip = "The last step's hold gets a random extra between min and max seconds"))
 	float HoldExtraMin = 0.f;
 
@@ -260,8 +263,11 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "Seconds he pauses after each action. Your hits can't make it shorter"))
 	float CommitPause = 0.25f;
 
-	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "Seconds of breather after every second action. A hit cuts it down to the normal pause"))
-	float Breather = 1.0f;
+	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "Phase one: seconds of breather once he's done Moves Before Rest moves. A hit cuts it down to the normal pause"))
+	float Breather = 0.75f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "Phase one: moves before his breather"))
+	int32 MovesBeforeRest = 3;
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Attacks", meta = (ToolTip = "The random seed for his rolls. 0 = a new one every play"))
 	int32 Seed = 0;
@@ -608,8 +614,8 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two", meta = (ToolTip = "Strings: the chance he goes on after the string's first move, second, third... Past the last: he stops"))
 	TArray<float> PhaseTwoChainChances = { 0.95f, 0.8f, 0.6f, 0.4f };
 
-	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "Phase one's strings: the chance he goes on after the first move, the second... Past the last: he stops. A string only goes on into moves you've already seen"))
-	TArray<float> PhaseOneChainChances = { 0.5f, 0.3f };
+	UPROPERTY(EditAnywhere, Category = "Boss|Director", meta = (ToolTip = "Phase one's strings: the chance he goes on after the first move, the second... Past the last: he stops. A string only goes on into moves you've already seen, in this attempt or an earlier one"))
+	TArray<float> PhaseOneChainChances = { 0.7f, 0.45f };
 
 	UPROPERTY(EditAnywhere, Category = "Boss|Phase two|Souls", meta = (ToolTip = "The chance he lets souls go at one of his decisions, by how far you are. At a string's end only from mid range on"))
 	FBossActionWeights SoulVolleyChances; // set in the constructor: 0.1 close, 0.4 mid, 0.75 far and beyond
@@ -838,7 +844,7 @@ private:
 	TArray<FPlannedStep> Plan;
 	// Adds an action's steps to Into (its version rolled now, or Forced; a step's side from where it can go, its spot kept
 	// for the lunge). The index of the version, or -1 if it can't play.
-	int32 AppendAction(TArray<FPlannedStep>& Into, int32 ActionIndex, float ChainIntoRecovery, int32 Forced, UAttackDefinition* Own = nullptr);
+	int32 AppendAction(TArray<FPlannedStep>& Into, int32 ActionIndex, float ChainIntoRecovery, int32 Forced, UAttackDefinition* Own = nullptr, bool bOpens = false);
 	int32 StepIndex = 0;
 	int32 StringLength = 0;            // moves in the string he's in (phase two)
 	double LastSidestepTime = -1000.0;
@@ -872,6 +878,7 @@ private:
 	double LastOwnHitTime = -100.0;      // world seconds his last hit window was open
 	int32 LastReadySouls = 0;            // his ready souls last frame, to see new ones become his
 	double SoulsLowSince = -1.0;         // world seconds he went below the summon threshold (-1: he has enough)
+	TSet<FName> MetMoves;                // moves you've met since the level loaded, kept through retries: phase one's strings only use these
 	FName ForcedLink;                    // tests: the next chain point's pick
 
 	UPROPERTY()

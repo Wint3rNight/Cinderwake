@@ -590,6 +590,7 @@ void ABossCharacter::OnStateChanged(EBossState From, EBossState To)
 			StepIndex = 0;
 			Director.NoteCommitted(CurrentAction);
 			Director.NoteStepStarted(CurrentAction);
+			MetMoves.Add(Actions[CurrentAction].Name);
 			QueueAfterStep();
 			if (Actions.IsValidIndex(CurrentAction) && Actions[CurrentAction].CastBreakThreshold > 0.f)
 			{

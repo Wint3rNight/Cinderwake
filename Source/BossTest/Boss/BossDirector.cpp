@@ -206,8 +206,11 @@ bool FBossDirector::StepFits(const FBossOption& O, const FBossPerception& P) con
 	return false;
 }
 
-int32 FBossDirector::PickChain(int32 From, int32 Length, const FBossPerception& InP, FRandomStream& Rng, int32* OutLink) const
+int32 FBossDirector::PickChain(int32 From, int32 Length, const FBossPerception& InP, FRandomStream& Rng, int32* OutLink, EBossChainStop* OutStop) const
 {
+	EBossChainStop Unused;
+	EBossChainStop& Stop = OutStop ? *OutStop : Unused;
+	Stop = EBossChainStop::NothingFits;
 	const FBossPerception P = Touching(InP);
 	const FBossOption* O = Find(From);
 	const float Roll = Rng.FRand(); // rolled every time, so what fits never shifts his later rolls
@@ -218,6 +221,7 @@ int32 FBossDirector::PickChain(int32 From, int32 Length, const FBossPerception& 
 	const float Go = O->bIsStep ? 1.f : Tuning.ChainChances.IsValidIndex(Length - 1) ? Tuning.ChainChances[Length - 1] : 0.f;
 	if (Roll >= Go)
 	{
+		Stop = EBossChainStop::Roll;
 		return -1;
 	}
 	TArray<TPair<int32, float>, TInlineAllocator<8>> Choices;
@@ -245,6 +249,7 @@ int32 FBossDirector::PickChain(int32 From, int32 Length, const FBossPerception& 
 			// In phase one a string only goes on into moves you've met, so every new move first comes on its own.
 			if (Tuning.bChainOnlySeen && !Seen.Contains(L.Action))
 			{
+				Stop = EBossChainStop::NotSeenYet;
 				continue;
 			}
 			// A step in a string keeps the step's own rules: room to go, never in answer to your attack or as you run.

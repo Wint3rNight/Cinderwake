@@ -201,7 +201,9 @@ namespace BossTestSmoke
 		if (!bStarted)
 		{
 			StartFixedStep();
-			Boss->UseSeed(SmokeSeed);
+			int32 Seed = SmokeSeed;
+			FParse::Value(FCommandLine::Get(), TEXT("SmokeSeed="), Seed); // -SmokeSeed=N: a different fight, to measure more than one
+			Boss->UseSeed(Seed);
 			if (ABossTestGameMode* Mode = SmokeMode(World))
 			{
 				Mode->ResetEncounter();

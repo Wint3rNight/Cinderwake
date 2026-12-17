@@ -861,7 +861,17 @@ bool FPlayBorrowedMoves::Update()
 	};
 	switch (W.Step)
 	{
-	case 0: SmokeBossStandsStill(World); Tap(EKeys::LeftMouseButton); W.Step = 1; return false;
+	case 0:
+		// Off, and done with anything he'd already started: a lunge from before would interrupt yours.
+		SmokeBossStandsStill(World);
+		if (const ABossCharacter* Boss = SmokeBoss(World); Boss && Boss->GetAttacks()->IsAttacking())
+		{
+			W.Start = FPlatformTime::Seconds();
+			return false;
+		}
+		Tap(EKeys::LeftMouseButton);
+		W.Step = 1;
+		return false;
 	case 1: if (Name == TEXT("DA_Light1")) { Tap(EKeys::LeftMouseButton); W.Step = 2; } return false;
 	case 2: if (Name == TEXT("DA_Light2")) { Tap(EKeys::LeftMouseButton); W.Step = 3; } return false;
 	case 3:

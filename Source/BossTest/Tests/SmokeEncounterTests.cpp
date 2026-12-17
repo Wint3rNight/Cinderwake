@@ -685,6 +685,7 @@ bool FWatchRetries::Update()
 				Habits += Score;
 			}
 			Test->TestEqual(R + TEXT("he forgot your habits"), Habits, 0.f);
+			Test->TestTrue(R + TEXT("but not that you've met Judgment Slam (round 0's move), so his strings can use it"), Boss->GetDirector().HasSeen(6));
 			Test->TestEqual(R + TEXT("your health full"), P.Health.Current, P.Health.BaseMax, 0.5f);
 			Test->TestEqual(R + TEXT("no fragments"), P.Health.Fragments, 0);
 			Test->TestEqual(R + TEXT("every heal"), Player->GetActions().GetHealCharges(), Player->GetActions().Tuning.HealCharges);

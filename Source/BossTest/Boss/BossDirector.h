@@ -88,6 +88,14 @@ struct FBossDecision
 	FString Why;                        // the scored options, for the log
 };
 
+// Why a string stopped, for the log.
+enum class EBossChainStop : uint8
+{
+	Roll,        // he rolled not to go on
+	NotSeenYet,  // something fit, but you haven't met it on its own yet
+	NothingFits, // out of reach, behind him, on cooldown, or the move ends strings
+};
+
 struct FBossDirectorTuning
 {
 	float CloseMax = 250.f;             // cm; where Close ends. Medium, Far and Extreme follow
@@ -103,8 +111,8 @@ struct FBossDirectorTuning
 	FBossBandWeights RepositionWeights = { 0.25f, 0.f, 0.f, 0.f }; // backing off on purpose, so his mid-range moves get used
 	float MustAttackAfter = 2.5f;       // seconds without attacking after which a movement never beats an attack that fits
 	float CommitPause = 0.25f;          // the commitment cooldown after any action
-	float Breather = 1.0f;              // a pause after every second big attack: your window to hit back
-	int32 MajorsBeforeBreather = 2;
+	float Breather = 0.75f;             // a longer pause after every few big attacks: your window to hit back
+	int32 MajorsBeforeBreather = 3;
 	float NeutralClearsMajors = 1.0f;   // this long without attacking also counts as a breather
 	float CircleMin = 1.2f;
 	float CircleMax = 2.6f;
@@ -122,7 +130,7 @@ struct FBossDirectorTuning
 	float PursuitHabit = 0.6f;          // if keeping away is this strong a habit, he chases as soon as you're far
 	float HealChaseFrom = 800.f;        // if you heal further away than this (cm), he may chase instead of attacking
 	TArray<float> ChainChances;         // strings: the chance he goes on after move 1, 2, 3... (past the end: he stops)
-	bool bChainOnlySeen = false;        // a string only goes on into moves you've already seen this attempt
+	bool bChainOnlySeen = false;        // a string only goes on into moves you've already seen
 	float SoulHitGap = 0.7f;            // no hit of his lands within this many seconds after a soul reaches you
 	int32 SummonBelow = 2;              // Harvested Souls only while he has fewer souls than this ready
 	float SummonAfterLow = 0.f;         // ...and only once he's had that few for this many seconds
@@ -191,14 +199,16 @@ public:
 	// At a string's chain point, after From, the Length-th move of the string: what he goes on into, or -1 to stop.
 	// Only moves that fit right now (in reach, roughly in front, off cooldown, not From again), by link weight and
 	// his distance weights. The less likely the longer the string; a step always goes on if anything fits.
-	// OutLink gets the picked link's index in the character's data.
-	int32 PickChain(int32 From, int32 Length, const FBossPerception& P, FRandomStream& Rng, int32* OutLink = nullptr) const;
+	// OutLink gets the picked link's index in the character's data, OutStop why he stopped.
+	int32 PickChain(int32 From, int32 Length, const FBossPerception& P, FRandomStream& Rng, int32* OutLink = nullptr, EBossChainStop* OutStop = nullptr) const;
 	void NoteChained(int32 Action);                  // a move a string went on into: it counts toward repeats and his breather
 	// Whether the action fits right now: range, angle, and for a first attack its cooldown.
 	bool IsValidNow(int32 Action, const FBossPerception& P, bool bAsFollowUp) const;
 
 	void NoteCommitted(int32 Action);                // remembers what he just committed to, so he doesn't repeat it too much
-	void NoteStepStarted(int32 Action);              // an action starts playing: its cooldown begins
+	void NoteStepStarted(int32 Action);              // an action starts playing: its cooldown begins, and you've now seen it
+	void NoteSeen(int32 Action) { Seen.Add(Action); } // you met it in an earlier attempt
+	bool HasSeen(int32 Action) const { return Seen.Contains(Action); }
 	float PauseAfterAttack();                        // the pause before he decides again (and the count it resets)
 	void NoteBeatBroken();                           // a hit ended his pause or movement: the next decision won't circle
 	float PauseEndAfterHit(float PauseStart, float PauseLength, float Now) const; // a hit shortens his pause, but not below a minimum
@@ -229,7 +239,7 @@ private:
 	TArray<FBossOption> Options;
 	FBossDirectorTuning Tuning;
 	TMap<int32, float> Cooldowns;
-	TSet<int32> Seen;                 // actions that have played this attempt
+	TSet<int32> Seen;                 // actions you've met: played this attempt, or noted from an earlier one
 	TArray<int32> History;            // offensive entries, newest last
 	int32 Majors = 0;
 	float NeutralTime = 0.f;

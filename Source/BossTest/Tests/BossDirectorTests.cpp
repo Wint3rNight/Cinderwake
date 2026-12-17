@@ -207,15 +207,17 @@ bool FDirectorMustAttack::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorBreather, "BossTest.Boss.Director.BreatherAfterTwo", DirectorTestFlags)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorBreather, "BossTest.Boss.Director.BreatherAfterThree", DirectorTestFlags)
 bool FDirectorBreather::RunTest(const FString& Parameters)
 {
-	// The punish windows: a short pause after each action, a longer breather after every second big attack.
+	// The punish windows: a short pause after each action, a longer breather after every third big attack.
 	FBossDirector D = Make();
 	D.NoteCommitted(Swing);
 	TestEqual(TEXT("after one: the 0.25 s commitment pause"), D.PauseAfterAttack(), 0.25f);
-	D.NoteCommitted(Reverse);
-	TestEqual(TEXT("after the second: the 1.0 s breather"), D.PauseAfterAttack(), 1.0f);
+	D.NoteChained(Reverse);
+	TestEqual(TEXT("after a two-move string: still the short one"), D.PauseAfterAttack(), 0.25f);
+	D.NoteCommitted(Crushing);
+	TestEqual(TEXT("after the third: the 0.75 s breather"), D.PauseAfterAttack(), 0.75f);
 	D.NoteCommitted(Swing);
 	TestEqual(TEXT("the count starts again"), D.PauseAfterAttack(), 0.25f);
 	return true;
@@ -228,7 +230,8 @@ bool FDirectorHitEndsBreather::RunTest(const FString& Parameters)
 	FBossDirector D = Make();
 	D.NoteCommitted(Swing);
 	D.NoteCommitted(Swing);
-	TestEqual(TEXT("the breather"), D.PauseAfterAttack(), 1.0f);
+	D.NoteCommitted(Swing);
+	TestEqual(TEXT("the breather"), D.PauseAfterAttack(), 0.75f);
 	D.NoteBeatBroken();
 	D.NoteCommitted(Swing);
 	TestEqual(TEXT("broken by a hit, it still reset the count"), D.PauseAfterAttack(), 0.25f);
@@ -829,8 +832,10 @@ bool FDirectorActionMajors::RunTest(const FString& Parameters)
 	// ordinary one counts as one.
 	TArray<FBossOption> O = PhaseOne();
 	O[Double].Majors = 2;
+	FBossDirectorTuning T;
+	T.MajorsBeforeBreather = 2;
 	FBossDirector D;
-	D.Init(O, FBossDirectorTuning());
+	D.Init(O, T);
 	D.NoteCommitted(Double);
 	TestEqual(TEXT("a two-major action: the breather right after it"), D.PauseAfterAttack(), FBossDirectorTuning().Breather);
 	D.NoteCommitted(Swing);
@@ -969,12 +974,13 @@ bool FDirectorPhaseTwoRhythm::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDirectorPhaseOneStrings, "BossTest.Boss.Director.PhaseOneStrings", DirectorTestFlags)
 bool FDirectorPhaseOneStrings::RunTest(const FString& Parameters)
 {
-	// Phase one's strings: half the time after the first move, 30% after the second, never a fourth move, and only into
-	// moves you've already seen, so every new move first comes on its own. The picked link's own index comes back.
+	// Phase one's strings: 70% after the first move, 45% after the second, never a fourth move, and only into moves
+	// you've already seen (in an earlier attempt counts), so every new move first comes on its own. The picked link's own
+	// index comes back, and when he stops, why.
 	TArray<FBossOption> O = PhaseOne();
 	O[Swing].Chains = { { Delayed, 1.f, 0 }, { Reverse, 1.f, 1 } };
 	FBossDirectorTuning T;
-	T.ChainChances = { 0.5f, 0.3f };
+	T.ChainChances = { 0.7f, 0.45f };
 	T.bChainOnlySeen = true;
 	FBossDirector D;
 	D.Init(MoveTemp(O), T);
@@ -985,10 +991,10 @@ bool FDirectorPhaseOneStrings::RunTest(const FString& Parameters)
 	D.NoteStepStarted(Delayed);
 	const TMap<int32, int32> Seen1 = ChainPicks(D, Swing, 1, Close, N);
 	TestEqual(TEXT("only Delayed Execution seen: never Reverse Sweep"), Seen1.FindRef(Reverse), 0);
-	TestEqual(TEXT("and it goes on about half the time"), Seen1.FindRef(Delayed) / static_cast<float>(N), 0.5f, 0.03f);
+	TestEqual(TEXT("and it goes on about 70% of the time"), Seen1.FindRef(Delayed) / static_cast<float>(N), 0.7f, 0.03f);
 	D.NoteStepStarted(Reverse);
 	TestTrue(TEXT("both seen: both come up"), ChainPicks(D, Swing, 1, Close, N).FindRef(Reverse) > 0);
-	TestEqual(TEXT("after the second move, 30%"), 1.f - ChainPicks(D, Swing, 2, Close, N).FindRef(-1) / static_cast<float>(N), 0.3f, 0.03f);
+	TestEqual(TEXT("after the second move, 45%"), 1.f - ChainPicks(D, Swing, 2, Close, N).FindRef(-1) / static_cast<float>(N), 0.45f, 0.03f);
 	TestEqual(TEXT("never a fourth move"), ChainPicks(D, Swing, 3, Close, N).FindRef(-1), N);
 	FRandomStream Rng(5);
 	bool bLinks = true;
@@ -999,6 +1005,25 @@ bool FDirectorPhaseOneStrings::RunTest(const FString& Parameters)
 		bLinks &= Next < 0 || (Next == Delayed && Link == 0) || (Next == Reverse && Link == 1);
 	}
 	TestTrue(TEXT("the picked link's index comes back with it"), bLinks);
+
+	// Why he stops, with the roll always going his way.
+	FBossDirectorTuning Sure = T;
+	Sure.ChainChances = { 1.f };
+	TArray<FBossOption> O2 = PhaseOne();
+	O2[Swing].Chains = { { Reverse, 1.f, 0 } };
+	FBossDirector D2;
+	D2.Init(MoveTemp(O2), Sure);
+	D2.Observe(Close, false, 0.1f);
+	auto Why = [&D2, &Rng](int32 Length, const FBossPerception& P)
+	{
+		EBossChainStop Stop = EBossChainStop::Roll;
+		return D2.PickChain(Swing, Length, P, Rng, nullptr, &Stop) < 0 ? static_cast<int32>(Stop) : -1;
+	};
+	TestEqual(TEXT("it would fit, but you haven't seen it"), Why(1, Close), static_cast<int32>(EBossChainStop::NotSeenYet));
+	D2.NoteSeen(Reverse);
+	TestEqual(TEXT("met in an earlier attempt: he goes on"), Why(1, Close), -1);
+	TestEqual(TEXT("out of its reach: nothing fits"), Why(1, See(900.f)), static_cast<int32>(EBossChainStop::NothingFits));
+	TestEqual(TEXT("past the last chance: his roll"), Why(2, Close), static_cast<int32>(EBossChainStop::Roll));
 	return true;
 }
 

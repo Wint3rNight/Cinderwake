@@ -169,6 +169,7 @@ void ABossCharacter::UseSeed(int32 NewSeed)
 {
 	Seed = NewSeed;
 	SeedRolls();
+	MetMoves.Reset(); // the same fight starts with nothing met
 }
 
 void ABossCharacter::PinAction(int32 Index)
